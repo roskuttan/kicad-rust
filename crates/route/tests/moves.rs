@@ -1,11 +1,9 @@
 //! Moves parts about on real boards and looks at what happens to the tracks.
 
 use ecad_board::{Board, Edit};
-use ecad_connect::{Network, Part};
 use ecad_drc::Kind;
 use ecad_geom::{Angle, Pt, pt};
-use ecad_shape::item::Outlines;
-use ecad_route::{JoinEnd, Copper, Mode, Place, Pose, Router, Settings};
+use ecad_route::{Copper, Mode, Place, Pose, Router, Settings};
 use ecad_rules::Rules;
 use ecad_shape::Places;
 use std::collections::HashSet;
@@ -62,28 +60,11 @@ fn join_again(old: &Board, board: &mut Board) -> usize {
         b.edit("Fill zones", |e| poured.store(e)).unwrap();
         b
     };
-    let (old, new) = (filled(old), filled(board));
-    let rules = Rules::load(&new, &Places::new(&new));
-    let (now, then) = (Outlines::new(&new, &rules), Outlines::new(&old, &rules));
-    let (now, then) = (Network::new(&now), Network::new(&then));
-    let ends = |gap: &ecad_connect::Gap| {
-        gap.ends.map(|end| match end.part {
-            Part::Item(i) => {
-                JoinEnd::Thing(now.contacts.items[i as usize].item.node().unwrap())
-            }
-            Part::Piece(i) => JoinEnd::Pour(gap.net, end.at, now.pieces[i as usize].layer),
-        })
-    };
-    let gaps: Vec<[JoinEnd; 2]> = now.lost(&then).iter().map(ends).collect();
-    if gaps.is_empty() {
-        return 0;
-    }
-    let places = Places::with_rules(&new, &rules);
-    let mut router = Router::new(rules.on(&new, &places), Settings::default());
-    let left = router.join(&gaps, Duration::from_millis(500));
-    let changes = router.changes();
-    board.edit("Join", |e| changes.apply(e)).unwrap();
-    left
+    let patience = Duration::from_millis(500);
+    let found = ecad_route::rejoin(&filled(old), &filled(board), Settings::default(), patience);
+    let Some(found) = found else { return 0 };
+    board.edit("Join", |e| found.changes.apply(e)).unwrap();
+    found.left.len()
 }
 
 /// A fault without what changes when a track gets longer.

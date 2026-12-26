@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::document::Document;
 use ecad_board::{Board, LayerSet};
 use ecad_fill::Refill;
+use ecad_route::{Changes, Rejoined, Settings};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -12,6 +13,9 @@ use std::time::{Duration, Instant};
 /// Copper that takes longer than this does not follow each change by itself.
 const PATIENCE: Duration = Duration::from_secs(2);
 const LABEL: &str = "Fill the copper areas";
+const JOIN: &str = "Join again";
+/// How long the router may look for ways to join what an area does not reach any more.
+const JOINING: Duration = Duration::from_secs(1);
 
 /// The copper of a board's areas compared with everything else on it.
 #[derive(Default)]
@@ -24,6 +28,9 @@ pub(crate) struct Filling {
     due: Option<Wish>,
     running: Option<Running>,
     is_slow: bool,
+    /// The board before tracks made way for something, and the version of the one after it. What
+    /// only an area joined, and does not any more, gets a track.
+    before: Option<(usize, Arc<Board>)>,
 }
 
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
@@ -37,7 +44,7 @@ struct Running {
     /// Of this state of the board. Weak, so that the next change need not copy the board.
     board: Weak<Board>,
     wish: Wish,
-    result: Receiver<(Refill, Duration)>,
+    result: Receiver<(Refill, Option<Rejoined>, Duration)>,
 }
 
 impl Filling {
@@ -57,7 +64,48 @@ fn has_areas(board: &Board) -> bool {
     board.zones.iter().any(|z| z.keepout.is_none() && copper(z.layers))
 }
 
+/// Fills the areas, and looks for what they joined in `before`.
+fn find(board: Board, before: Option<&Board>, settings: Settings) -> (Refill, Option<Rejoined>) {
+    let Some(before) = before else { return (ecad_fill::refill(board), None) };
+    let mut filled = board.clone();
+    let found = ecad_fill::refill(board);
+    if filled.edit(LABEL, |e| found.store(e)).is_err() {
+        return (found, None);
+    }
+    let rejoined = ecad_route::rejoin(before, &filled, settings, JOINING);
+    (found, rejoined)
+}
+
 impl Document {
+    /// The board that tells what the areas join, before a change by the router. That is the one
+    /// before an earlier such change, if the copper has not followed that yet.
+    pub(crate) fn board_to_join(&self) -> Option<Arc<Board>> {
+        let filling = &self.filling;
+        if filling.is_old() {
+            let now = self.versions.now();
+            return filling.before.as_ref().filter(|b| b.0 == now).map(|b| b.1.clone());
+        }
+        has_areas(&self.board).then(|| self.board.clone())
+    }
+
+    /// The areas are filled again soon after a change by the router. What they joined in
+    /// `before`, and do not any more after that, is joined by tracks.
+    pub(crate) fn join_again_later(&mut self, before: Option<Arc<Board>>) {
+        self.filling.before = before.map(|b| (self.versions.now(), b));
+    }
+
+    /// Puts tracks on the board that belong to the last change.
+    fn add_tracks(&mut self, new: &Changes) -> bool {
+        let kept = self.kept();
+        if Arc::make_mut(&mut self.board).edit_along(JOIN, |e| new.apply(e)).is_err() {
+            return false;
+        }
+        self.versions.became_another();
+        self.redraw();
+        self.selection = self.found(&kept);
+        true
+    }
+
     /// Puts new copper into the areas. `along` with the last change, or else as one of its own.
     fn fill(&mut self, new: &Refill, along: bool) -> bool {
         let kept = self.kept();
@@ -149,7 +197,7 @@ impl App {
                     (filling.running, filling.due) = (None, None);
                     return self.tell("The copper areas could not be filled".to_owned(), true);
                 }
-                Ok((new, took)) => {
+                Ok((new, rejoined, took)) => {
                     let wish = running.wish;
                     filling.running = None;
                     filling.is_slow = took > PATIENCE;
@@ -158,7 +206,9 @@ impl App {
                         // It may have been asked for in the meantime.
                         let wish =
                             filling.due.take().map_or(wish, |d| if d > wish { d } else { wish });
-                        return self.take_copper(&new, wish);
+                        filling.before = None;
+                        self.take_copper(&new, wish);
+                        return rejoined.into_iter().for_each(|r| self.take_joins(&r));
                     }
                     if wish == Wish::Person {
                         filling.due = Some(wish);
@@ -174,11 +224,15 @@ impl App {
         let Some(wish) = filling.due.take() else { return };
         let (send, result) = channel();
         let (wake, board) = (self.wake.clone(), doc.board.clone());
+        let now = doc.versions.now();
+        let before = doc.filling.before.take().filter(|b| b.0 == now);
+        doc.filling.before.clone_from(&before);
+        let settings = self.habits.ways.settings();
         self.compute.pool.spawn(move || {
             let start = Instant::now();
             let own = Arc::unwrap_or_clone(board);
-            let found = ecad_fill::refill(own);
-            if send.send((found, start.elapsed())).is_ok() {
+            let (found, rejoined) = find(own, before.as_ref().map(|b| &*b.1), settings);
+            if send.send((found, rejoined, start.elapsed())).is_ok() {
                 wake();
             }
         });
@@ -204,6 +258,24 @@ impl App {
                 n => format!("Filled {n} copper areas"),
             };
             self.tell(words, false);
+        }
+    }
+
+    /// Joins what an area does not reach any more.
+    fn take_joins(&mut self, new: &Rejoined) {
+        if !new.changes.is_empty() {
+            let Some(doc) = &mut self.doc else { return };
+            if !doc.add_tracks(&new.changes) {
+                return self.tell("New tracks could not be put on the board".to_owned(), true);
+            }
+            self.changed.all();
+            self.unsettle();
+            self.retitle();
+            // The copper has to flow around them.
+            self.copper_is_old();
+        }
+        if let Some(words) = self.open_words(&new.left) {
+            self.tell(format!("{words}. Ctrl Z takes it back"), true);
         }
     }
 

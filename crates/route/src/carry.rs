@@ -927,7 +927,7 @@ impl Carry {
     fn old_ways(&self, strand: &Strand, to: Pt) -> Vec<(Line, f64)> {
         const MOST: usize = 32;
         /// What a part of the track costs that is not where it was, for its length.
-        const NEW: f64 = 0.1;
+        const NEW: f64 = 0.02;
         let points = strand.bent.points();
         let Some(&from) = points.last() else { return Vec::new() };
         if to == from {

@@ -38,6 +38,7 @@ mod place_pair;
 mod places;
 #[cfg(test)]
 mod probe;
+mod rejoin;
 mod ribbon;
 mod router;
 mod rules;
@@ -62,6 +63,7 @@ pub use changes::{Added, Changes, Copper};
 pub use dir::CornerMode;
 pub use pick::{Grid, Pointer, Spot};
 pub use places::Place;
+pub use rejoin::{Rejoined, rejoin};
 pub use router::{JoinEnd, Refusal, Router, Starts, Wish};
 pub use settings::{Mode, Settings, Sizes, Tidying};
 pub use tune::{

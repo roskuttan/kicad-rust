@@ -191,7 +191,7 @@ impl App {
                 c.words = self.clash_words(&found, &c.own);
                 if let Some(answer) = answer {
                     c.marks.extend(answer.open.iter().map(|o| (o.1, true)));
-                    let words = [c.words.take(), self.open_words(answer)];
+                    let words = [c.words.take(), self.open_words(&answer.open)];
                     let words: Vec<String> = words.into_iter().flatten().collect();
                     c.words = (!words.is_empty()).then(|| words.join(". "));
                 }

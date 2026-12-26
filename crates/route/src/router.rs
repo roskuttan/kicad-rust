@@ -307,13 +307,14 @@ impl<'a> Router<'a> {
     }
 
     /// Joins what is missing a connection, for areas that were filled again and do not reach
-    /// everything any more. Gives how many are still missing. The rest is as after `start_carry`.
-    pub fn join(&mut self, gaps: &[[JoinEnd; 2]], patience: Duration) -> usize {
+    /// everything any more. The rest is as after `start_carry`. Gives the places of those that
+    /// have an end which is not on the board.
+    pub fn join(&mut self, gaps: &[[JoinEnd; 2]], patience: Duration) -> Vec<usize> {
         self.start_carry(&[], &[]);
-        let Action::Carry(carry) = &mut self.action else { return 0 };
-        let mut missing = 0;
+        let mut unknown = Vec::new();
+        let Action::Carry(carry) = &mut self.action else { return unknown };
         let mut all = Vec::new();
-        for ends in gaps {
+        for (i, ends) in gaps.iter().enumerate() {
             let anchors = ends.map(|end| match end {
                 JoinEnd::Thing(node) => {
                     let board = self.checker.board;
@@ -333,11 +334,11 @@ impl<'a> Router<'a> {
             });
             match anchors {
                 [Some(a), Some(b)] => all.push((a.0, a.1, [a.2, b.2])),
-                _ => missing += 1,
+                _ => unknown.push(i),
             }
         }
         carry.join(&mut self.world, &all, patience);
-        missing + carry.open().len()
+        unknown
     }
 
     /// What has no way to the rest of its net where the parts are now, and is not joined any more.

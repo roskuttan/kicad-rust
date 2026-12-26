@@ -265,17 +265,21 @@ impl App {
         let Some(m) = self.moving.take() else { return };
         self.changed.hidden = true;
         let found = m.aside.as_ref().and_then(|a| a.at(&m.stand()));
-        let words = found.and_then(|a| self.open_words(a));
+        let words = found.and_then(|a| self.open_words(&a.open));
+        let before = found.and(self.doc.as_ref()).and_then(|d| d.board_to_join());
         self.put(m);
+        if let Some(doc) = &mut self.doc {
+            doc.join_again_later(before);
+        }
         if let Some(words) = words {
             self.tell(format!("{words}. Ctrl Z takes it back"), true);
         }
     }
 
     /// Which tracks have no room.
-    pub(crate) fn open_words(&self, answer: &Answer) -> Option<String> {
+    pub(crate) fn open_words(&self, open: &[(NetId, Pt)]) -> Option<String> {
         let doc = self.doc.as_ref()?;
-        let mut nets: Vec<NetId> = answer.open.iter().map(|o| o.0).collect();
+        let mut nets: Vec<NetId> = open.iter().map(|o| o.0).collect();
         nets.sort_unstable();
         nets.dedup();
         let names: Vec<&str> = nets.iter().map(|&n| doc.net_name(n)).collect();
