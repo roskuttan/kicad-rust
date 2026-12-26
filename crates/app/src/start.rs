@@ -7,7 +7,7 @@ use crate::window;
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs::File;
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
@@ -133,7 +133,8 @@ fn last_lines(text: &str) -> String {
 
 /// Shows what went wrong to someone who has no terminal, and keeps it in a file to pass on.
 pub fn report(problem: &str) {
-    eprintln!("error: {problem}");
+    // Nobody may be listening any more, which must not stop the rest.
+    let _ = writeln!(std::io::stderr(), "error: {problem}");
     // The process of the window leaves it to the one that watches.
     let watched = std::env::var_os(SHOWN).is_some();
     if watched || !cfg!(target_os = "linux") || std::io::stderr().is_terminal() {

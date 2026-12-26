@@ -191,7 +191,8 @@ fn with_processor(folder: &str) -> (Person, std::path::PathBuf) {
     let mut nets = vec![""; 28];
     (nets[3], nets[18], nets[22]) = ("/BUTTON", "/LAMP", "/TURN");
     (nets[6], nets[7], nets[19], nets[21]) = ("+5V", "GND", "+5V", "GND");
-    let mut chip = part("Package_DIP:DIP-28_W7.62mm", "U1", "ATmega328P-PU", 5.0, 15.0, &nets);
+    let mut chip =
+        part("Package_DIP:DIP-28_W7.62mm", "U1", "ATmega328P-PU", 5.0, 15.0, &nets);
     for (number, name) in [("7", "VCC"), ("8", "GND"), ("20", "AVCC"), ("22", "GND")] {
         let old = format!(r#"(pinfunction "{number}")"#);
         chip = chip.replace(&old, &format!(r#"(pinfunction "{name}")"#));
