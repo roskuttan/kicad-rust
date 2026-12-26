@@ -63,10 +63,11 @@ fn a_clock_that_rings_gets_its_resistor() {
     let mut p = clock();
     p.asks_for_signals();
     p.waits_until("edges", |p| p.app.edges_found().is_some());
-assert_eq!(p.app.edges_found().unwrap(), [("/SPI_SCK", false, None)]);
+    assert_eq!(p.app.edges_found().unwrap(), [("/SPI_SCK", false, None)]);
 
     let far = board().replace(r#"(layer "In1.Cu") (hatch"#, r#"(layer "B.Cu") (hatch"#);
-    let far = far.replace(r#"(filled_polygon (layer "In1.Cu")"#, r#"(filled_polygon (layer "B.Cu")"#);
+    let far =
+        far.replace(r#"(filled_polygon (layer "In1.Cu")"#, r#"(filled_polygon (layer "B.Cu")"#);
     let far = far.replace("(width 0.36)", "(width 0.15)").replace(" 70 20)", " 112 20)");
     let far = far.replace("/SPI_SCK", "/CLK").replace("\"SCK\"", "\"CLK\"");
     let mut p = Person::at(Document::new("a.kicad_pcb".into(), Board::parse(far).unwrap()));

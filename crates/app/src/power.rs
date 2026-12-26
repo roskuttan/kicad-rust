@@ -471,7 +471,13 @@ fn head(ui: &mut Ui, at: Area, y: &mut f32, words: &str, count: Option<usize>) {
 }
 
 /// A row that can be clicked. Gives its inside, and whether it was.
-pub(crate) fn row(ui: &mut Ui, at: Area, y: &mut f32, h: f32, name: impl std::hash::Hash) -> (Area, bool) {
+pub(crate) fn row(
+    ui: &mut Ui,
+    at: Area,
+    y: &mut f32,
+    h: f32,
+    name: impl std::hash::Hash,
+) -> (Area, bool) {
     let row = Area::new(at.x, *y, at.w, h);
     *y += h;
     let r = ui.sense(id(name), row);

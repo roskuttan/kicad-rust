@@ -3,7 +3,6 @@
 use crate::add_parts::{self, Adding};
 use crate::advice::Advice;
 use crate::analyzer::Analyzer;
-use crate::noise::Signals;
 use crate::around::Around;
 use crate::arrival::{self, Arrival};
 use crate::asked::Asked;
@@ -33,6 +32,7 @@ use crate::matching::Matching;
 use crate::mini::Minis;
 use crate::moving::{Moving, Step};
 use crate::neat::Tidying;
+use crate::noise::Signals;
 use crate::number::Numbering;
 use crate::origin::{Heard, Stroke};
 use crate::pages::is_fill;

@@ -255,7 +255,8 @@ fn loud(board: &Board, s: &ecad_noise::Loud) -> Loud {
         Setup::All => "with all cables".to_owned(),
     };
     let by = w.over().abs();
-    let mut says = vec![format!("{by:.0} dB {side} the limit at {:.0} MHz, {with}.", w.hertz / 1e6)];
+    let mut says =
+        vec![format!("{by:.0} dB {side} the limit at {:.0} MHz, {with}.", w.hertz / 1e6)];
     let known = match s.source.known {
         Known::Told => "",
         Known::Named => ", as its name or part says",
@@ -269,14 +270,18 @@ fn loud(board: &Board, s: &ecad_noise::Loud) -> Loud {
         What::Signal { bare, .. } => {
             says.push(format!("Sent by {} at {speed_words}.", part(s.from)));
             if *bare > 0.5 {
-                helps.push(format!("{bare:.1} mm of it have no ground plane below. Close that gap first."));
+                helps.push(format!(
+                    "{bare:.1} mm of it have no ground plane below. Close that gap first."
+                ));
             }
         }
         What::Regulator { with, around, .. } => {
             says.push(format!("The regulator {} switches at {speed_words}.", part(s.from)));
             if let Some(c) = with {
                 let c = part(*c);
-                helps.push(format!("Its loop with {c} is {around:.0} mm around. Closer is quieter."));
+                helps.push(format!(
+                    "Its loop with {c} is {around:.0} mm around. Closer is quieter."
+                ));
             }
         }
     }
@@ -286,7 +291,9 @@ fn loud(board: &Board, s: &ecad_noise::Loud) -> Loud {
                 format!("{by:.0} dB less with a resistor of a few ohms at its boot capacitor.")
             }
             Change::Slower(by) => {
-                format!("{by:.0} dB less with a slower setting of the pin, or a resistor right at it.")
+                format!(
+                    "{by:.0} dB less with a slower setting of the pin, or a resistor right at it."
+                )
             }
             Change::Ferrite(by) => format!("{by:.0} dB less with a ferrite around the cable."),
         });
@@ -693,9 +700,7 @@ impl Signals {
             return;
         }
         match value {
-            Some((v, unit)) => {
-                ui.text(inner, Side::Right, &format!("{} {unit}", three(v)), style)
-            }
+            Some((v, unit)) => ui.text(inner, Side::Right, &format!("{} {unit}", three(v)), style),
             None => ui.text(inner, Side::Right, "? MHz", text(theme::BODY, theme::QUIET)),
         };
         if r.clicked {

@@ -20,7 +20,9 @@ use ecad_roles::PadRef;
 use ecad_rules::Rules;
 use ecad_scene::{Ink, Source, Surface};
 use ecad_shape::Places;
-use ecad_vna::{Advice, Load, Need, OFF, Part, Radio, Tuning, as_measured, overtones, radiates, radio, way};
+use ecad_vna::{
+    Advice, Load, Need, OFF, Part, Radio, Tuning, as_measured, overtones, radiates, radio, way,
+};
 use ecad_wave::dense::Square;
 use ecad_wave::touchstone::{impedance, ports_by_name};
 use ecad_wave::{Complex, Touchstone};
@@ -680,7 +682,8 @@ impl App {
 
     pub(crate) fn time_to_analyze(&self) -> Option<f64> {
         let of = &self.analyzer;
-        let is_busy = of.running.is_some() || of.overtones.as_ref().is_some_and(|o| o.said.is_none());
+        let is_busy =
+            of.running.is_some() || of.overtones.as_ref().is_some_and(|o| o.said.is_none());
         (self.shows_analyzer() && is_busy).then_some(0.5)
     }
 
