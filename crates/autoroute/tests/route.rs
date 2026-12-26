@@ -1,6 +1,6 @@
 //! Routing small boards from the start.
 
-use ecad_autoroute::{Outcome, real::gaps, route, solid::point_to_side, strip};
+use ecad_autoroute::{Outcome, real::gaps, route, route::Router, solid::point_to_side, strip};
 use ecad_board::{Board, Layer};
 use ecad_compute::{Choice, Compute, Watch};
 use ecad_geom::Vec2;
@@ -331,4 +331,40 @@ fn planes_are_known_by_what_fills_them() {
         let found: Vec<usize> = (0..=last).filter(|&l| task.prices[l] > 1.0).collect();
         assert_eq!(found, planes, "{nets:?}");
     }
+}
+
+#[test]
+fn a_second_plan_may_have_more_pairs_than_the_first() {
+    let b = board(&[
+        (3.0, 4.3, "USB_P"), (3.0, 5.7, "USB_N"), (17.0, 4.3, "USB_P"), (17.0, 5.7, "USB_N"),
+        (3.0, 13.3, "ETH_P"), (3.0, 14.7, "ETH_N"), (17.0, 13.3, "ETH_P"), (17.0, 14.7, "ETH_N"),
+    ], "");
+    let (places, watch) = (Places::new(&b), Watch::default());
+    let rules = Rules::load(&b, &places);
+    let task = || ecad_autoroute::task::Task::new(&b, &rules, &places);
+    let (mut first, mut second) = (task(), task());
+    assert_eq!(first.pairs.len(), 2);
+    first.pairs.pop();
+    let step = first.grid_step();
+    let nets = |links: Vec<ecad_autoroute::pairs::Link>| links.iter().map(|l| l.net).collect::<Vec<_>>();
+    let (few, more) = (nets(first.join_pairs()), nets(second.join_pairs()));
+    assert_eq!((few.len(), more.len()), (1, 2));
+    let mut old = Router::new(&first, step, &watch);
+    old.plan(&few);
+    let mut new = Router::after(&old, &second, &watch);
+    new.plan_from(&old, &more);
+    assert!(more.iter().all(|&n| new.missing_of(n) == 0));
+}
+
+#[test]
+fn others_keep_their_distance_from_a_line_of_a_pair() {
+    let b = board(&[(3.0, 3.0, "USB_P"), (3.0, 5.0, "USB_N"), (3.0, 9.0, "A"), (17.0, 9.0, "A")], "");
+    let project = serde_json::json!({"net_settings": {"classes": [{
+        "name": "Default", "clearance": 0.3, "track_width": 0.2, "via_diameter": 0.6, "via_drill": 0.3, "diff_pair_width": 0.2, "diff_pair_gap": 0.12
+    }], "meta": {"version": 3}}});
+    let places = Places::new(&b);
+    let rules = Rules::new(&b, ecad_rules::Settings::new(&b, &project), None, &places);
+    let task = ecad_autoroute::task::Task::new(&b, &rules, &places);
+    let gaps = task.things.iter().filter(|t| t.is_copper).map(|t| task.gaps[t.gaps as usize][0].track);
+    assert_eq!(gaps.collect::<Vec<_>>(), [300_000.0; 4]);
 }

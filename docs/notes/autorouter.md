@@ -25,11 +25,16 @@ How it is measured, and the numbers: `autorouter-tests.md`.
 - `Maps.changed` notes the squares where something changed; `Prices::update` looks at them again before the next batch. Until then `rough` is out of date.
 - `guide` stops at the first start and goes on (`extend`) only when `search` gets to what it does not know yet. Between the middles of squares it interpolates, which saves a third of the points.
 - Vias are put into the queue as one entry with the least they may cost, and only looked at when that comes up.
+- Most of the time goes into rounds, and after that into `rescue`. How long a full board takes depends much on luck: the same change makes one board twice as fast and another twice as slow, so only compare sums over many boards.
+- Conflicts cost at most `DEAREST` until few wires are left in conflict (`FEW`). Without that limit nets search half the board in late rounds; with it to the end, the last few never give in.
 - Tried and not worth it: weighting the guess (1 to 2 % longer tracks, hardly faster), telling the processor what to load next, counting straight lines through squares, conflicts that get dearer faster (more vias).
 
 ## Pairs (USB, Ethernet, HDMI, CAN, sense lines)
 - `pairs`: pads of P and N that lie next to each other are a *station*; places in front of it where both lines can start side by side are its *gates*, with a short *fan* from each pad. The links between stations are nets of their own (`Net.of_pair`), as wide as both lines.
 - `lib::with_pairs`: all nets are planned at once with these fat ones; `split` draws two lines for each and evens out their lengths; then everything else is routed around them, starting from the planned ways. If connections stay open that way, the pairs next to them are given up, in the end all.
+- The lines of pairs do not move once they are drawn, so all other nets must have a way before that. `draw` pulls pairs tight only where that cuts no plane, `make_room` moves single nets for a pair without a way, and `set_lines` tells the maps where both lines really are.
+- If a connection stays open, `route_task` starts again with another price for vias (`VIA_PRICES`). Only the second time are pairs near open connections given up.
+- Trap: one net stands for its class when distances are asked for (`samples`). Next to its own partner it would get the smaller gap of the pair, so there the other line stands for the class (`gaps_to`).
 - Sides: which line is left is fixed at both ends. The search has 4 copies of all layers for pairs (side at the start, had a via or not); lines change sides at a via.
 - Pairs with an impedance or of a fast bus get equal lengths. Slow ones (CAN, sense lines) only lie together, and not if that means a long way around.
 - Trap: the second pass only keeps the planned ways if its grid is the same. So step, shifts of the points and the widths of the classes must not depend on the pairs.
@@ -37,7 +42,7 @@ How it is measured, and the numbers: `autorouter-tests.md`.
 
 ## State and next steps (2026-12-26)
 Merged: pull requests 114 and 141, wide supplies and pairs, then planes free of tracks and the faster search. Next, in this order:
-1. Ground vias at layer changes, widths for the wanted impedance; pairs no wider than the rules of each layer allow (vme-wren `zdiff_100R_inner`: 0.1 mm).
+1. The fast tracks that still cross gaps (numbers in `autorouter-tests.md`; `TELL=plane-gap` of `quality` shows them). Fewer rounds on full boards. Ground vias at layer changes, widths for the wanted impedance; pairs no wider than the rules of each layer allow (vme-wren `zdiff_100R_inner`: 0.1 mm).
 2. vme-wren (12 layers, 1036 nets), before the faster search: first plan complete after 98 s, then 130 to 270 s per round, 10 GB of memory, 42 s to set up. After that thor, VCU118, issue25955, issue23053. Weigh it together with the GPU.
 3. GPU on wgpu, choice of devices. 4. Blind vias. 5. Lengths of groups: run `ecad-tune` after routing, before pouring. 6. Numbers on all boards, also against Freerouting.
 

@@ -96,6 +96,8 @@ pub struct Router<'a> {
     round: usize,
     /// Whether the last few rounds were in vain.
     is_stuck: bool,
+    /// Whether it looks for the ways of pairs, before the lines are drawn.
+    is_planning: bool,
     /// How often something did not fit: its net, layers and place on the grid.
     did_not_fit: HashMap<(u32, u32, ecad_geom::Pt), u32>,
     /// See [`pairs::rivals`](crate::pairs::rivals).
@@ -154,9 +156,7 @@ impl<'a> Router<'a> {
             let diagonal = c * (1.0 + OTHER_WAY) / 2.0;
             if l % 2 == 0 { [c, c * OTHER_WAY, diagonal] } else { [c * OTHER_WAY, c, diagonal] }
         });
-        /// So much further tracks go for one via less, in millimetres.
-        const VIA: f64 = 3.0;
-        let costs = Costs { via: (VIA * MM / step) as f32, layers: layers.collect(), conflict: 0.5 };
+        let costs = Costs { via: (task.via_price * MM / step) as f32, layers: layers.collect(), conflict: 0.5 };
         let threads = rayon::current_num_threads() + 1;
         let mut maps = maps;
         let mut sheets = sheets(task, &maps);
@@ -183,6 +183,7 @@ impl<'a> Router<'a> {
             work: vec![0; task.nets.len()],
             round: 0,
             is_stuck: false,
+            is_planning: false,
             did_not_fit: HashMap::new(),
             rivals: crate::pairs::rivals(task),
             log: false,
@@ -239,6 +240,7 @@ impl<'a> Router<'a> {
 
     /// Finds ways for the pairs, and for all others only as far as it shows where there is room.
     pub fn plan(&mut self, links: &[u32]) {
+        self.is_planning = true;
         let nets = self.nets();
         self.wanted = nets.iter().map(|&n| self.connections(n)).sum();
         self.watch.set(0, self.wanted);
@@ -249,6 +251,7 @@ impl<'a> Router<'a> {
 
     /// Like [`Router::plan`], but goes on from the ways that another router found.
     pub fn plan_from(&mut self, old: &Router<'_>, links: &[u32]) {
+        self.is_planning = true;
         let kept = self.kept_of(old);
         self.route(&kept);
         let nets = self.nets();
@@ -265,9 +268,10 @@ impl<'a> Router<'a> {
         self.say(|| format!("{open} of {} pairs have no way yet, {} others", links.len(), self.missing() as usize - open));
     }
 
-    /// Tries harder to find ways for pairs, and better ones.
+    /// Tries harder to find ways for pairs, and better ones. The lines of the pairs do not move any
+    /// more later on, so all others need to have a way by now, too.
     pub fn improve_plan(&mut self, links: &[u32]) {
-        if links.iter().any(|&n| self.is_open(n)) {
+        if self.missing() > 0 {
             let nets = self.nets();
             self.rescue_for(&nets, links, 4);
         }
@@ -361,8 +365,9 @@ impl<'a> Router<'a> {
         let pin_of: HashMap<_, u32> = self.task.pins.iter().enumerate().filter_map(|(i, p)| Some((p.node?, i as u32))).collect();
         let mut kept: Vec<(u32, Vec<Wire>)> = nets.iter().map(|&n| (n, Vec::new())).collect();
         for (net, kept) in kept.iter_mut().filter(|_| is_same) {
-            // With thinner lines there may be more pairs than before. Their ends are not known here.
-            for w in old.routes.get(*net as usize).iter().flat_map(|r| &r.wires) {
+            // Pairs that are only joined now had no net of their own there.
+            let Some(route) = old.routes.get(*net as usize) else { continue };
+            for w in &route.wires {
                 let mut w = Wire { spans: OnceLock::new(), ..w.clone() };
                 let mut is_known = true;
                 for p in w.pins.iter_mut().flatten() {
@@ -432,6 +437,11 @@ impl<'a> Router<'a> {
     /// Lets nets cross each other again where some have no way, and looks for a better order.
     pub fn rescue(&mut self, nets: &[u32]) {
         self.rescue_for(nets, &[], 8);
+    }
+
+    /// Moves nets to make room for some of them that have no way.
+    pub fn make_room(&mut self, nets: &[u32], links: &[u32]) {
+        self.rescue_for(nets, links, 4);
     }
 
     /// Tries up to so many times to make missing connections. `links` count more than others.
@@ -526,9 +536,14 @@ impl<'a> Router<'a> {
 
     /// Routes nets again and again, until none are in the way of others.
     fn negotiate(&mut self, nets: &[u32], rounds: usize) {
-        /// So many rounds without getting better are enough.
-        const PATIENCE: usize = 6;
+        /// Above this, a search looks at half the board before it crosses another net. What was learned
+        /// about places goes on making them dearer. Once few wires are left in conflict, they have to give in.
+        const DEAREST: f32 = 20.0;
+        const FEW: f64 = 0.3;
+        // So many rounds without getting better are enough. Pairs are few and matter most.
+        let patience = if self.is_planning { 14 } else { 6 };
         let mut best = (usize::MAX, 0);
+        let mut most = 0;
         for round in 1..=rounds {
             self.round = round;
             let mut again = Vec::new();
@@ -551,7 +566,7 @@ impl<'a> Router<'a> {
             let bad = fights + self.missing() as usize;
             if bad < best.0 {
                 best = (bad, round);
-            } else if fights > 0 && round > best.1 + PATIENCE {
+            } else if fights > 0 && round > best.1 + patience {
                 break;
             }
             self.is_stuck = round > best.1 + 2;
@@ -564,7 +579,10 @@ impl<'a> Router<'a> {
                 }
                 continue;
             }
-            self.costs.conflict = (self.costs.conflict * 1.35).min(1e4);
+            most = most.max(fights);
+            if self.costs.conflict < DEAREST || (fights as f64) < FEW * most as f64 {
+                self.costs.conflict = (self.costs.conflict * 1.35).min(1e4);
+            }
             self.margin += 5;
             self.route_all(&again, true);
         }
@@ -1238,6 +1256,25 @@ impl<'a> Router<'a> {
             (v.cell, grid.nearest(v.at) as u32)
         });
         self.routes[net as usize].moved = moved.filter(|m| m.0 != m.1).collect();
+        let old = std::mem::replace(&mut self.routes[net as usize].spans, spans);
+        self.maps.count(&old, false);
+        self.maps.count(&self.routes[net as usize].spans, true);
+    }
+
+    /// The same for a pair, once it has its two lines. Next to vias these need more room in some places
+    /// than the wide track had, and less in others.
+    pub fn set_lines(&mut self, net: u32, lines: &[Vec<Piece>; 2]) {
+        let mut spans = Vec::new();
+        for p in lines.iter().flatten() {
+            let class = self.task.nets[p.net as usize].class;
+            if p.drill > 0.0 {
+                let is_small = self.task.classes[class].small_via.is_some_and(|v| (v.width, v.drill) == (2.0 * p.half, p.drill));
+                self.maps.cover_via(self.task, self.maps.via_of[class][is_small as usize] as usize, class, p.a, &mut spans);
+            } else {
+                self.maps.cover_line(self.task, class, p.half, p.layers.trailing_zeros() as usize, p.a, p.b, &mut spans);
+            }
+        }
+        Maps::settle(&mut spans);
         let old = std::mem::replace(&mut self.routes[net as usize].spans, spans);
         self.maps.count(&old, false);
         self.maps.count(&self.routes[net as usize].spans, true);

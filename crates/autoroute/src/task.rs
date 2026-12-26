@@ -27,6 +27,10 @@ const THINNEST: Nm = 100_000;
 /// How much worse a thin track is that has no current to carry.
 const NARROW: f32 = 1.5;
 
+/// So much further tracks go for one via less, in millimetres. The first is for all boards, the others
+/// for those where something stays open.
+pub const VIA_PRICES: [f64; 2] = [3.0, 2.0];
+
 /// Nets for which the rules say the same.
 #[derive(Clone, Debug)]
 pub struct Class {
@@ -206,6 +210,7 @@ pub struct Plane {
     pub keeps: Option<f64>,
 }
 
+#[derive(Clone)]
 pub struct Task {
     pub layers: Vec<Layer>,
     /// The thickness of their copper, in millimetres.
@@ -233,6 +238,8 @@ pub struct Task {
     pub area: Outline,
     pub bounds: Rect,
     pub pairs: Vec<Pair>,
+    /// One of [`VIA_PRICES`].
+    pub via_price: f64,
 }
 
 struct Reader<'a> {
@@ -324,14 +331,22 @@ impl<'a> Reader<'a> {
     }
 
     fn planned(&self, class: usize, at: Pt, layer: Layer) -> (Track, Via) {
-        let (c, net) = (&self.classes[class], self.samples[class]);
+        self.planned_for(self.samples[class], class, at, layer)
+    }
+
+    fn planned_for(&self, net: NetId, class: usize, at: Pt, layer: Layer) -> (Track, Via) {
+        let c = &self.classes[class];
         (planned_track(self.board, at, c.width as Nm, layer, net), planned_via(self.board, at, c.via, net))
     }
 
     /// How far each class stays away from an item.
     fn gaps_to(&mut self, kind: Kind, item: Option<Item<'_>>, at: Pt, layer: Layer) -> u32 {
         let gap = |class: usize| {
-            let (track, via) = self.planned(class, at, layer);
+            // The two lines of a pair may be closer to each other than to others, so one of them does
+            // not stand for its class next to the other one.
+            let sample = self.samples[class];
+            let net = item.and_then(|i| i.net()).filter(|&n| self.checker.rules.coupled_net(n) == Some(sample)).unwrap_or(sample);
+            let (track, via) = self.planned_for(net, class, at, layer);
             let to = |i: Item<'_>| self.min(kind, i, item, Some(layer)).max(LEAST_GAP);
             Gap { track: to(Item::Track(&track)), via: to(Item::Via(&via)) }
         };
@@ -542,6 +557,7 @@ impl Task {
             thickness: r.layers.iter().map(|&l| stack.thickness(l)).collect(),
             plane_layers: r.mask(plane_layers),
             prices: Vec::new(),
+            via_price: VIA_PRICES[0],
             hole_gap: (rules.settings.setup.hole_to_hole as f64).max(LEAST_GAP),
             hole_to_copper: (rules.settings.setup.hole_clearance as f64).max(LEAST_GAP),
             layers: r.layers,
