@@ -611,6 +611,7 @@ impl Carry {
             for group in groups.iter().filter(|g| g.len() > 1) {
                 let mut left = pads(world, shove.current(), net);
                 left.retain(|&id| group.contains(&world.item(id).uid));
+                let mut tried: HashSet<ItemId> = HashSet::new();
 
                 while let Some(&first) = left.first() {
                     let node = shove.current();
@@ -626,7 +627,7 @@ impl Carry {
                     if std::env::var_os("MEND").is_some() {
                         println!("        LOST {net:?} {near:?} {:?} unlaid {} joined {is_joined}", world.item(first).pos, unlaid.contains(&net));
                     }
-                    if is_joined {
+                    if is_joined && tried.insert(lost) {
                         left.insert(0, first);
                         continue;
                     }

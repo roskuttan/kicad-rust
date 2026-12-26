@@ -102,9 +102,8 @@ pub trait Rules {
         false
     }
 
-    /// Finds the pieces of poured copper of a net at a point, or at the edge of a box around it
-    /// that reaches so far to each side. Each piece has its own number.
-    fn islands(&self, _net: Net, _at: Pt, _reach: Pt, _layer: i16, _out: &mut Vec<u32>) {}
+    /// Finds the pieces of poured copper of a net that something touches. Each has its own number.
+    fn islands(&self, _net: Net, _shape: &Shape, _layer: i16, _out: &mut Vec<u32>) {}
 
     /// Whether a point is in an area of another net.
     fn is_plane(&self, _net: Net, _at: Pt, _layer: i16) -> bool {
@@ -195,6 +194,13 @@ pub struct Obstacle {
     /// Where a line first meets the outline around it, and how far along the line that is.
     pub at: Pt,
     pub distance: Nm,
+}
+
+impl Obstacle {
+    /// Whether it is in the way of the hole of what was searched for.
+    pub fn is_of_hole(&self) -> bool {
+        self.part == HOLE
+    }
 }
 
 struct Found<'a> {

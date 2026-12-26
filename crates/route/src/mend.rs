@@ -20,8 +20,9 @@ use crate::world::{Along, ItemId, NodeId, Search, World};
 use ecad_board::ViaKind;
 use ecad_geom::{Nm, Pt, Rect, pt};
 use ecad_poly::Segment;
+use ecad_shape::Shape;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, VecDeque};
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 /// Something that a piece of a net has to stay joined to.
@@ -38,6 +39,8 @@ pub enum Anchor {
 pub struct Demand {
     pub net: Net,
     pub width: Nm,
+    /// Where it is tight, it may be as thin as this.
+    pub least: Nm,
     pub ends: [Anchor; 2],
     /// Where to start if both are poured copper.
     pub near: Pt,
@@ -72,6 +75,7 @@ struct Taken {
 struct Group {
     net: Net,
     width: Nm,
+    least: Nm,
     anchors: Vec<Anchor>,
     near: Pt,
     too_close: Vec<u64>,
@@ -141,7 +145,9 @@ impl Mend {
         self.put_back(world, node, &line, &too_close, [true, false]);
         let near = line.chain.last();
         let (net, width) = (line.net, line.width);
-        self.demands.push_back(Demand { net, width, ends, near, too_close });
+        let fixed = here(world, node, line.chain.first(), line.layer(), net);
+        let least = self.joints.thinnest(world, node, &fixed).map_or(width, |w| w.min(width));
+        self.demands.push_back(Demand { net, width, least, ends, near, too_close });
         self.settle(world, node)
     }
 
@@ -149,7 +155,10 @@ impl Mend {
     pub fn join(&mut self, world: &mut World, node: NodeId, net: Net, near: Pt, ends: [Anchor; 2]) -> bool {
         self.start();
         let Some(width) = self.usual_width(world, net) else { return false };
-        self.demands.push_back(Demand { net, width, ends, near, too_close: Vec::new() });
+        let from = ends.iter().filter_map(|a| if let Anchor::Thing(id) = a { Some(*id) } else { None });
+        let from: Vec<ItemId> = from.collect();
+        let least = self.joints.thinnest(world, node, &from).map_or(width, |w| w.min(width));
+        self.demands.push_back(Demand { net, width, least, ends, near, too_close: Vec::new() });
         self.settle(world, node)
     }
 
@@ -216,10 +225,14 @@ impl Mend {
             false => self.ports(world, &from, near),
         };
         let goals = Goals { ports: self.ports(world, &to, near), islands: to.islands };
-        for wider in [1, 3] {
-            let look = Look { mend: self, world, node, demand, wider };
-            let Some(way) = look.find(&ports, &goals) else { continue };
-            return self.put(world, node, demand, way);
+        let thin = Demand { width: demand.least, ..demand.clone() };
+        let is_thinner = demand.least < demand.width;
+        for demand in [Some(demand), is_thinner.then_some(&thin)].into_iter().flatten() {
+            for wider in [1, 3] {
+                let look = Look { mend: self, world, node, demand, wider };
+                let Some(way) = look.find(&ports, &goals) else { continue };
+                return self.put(world, node, demand, way);
+            }
         }
         false
     }
@@ -377,10 +390,10 @@ impl Mend {
             anchors.extend(joined.islands.iter().map(|&i| Anchor::Pour(i)));
             let item = world.item(id);
             *self.taken.entry(item.net).or_default() += 1;
-            let width = joined.items.iter().map(|&id| world.item(id)).filter(|i| i.is_track());
-            let width = width.map(Item::width).min().or_else(|| self.usual_width(world, item.net));
-            let (width, near) = (width.unwrap_or(0), item.pos);
-            out.groups.push(Group { net: item.net, width, anchors, near, too_close: Vec::new() });
+            let least = self.joints.thinnest(world, node, &[id]);
+            let width = least.or_else(|| self.usual_width(world, item.net)).unwrap_or(0);
+            let (least, near, too_close) = (width, item.pos, Vec::new());
+            out.groups.push(Group { net: item.net, width, least, anchors, near, too_close });
         }
         for mut line in lines {
             let close = close_to(world, node, &line);
@@ -448,6 +461,7 @@ impl Mend {
                     Some((one, _)) => self.demands.push_back(Demand {
                         net: group.net,
                         width: group.width,
+                        least: group.least,
                         ends: [*one, anchor],
                         near: group.near,
                         too_close: group.too_close.clone(),
@@ -678,6 +692,60 @@ struct Goals {
     islands: Vec<Island>,
 }
 
+/// What wants to be somewhere.
+#[derive(Clone, Copy)]
+enum Probe {
+    /// On a layer.
+    Track(i16),
+    /// With its diameter and drill.
+    Via((Nm, Nm)),
+}
+
+/// What it costs to be somewhere, as far as that is known.
+struct Maps {
+    floors: Vec<Option<Floor>>,
+    /// For vias.
+    drills: Floor,
+}
+
+/// How long a diagonal step is.
+fn diagonal(step: u32) -> u32 {
+    step / 1000 * 1415
+}
+
+/// For each place on each layer, how far it is to the nearest end if nothing is in the way.
+fn far_from(grid: &Grid, ends: &[u32], layers: usize) -> Vec<u32> {
+    let (count, step) = (grid.size(), grid.step as u32);
+    let slant = diagonal(step).min(2 * step);
+    let mut out: Vec<u32> = ends.iter().map(|&e| if e == NOWHERE { u32::MAX } else { 0 }).collect();
+    let mut any = vec![u32::MAX; count];
+    for layer in 0..layers {
+        let own = &mut out[layer * count..(layer + 1) * count];
+        if own.iter().all(|&d| d == u32::MAX) {
+            continue;
+        }
+        let near = |own: &[u32], cell: usize, sides: [(i32, i32); 4]| {
+            let (x, y) = (cell as i32 % grid.across, cell as i32 / grid.across);
+            let all = sides.into_iter().filter_map(|(dx, dy)| {
+                let long = if dx != 0 && dy != 0 { slant } else { step };
+                grid.cell(x + dx, y + dy).map(|c| own[c].saturating_add(long))
+            });
+            all.min().unwrap_or(u32::MAX).min(own[cell])
+        };
+        for cell in 0..count {
+            own[cell] = near(own, cell, [(-1, 0), (-1, -1), (0, -1), (1, -1)]);
+        }
+        for cell in (0..count).rev() {
+            own[cell] = near(own, cell, [(1, 0), (1, 1), (0, 1), (-1, 1)]);
+        }
+        any.iter_mut().zip(own.iter()).for_each(|(a, &d)| *a = d.min(*a));
+    }
+    for (state, far) in out.iter_mut().enumerate() {
+        *far = (*far).min(any[state % count].saturating_add(VIA as u32));
+    }
+    out
+}
+
 /// One search for a way.
 struct Look<'a, 'w> {
     mend: &'a Mend,
@@ -739,26 +807,54 @@ impl Grid {
 impl Look<'_, '_> {
     /// The best way from one of the ports to one of the goals, or to an area of the net.
     fn find(&self, ports: &[Port], goals: &Goals) -> Option<Way> {
+        /// So often it looks for another place for a via.
+        const TRIES: usize = 12;
+        let mut no_via: Vec<Pt> = Vec::new();
+        let grid = self.grid(ports, &goals.ports)?;
+        let mut maps = Maps {
+            floors: (0..self.mend.layers).map(|_| None).collect(),
+            drills: self.floor(&grid, 0),
+        };
+        for _ in 0..TRIES {
+            let way = self.find_with(&grid, &mut maps, ports, goals, &no_via)?;
+            // Holes are only looked at here, as that takes longer.
+            let bad = way.vias.iter().filter(|&&p| !self.has_room_for_via(p));
+            let old = no_via.len();
+            no_via.extend(bad);
+            if no_via.len() == old {
+                return Some(way);
+            }
+        }
+        None
+    }
+
+    fn find_with(
+        &self,
+        grid: &Grid,
+        maps: &mut Maps,
+        ports: &[Port],
+        goals: &Goals,
+        no_via: &[Pt],
+    ) -> Option<Way> {
         let (goals, islands) = (&goals.ports, &goals.islands);
         let to_plane = !islands.is_empty();
-        let grid = self.grid(ports, goals)?;
+        let Maps { floors, drills } = maps;
         let count = grid.size();
         let layers = self.mend.layers as usize;
-        let mut floors: Vec<Option<Floor>> = (0..layers).map(|_| None).collect();
-        let mut vias: HashMap<usize, u32> = HashMap::new();
+        let via_size = self.mend.via_size(self.world, self.demand.net);
         let total = count * layers;
         let mut best = vec![CLOSED; total];
         let mut before = vec![NOWHERE; count * layers];
         let mut ends = vec![NOWHERE; count * layers];
         let is_inside = |p: &&Port| grid.area().contains(p.at);
         let cost_at = |floors: &mut Vec<Option<Floor>>, layer: usize, cell: usize| {
-            let floor = floors[layer].get_or_insert_with(|| self.floor(&grid, layer as i16));
-            self.look_at(&grid, layer as i16, floor, cell);
+            let floor = floors[layer].get_or_insert_with(|| self.floor(grid, layer as i16));
+            self.look_at(grid, Probe::Track(layer as i16), floor, cell);
             floor.cost[cell]
         };
         for (i, goal) in goals.iter().enumerate().filter(|(_, p)| is_inside(p)) {
             let on = goal.layer as usize;
-            let is_tight = grid.near(goal.at).any(|cell| cost_at(&mut floors, on, cell) == CLOSED);
+            let is_tight = grid.near(goal.at).any(|cell| cost_at(floors, on, cell) == CLOSED);
             for cell in grid.near(goal.at) {
                 if is_tight && !self.is_linked(goal.at, grid.place(cell), goal.layer) {
                     continue;
@@ -770,29 +866,18 @@ impl Look<'_, '_> {
                 }
             }
         }
-        let own_pads = self.own_pads(&grid);
-        let goal_area = goals.iter().filter(is_inside).fold(None, |r: Option<Rect>, p| {
-            let r = r.unwrap_or(Rect { min: p.at, max: p.at });
-            Some(Rect {
-                min: pt(r.min.x.min(p.at.x), r.min.y.min(p.at.y)),
-                max: pt(r.max.x.max(p.at.x), r.max.y.max(p.at.y)),
-            })
-        });
-        let left = |cell: usize| -> u32 {
-            let (Some(r), false) = (goal_area, to_plane) else { return 0 };
-            let p = grid.place(cell);
-            let x = (r.min.x - p.x).max(p.x - r.max.x).max(0) as i64;
-            let y = (r.min.y - p.y).max(p.y - r.max.y).max(0) as i64;
-            (x.max(y) + x.min(y) * 41 / 100) as u32
-        };
+        let own_pads = self.own_pads(grid);
+        // How far it is to the goals at least, on each layer.
+        let far = if to_plane { Vec::new() } else { far_from(grid, &ends, layers) };
+        let left = |state: usize| far.get(state).copied().unwrap_or(0);
         let mut open = BinaryHeap::new();
         let first = u32::MAX / 2;
         for (i, port) in ports.iter().enumerate().filter(|(_, p)| is_inside(p)) {
             let on = port.layer as usize;
-            let is_tight = grid.near(port.at).any(|cell| cost_at(&mut floors, on, cell) == CLOSED);
+            let is_tight = grid.near(port.at).any(|cell| cost_at(floors, on, cell) == CLOSED);
             for cell in grid.near(port.at) {
                 let state = port.layer as usize * count + cell;
-                let extra = cost_at(&mut floors, on, cell);
+                let extra = cost_at(floors, on, cell);
                 if extra == CLOSED
                     || (is_tight && !self.is_linked(port.at, grid.place(cell), port.layer))
                 {
@@ -802,7 +887,7 @@ impl Look<'_, '_> {
                 if cost < best[state] {
                     best[state] = cost;
                     before[state] = first + i as u32;
-                    open.push(Reverse((cost + left(cell), cost, state)));
+                    open.push(Reverse((cost.saturating_add(left(state)), cost, state)));
                 }
             }
         }
@@ -820,8 +905,10 @@ impl Look<'_, '_> {
             let (layer, cell) = (state / count, state % count);
             if is_via {
                 let here = grid.place(cell);
-                let via = *vias.entry(cell).or_insert_with(|| self.via_cost(here, &own_pads));
-                if via == CLOSED {
+                let Some(size) = via_size else { continue };
+                self.look_at(grid, Probe::Via(size), drills, cell);
+                let via = drills.cost[cell];
+                if via == CLOSED || no_via.contains(&here) || !self.may_drill_at(here, &own_pads) {
                     continue;
                 }
                 if to_plane && (0..layers).any(|l| self.is_poured(here, l as i16, islands)) {
@@ -834,12 +921,12 @@ impl Look<'_, '_> {
                     if cost >= best[next] {
                         continue;
                     }
-                    if cost_at(&mut floors, l, cell) == CLOSED {
+                    if cost_at(floors, l, cell) == CLOSED {
                         continue;
                     }
                     best[next] = cost;
                     before[next] = state as u32;
-                    open.push(Reverse((cost.saturating_add(left(cell)), cost, next)));
+                    open.push(Reverse((cost.saturating_add(left(next)), cost, next)));
                 }
                 continue;
             }
@@ -872,12 +959,12 @@ impl Look<'_, '_> {
                     continue;
                 }
                 let Some(next) = grid.cell(x + v.x, y + v.y) else { continue };
-                let extra = cost_at(&mut floors, layer, next);
+                let extra = cost_at(floors, layer, next);
                 if extra == CLOSED {
                     continue;
                 }
                 let long = grid.step as u32;
-                let long = if dir.is_diagonal() { long / 1000 * 1415 } else { long };
+                let long = if dir.is_diagonal() { diagonal(long) } else { long };
                 let turn = match along {
                     2 => 0,
                     1 => self.demand.width as u32 / 2,
@@ -888,7 +975,7 @@ impl Look<'_, '_> {
                 if cost < best[next_state] {
                     best[next_state] = cost;
                     before[next_state] = state as u32;
-                    open.push(Reverse((cost.saturating_add(left(next)), cost, next_state)));
+                    open.push(Reverse((cost.saturating_add(left(next_state)), cost, next_state)));
                 }
             }
             // Through to the other layers. Whether there is room is only asked if that is needed.
@@ -896,11 +983,13 @@ impl Look<'_, '_> {
             let is_worth = layers > 1
                 && (to_plane || (0..layers).any(|l| l != layer && base < best[l * count + cell]));
             if is_worth {
-                open.push(Reverse((base.saturating_add(left(cell)), cost, total + state)));
+                let left = (0..layers).filter(|&l| l != layer).map(|l| left(l * count + cell));
+                let left = left.min().unwrap_or(0);
+                open.push(Reverse((base.saturating_add(left), cost, total + state)));
             }
         }
         if std::env::var_os("MEND").is_some() {
-            println!("        {} ports {} goals plane {to_plane} grid {}x{} step {} looks {looks} vias {} found {}", ports.len(), goals.len(), grid.across, grid.down, grid.step, vias.len(), found.is_some());
+            println!("        {} ports {} goals plane {to_plane} grid {}x{} step {} looks {looks} found {}", ports.len(), goals.len(), grid.across, grid.down, grid.step, found.is_some());
         }
         let (mut state, goal, ends_in_via) = found?;
         // Back to the start.
@@ -1015,6 +1104,7 @@ impl Look<'_, '_> {
     fn price(&self, id: ItemId) -> u32 {
         let item = self.world.item(id.whole());
         if !self.mend.may_take
+            || item.net == self.demand.net
             || item.is_locked()
             || item.kind == Kinds::SOLID
             || item.traits.is_virtual
@@ -1039,7 +1129,7 @@ impl Look<'_, '_> {
     }
 
     /// Finds out what the places around one cost, unless that is known.
-    fn look_at(&self, grid: &Grid, layer: i16, floor: &mut Floor, cell: usize) {
+    fn look_at(&self, grid: &Grid, probe: Probe, floor: &mut Floor, cell: usize) {
         let (column, row) = (cell as i32 % grid.across / TILE, cell as i32 / grid.across / TILE);
         let tile = (row * (grid.across / TILE + 1) + column) as usize;
         if std::mem::replace(&mut floor.is_known[tile], true) {
@@ -1055,18 +1145,52 @@ impl Look<'_, '_> {
         let area = Rect { min: place(first), max: place(last) };
         let middle = area.min.y + (area.max.y - area.min.y) / 2;
         // Between two places, a line gets nearer to a corner than at the places.
-        let extra = grid.step * 3 / 10 + 1;
-        let more = demand.width / 2 + extra;
-        let line = seg(pt(area.min.x - more, middle), pt(area.max.x + more, middle));
-        let wide = area.max.y - area.min.y + 2 * more;
-        let all = Item::segment(line, wide, demand.net, layer);
+        let extra = if let Probe::Track(_) = probe { grid.step * 3 / 10 + 1 } else { 0 };
+        // One that covers all places at once.
+        let covers = |width: Nm| {
+            let more = width / 2 + extra;
+            let line = seg(pt(area.min.x - more, middle), pt(area.max.x + more, middle));
+            Shape::Track { line, width: area.max.y - area.min.y + 2 * more }
+        };
+        let (all, layers) = match probe {
+            Probe::Track(layer) => {
+                let mut all = Item::segment(seg(area.min, area.max), demand.width, demand.net, layer);
+                all.shape = covers(demand.width);
+                (all, Layers::one(layer))
+            }
+            Probe::Via((diameter, drill)) => {
+                let layers = Layers::new(0, self.mend.layers - 1);
+                let kind = ViaKind::Through;
+                let mut all = Item::via(area.min, layers, diameter, drill, demand.net, kind);
+                all.shape = covers(diameter);
+                if let Some(via) = &mut all.via {
+                    via.discs = vec![(0, covers(diameter))];
+                }
+                if let Some(hole) = &mut all.hole {
+                    hole.shape = covers(drill);
+                }
+                (all, layers)
+            }
+        };
         let gap = lenient(&demand.too_close);
         let search = Search { clearance: Some(&gap), ..Search::default() };
+        let mut priced: HashSet<ItemId> = HashSet::new();
         for hit in world.hits(self.node, &(&all).into(), &search) {
             let gap = hit.clearance + extra;
-            let hull = world.hull(hit.item, gap, demand.width, layer);
+            let layer = world.thing(hit.item).layers().shared(layers).start;
+            let (width, steps) = match probe {
+                Probe::Track(_) => (demand.width, grid.step),
+                Probe::Via((diameter, drill)) => {
+                    (if hit.is_of_hole() { drill } else { diameter }, diameter)
+                }
+            };
+            let hull = world.hull(hit.item, gap, width, layer);
             let r = hull.bounds();
-            let price = self.price(hit.item).saturating_mul(grid.step as u32);
+            let price = self.price(hit.item).saturating_mul(steps as u32);
+            // Its hole does not cost more.
+            if price < CLOSED && !priced.insert(hit.item.whole()) {
+                continue;
+            }
             let range = |a: Nm, b: Nm, from: Nm, first: i32, last: i32| {
                 ((a - from).div_euclid(grid.step)).max(first)..=((b - from) / grid.step).min(last)
             };
@@ -1106,19 +1230,16 @@ impl Look<'_, '_> {
         })
     }
 
-    /// What a via there costs besides its usual price.
-    fn via_cost(&self, p: Pt, own_pads: &[ItemId]) -> u32 {
-        if !self.may_drill_at(p, own_pads) {
-            return CLOSED;
-        }
+    /// Whether nothing fixed is in the way of a via, also of its hole.
+    fn has_room_for_via(&self, p: Pt) -> bool {
         let (world, net) = (self.world, self.demand.net);
-        let Some((diameter, drill)) = self.mend.via_size(world, net) else { return CLOSED };
+        let Some((diameter, drill)) = self.mend.via_size(world, net) else { return false };
         let all = Layers::new(0, self.mend.layers - 1);
         let via = Item::via(p, all, diameter, drill, net, ViaKind::Through);
-        let hits = world.hits(self.node, &(&via).into(), &Search::default());
-        hits.iter().fold(0u32, |sum, hit| {
-            sum.saturating_add(self.price(hit.item).saturating_mul(diameter as u32))
-        })
+        let is_fixed = |id: ItemId, _: &Thing| self.price(id) == CLOSED;
+        let search = Search { filter: Some(&is_fixed), ..Search::default() };
+        let is_free = |t: &Thing| world.hits(self.node, t, &search).is_empty();
+        is_free(&(&via).into()) && Thing::hole_of(&via).is_none_or(|h| is_free(&h))
     }
 
     fn is_poured(&self, p: Pt, layer: i16, islands: &[Island]) -> bool {

@@ -91,6 +91,25 @@ impl Pour {
         };
         self.area.contains(p) && self.rows[self.row(p.y)].iter().filter(crosses).count() % 2 == 1
     }
+
+    fn touches(&self, shape: &Shape) -> bool {
+        let area = shape.bounds();
+        if !self.area.touches(&area) {
+            return false;
+        }
+        let middle = pt(
+            area.min.x + (area.max.x - area.min.x) / 2,
+            area.min.y + (area.max.y - area.min.y) / 2,
+        );
+        if self.contains(middle) && shape.contains(middle) {
+            return true;
+        }
+        let near = |s: &&Segment| {
+            Rect::of([s.a, s.b]).touches(&area) && Shape::track(s.a, s.b, 0).touches(shape, 0)
+        };
+        let rows = self.row(area.min.y.max(self.area.min.y))..=self.row(area.max.y.min(self.area.max.y));
+        area.min != area.max && self.rows[rows].iter().flatten().any(|s| near(&s))
+    }
 }
 
 /// All copper of areas. Where an area is not filled yet, its outline stands for it.
@@ -384,22 +403,11 @@ impl Rules for BoardRules<'_> {
         zones.any(|z| z.area.touches(shape, 0))
     }
 
-    fn islands(&self, net: Net, at: Pt, reach: Pt, layer: i16, out: &mut Vec<u32>) {
+    fn islands(&self, net: Net, shape: &Shape, layer: i16, out: &mut Vec<u32>) {
         let (Some(net), Some(layer)) = (net.code(), self.layers.layer(layer)) else { return };
         let pours = self.pours.get_or_init(|| pours_of(self.checker.board, &self.layers));
         let Some(own) = pours.get(&(NetId(net), layer)) else { return };
-        let box_around = Rect { min: at - reach, max: at + reach };
-        let sides = [-1, 0, 1];
-        let is_on = |pour: &&Pour| {
-            pour.area.touches(&box_around)
-                && (pour.contains(at)
-                    || (reach != pt(0, 0)
-                        && sides.iter().any(|x| {
-                            let at = |y: &Nm| pt(at.x + x * reach.x, at.y + y * reach.y);
-                            sides.iter().any(|y| pour.contains(at(y)))
-                        })))
-        };
-        out.extend(own.iter().filter(is_on).map(|pour| pour.number));
+        out.extend(own.iter().filter(|pour| pour.touches(shape)).map(|pour| pour.number));
     }
 
     fn is_plane(&self, net: Net, at: Pt, layer: i16) -> bool {
