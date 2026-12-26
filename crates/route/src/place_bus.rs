@@ -91,14 +91,17 @@ impl Trace {
     }
 }
 
+/// What is gone around: these kinds, and own tracks and vias or not.
+type Around = (u8, bool);
+
 /// What takes long to find, and stays the same while only the pointer moves. The keys tell what is
 /// gone around.
 #[derive(Debug, Default)]
 struct Known {
     /// Ways into lanes that take more than a few corners, by the direction of the lanes.
-    gathered: HashMap<((u8, bool), Dir), Option<Exit>>,
+    gathered: HashMap<(Around, Dir), Option<Exit>>,
     /// Ways of each line for itself to these things.
-    single: HashMap<((u8, bool), Vec<ItemId>), Option<Vec<Chain>>>,
+    single: HashMap<(Around, Vec<ItemId>), Option<Vec<Chain>>>,
 }
 
 #[derive(Debug)]
@@ -268,7 +271,7 @@ impl BusPlacer {
         let find = |(i, &net): (usize, &Net)| {
             if net == own.net {
                 let is_other = to != self.from[i].at;
-                return is_other.then(|| (to, target));
+                return is_other.then_some((to, target));
             }
             let kinds = Kinds::SOLID.or(Kinds::VIA).or(Kinds::TRACK);
             let all = world.in_net(self.node, net, kinds).into_iter();
@@ -430,7 +433,7 @@ struct Way<'a> {
     bus: &'a BusPlacer,
     world: &'a World<'a>,
     /// What it goes around, as a key.
-    kinds: (u8, bool),
+    kinds: Around,
     /// When to give up looking for ways that take long.
     until: Instant,
     /// Tells what to go around.
@@ -458,8 +461,18 @@ impl Way<'_> {
                 out.whole = self.straight(all).or_else(|| self.singly(all));
                 return out;
             }
+            Goal::Point if starts.is_empty() => out.whole = self.comb(to),
             _ if starts.is_empty() => return out,
-            Goal::Point => self.connect(&starts, None, to, &mut out),
+            Goal::Point => {
+                self.connect(&starts, None, to, &mut out);
+                // Close to where they start there is no room to come together. A long way round
+                // to the pointer is not what anyone wants then.
+                let ahead = i64::from(distance(middle_of(bus.from.iter().map(|e| e.at)), to));
+                let most = (2 * ahead + 2 * i64::from(self.wide().width)) * bus.nets.len() as i64;
+                if out.whole.as_ref().is_none_or(|t| t.length() > most) {
+                    out.whole = self.comb(to).or(out.whole);
+                }
+            }
             Goal::Things(all) => {
                 let ends: Vec<End> = all.iter().map(|e| e.0.clone()).collect();
                 self.connect(&starts, Some((&self.exits(&ends, &[]), None)), to, &mut out);
@@ -483,6 +496,22 @@ impl Way<'_> {
             }
         }
         out
+    }
+
+    /// All lines straight on, as far as the pointer is.
+    fn comb(&self, to: Pt) -> Option<Trace> {
+        let bus = self.bus;
+        let off = to - middle_of(bus.from.iter().map(|e| e.at));
+        let is_level = off.x.abs() > off.y.abs();
+        let dir = if is_level { Dir::of(pt(off.x, 0)) } else { Dir::of(pt(0, off.y)) };
+        let way = |e: &End| {
+            let last = if is_level { pt(to.x, e.at.y) } else { pt(e.at.x, to.y) };
+            let goes_on = e.dir == Dir::NONE || [e.dir, e.dir.left(), e.dir.right()].contains(&dir);
+            let is_ahead = last != e.at && Dir::of(last - e.at) == dir;
+            (goes_on && is_ahead).then(|| [e.at, last].into_iter().collect())
+        };
+        let chains: Vec<Chain> = bus.from.iter().map(way).collect::<Option<_>>()?;
+        self.is_sound(&chains).then_some(Trace { chains, ..Trace::default() })
     }
 
     /// The ways to things there with one corner at most, if none is in the way of another. Between

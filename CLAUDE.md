@@ -65,7 +65,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Design checks | Teardrops switched on and off by a command and in the window (in work); then refill of only some zones |
 | Autorouter | No fast tracks over gaps in the ground (in work), fewer rounds on full boards, 12-layer boards, graphics card, blind vias, numbers against other routers |
 | Placement | Names placed alike in equal circuits, vme-wren again once the router is faster |
-| Router | Several tracks side by side, parts that push tracks aside, BGA fanout |
+| Router | Parts that push tracks aside, BGA fanout |
 | Simulation | Displays, sensors, memories and drivers from their data sheets, each chip marked as running, approximated or not simulated (next); more processors (ATmega328P and STM32F103 run) and ready modules; tolerances, static discharge, lost voltage in colours, digital parts of SPICE |
 | Importers | The rest of PADS (its own files, schematics, libraries), then others by use; DXF in, STEP out |
 | Factory files | IPC-2581, ODB++, searchable text on boards |

@@ -2,19 +2,36 @@
 
 ## State
 - Done: single tracks and vias. Marks obstacles, walks around, shoves, tidies, drags sides, corners, arcs and vias; snapping; result as one board edit. Differential pairs, with vias.
+- Several tracks are laid side by side, from pads, vias or loose ends to pads, with rows of vias (`place_bus.rs`).
 - Both lines of a pair, or several tracks and vias, are dragged together (`bundle.rs`).
 - In the window: single tracks (W; V via, F bend, Shift W width, M or mouse drags) and pairs (B one line or both, Alt W only pairs), with the width that `ecad-advice` finds and its tips. Dragging one of several selected tracks drags all of them, and one line of a pair brings the other (B: only one).
+- Several at once in the window: G takes all beside it that go to the same part, Shift click adds or leaves out one, and W with several pads selected lays exactly those. As a command: `--together` or `--with U1.4,U1.5`.
 - As a command: `ecad track BOARD J1.1 U2.5` (`crates/cli/src/track.rs`), with points and vias on the way, and `ecad drag BOARD 120.5,80 by 0,2 --with 122,80` (`drag.rs`).
 - Tracks and pairs that are wider than a pad get narrower there (`neck.rs`).
 - Length tuning has its own note: [length-tuning](length-tuning.md).
-- Next, in this order: several tracks side by side; parts that push tracks aside; BGA fanout.
-- Most votes in KiCad's tracker: thick tracks that enter pads smartly (#8027, done), several tracks side by side (#2186), dragging pairs (#2005, done), pushing while parts are placed or dragged (#5291, #4214), dragging several tracks (#15766, done), BGA fanout (#9568).
+- Next, in this order: parts that push tracks aside; BGA fanout.
+- Most votes in KiCad's tracker: thick tracks that enter pads smartly (#8027, done), several tracks side by side (#2186, done), dragging pairs (#2005, done), pushing while parts are placed or dragged (#5291, #4214), dragging several tracks (#15766, done), BGA fanout (#9568).
 - Not done: filling areas again after a track in the window; new teardrops after a drag; tracks that get narrower in the middle, such as between two pins; vias that are pushed out of the area of their net; tuning the length of a pair's line again after a drag.
 
 ## Pairs
 - The two lines are led as one wide line, by a search on a fine grid (`maze.rs`), then split (`wide.rs`). Shapes at the start and the end are "gates" (`gates.rs`). KiCad's way (`pair_tidy.rs`, `mate.rs`) is only used with `Settings::like_kicad`.
 - Near narrow pads there can be too little room to come together. Then each line goes there for itself (`Wide::singly`).
 - In the window both lines are laid if the nets are partners in `ecad-intent` and the other half is within 5 mm. So `BAT+` and `BAT-` are no pair by themselves, but `DP` and `DM` are (`lane.rs`: `Lines`).
+
+## Several side by side
+- `Router::alike` (`alike.rs`) finds the group: pads of the same size on the same part, no more than 3.3 pitches from one to the next, whose nets lead to the same other part. Nets on more than 4 parts are supplies and don't count.
+- `BusPlacer` (`place_bus.rs`) tries, for each place of the pointer:
+  1. The *ribbon*: all lines as one wide line on the grid of `maze.rs`, then split into lanes. `fan.rs` works out the ways from the ends into the lanes. Each fan has a second start a quarter of the width further on (`Exit::can_turn`), as lines on the inside of a turn turn earlier.
+  2. To pads: each line straight or with one corner, if that is shorter (`straight`).
+  3. `together.rs`: each line searches for itself, and places that two want get more expensive with each round (PathFinder). For ends in no order, such as connectors with several rows, and for targets that the ribbon does not fit to. It stops after 400 ms, and the result is kept until the next click.
+  4. Close to the pads, where there is no room to come together: all straight on up to the pointer (`comb`).
+- Vias stand in a row in one of four directions, in rings around the pointer.
+- Lines keep their order, so on one layer rows in the wrong order don't arrive. Then the lines are not laid, and the foot of the window says so.
+- Trap: tracks that are pushed aside must see the pads of the group. KiCad skips all of its nets in the shove, also for the others, and so pushes them onto pads of a pair (`Shove::skipped`).
+- Trap: `Nm` is an `i32`. A length times 141422 is too much for it, without a word in a release build.
+- Checked with `crates/route/tests/groups.rs`, which takes groups off 12 demo boards of KiCad and lays them again (its header names the settings): on boards with nothing else on them 38 of 49 groups arrive, between all other tracks 28 to 30 of 48 (the time limit makes the difference). With a row of vias exactly halfway 28 of 49 and 19 of 48. What is left: 14 to 37 lines at once, BGAs, and ends in the wrong order.
+- Half of the moves take 1 to 17 ms, by the board, 9 in 10 under 134 ms, the slowest 2 s (37 lines).
+- KiCad 11 checked 82 of these boards before and after: nothing new is too close or touches.
 
 ## Necks
 - A neck is the narrow part from a pad to the nearest place where the track has room with its full width. It is as wide as the pad, or narrower if that does not fit, down to what the rules allow. A track with necks is up to three ordinary lines that move, click and undo as one (`Necked` wraps the placer of a track or pair and is one itself).
