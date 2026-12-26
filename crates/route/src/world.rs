@@ -207,6 +207,8 @@ pub struct World<'a> {
     /// What branches that became part of the board have changed.
     lost: BTreeSet<Origin>,
     new: BTreeSet<ItemId>,
+    /// What the world was filled with and is no longer there.
+    gone: Vec<Item>,
     /// The largest distance that has to be searched.
     pub max_clearance: Nm,
     pub rules: Box<dyn Rules + Send + 'a>,
@@ -228,6 +230,7 @@ impl<'a> World<'a> {
             garbage: Vec::new(),
             lost: BTreeSet::new(),
             new: BTreeSet::new(),
+            gone: Vec::new(),
             max_clearance,
             rules,
             edge_gaps: Vec::new(),
@@ -670,6 +673,10 @@ impl<'a> World<'a> {
             return;
         }
         let (hidden, added) = self.changes(node);
+        let is_first = |id: &&ItemId| !id.is_hole() && !self.new.contains(id);
+        let gone: Vec<Item> =
+            hidden.iter().filter(is_first).map(|&id| self.item(id).clone()).collect();
+        self.gone.extend(gone);
         (self.lost, self.new) = self.since_start(node);
         for id in hidden {
             self.remove(ROOT, id);
@@ -680,6 +687,27 @@ impl<'a> World<'a> {
             item.marker = 0;
             self.place(ROOT, id);
         }
+        self.settle();
+    }
+
+    /// Whether nothing has become part of the board since the world was filled.
+    pub fn is_untouched(&self) -> bool {
+        self.new.is_empty() && self.gone.is_empty()
+    }
+
+    /// Goes back to what the world was filled with.
+    pub fn start_over(&mut self) {
+        for id in std::mem::take(&mut self.new) {
+            self.remove(ROOT, id);
+        }
+        for item in std::mem::take(&mut self.gone) {
+            self.add(ROOT, item);
+        }
+        self.lost.clear();
+        self.settle();
+    }
+
+    fn settle(&mut self) {
         self.kill_children(ROOT);
         for id in std::mem::take(&mut self.garbage) {
             if self.owner(id) != Some(ROOT) {

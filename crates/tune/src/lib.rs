@@ -4,21 +4,26 @@
 //! pairs on it, or from nets that a person names. [`tune`] then lays shapes for all that are too
 //! short. The connections with the least room come first, and those that did not get enough come
 //! earlier the next time.
+//!
+//! A [`Bench`] does the same for one connection at a time, where a person points.
 
+mod bench;
 mod plan;
 mod wants;
 
+pub use bench::{Bench, Goal, Seen};
+pub use plan::Aim;
 pub use wants::{Ask, Want, wants};
 
 use ecad_board::{Board, EditError, NetId};
 use ecad_connect::settle_nets;
 use ecad_intent::Intent;
 use ecad_roles::Roles;
-use ecad_route::{Purpose, Reason, SavedShape, Tuning};
+use ecad_route::{Changes, Reason, SavedShape, Shaped, Tuning};
 use ecad_rules::Rules;
 use ecad_sexpr::NodeId;
 use ecad_shape::Places;
-use plan::{Laid, Planner};
+use plan::Planner;
 use std::collections::{HashMap, HashSet};
 
 /// How to do it.
@@ -64,16 +69,59 @@ pub struct Done {
 }
 
 /// What is known about a board besides itself.
-struct Known {
+pub struct Known {
     rules: Rules,
     intent: Intent,
 }
 
 impl Known {
-    fn of(board: &Board) -> Known {
+    pub fn of(board: &Board) -> Known {
         let rules = Rules::load(board, &Places::new(board));
         let intent = Intent::of(board, &Roles::of(board), &rules);
         Known { rules, intent }
+    }
+
+    pub fn places<'a>(&'a self, board: &'a Board) -> Places<'a> {
+        Places::with_rules(board, &self.rules)
+    }
+}
+
+/// A shape that has a place, but is not on the board yet.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Shape {
+    pub shaped: Shaped,
+    pub tuning: Tuning,
+    pub reason: Reason,
+}
+
+/// New shapes, and what else changes for them.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Found {
+    pub changes: Changes,
+    pub shapes: Vec<Shape>,
+}
+
+impl Found {
+    /// Puts it all on the board, as one step to undo or as a part of the last one. It has to be
+    /// the board that the shapes were made for. Gives the shapes.
+    pub fn store(
+        &self,
+        board: &mut Board,
+        label: &str,
+        along: bool,
+    ) -> Result<Vec<NodeId>, EditError> {
+        match along {
+            true => board.edit_along(label, |e| self.changes.apply(e))?,
+            false => board.edit(label, |e| self.changes.apply(e))?,
+        };
+        // The board has to know the new tracks first.
+        board.edit_along(label, |e| {
+            let mut new = Vec::new();
+            for Shape { shaped, tuning, reason } in &self.shapes {
+                new.extend(shaped.save(e, tuning, reason)?);
+            }
+            Ok(new)
+        })
     }
 }
 
@@ -89,28 +137,12 @@ pub fn tune(board: &mut Board, ask: &Ask, options: &Options) -> Result<Done, Edi
     } else {
         first.clone()
     };
-    let planner = Planner::new(board, &known, &wants, options);
+    let planner = Planner::new(board, &known, wants, options.tuning.clone(), options.rounds);
     let plan = planner.best();
+    let wants = planner.wants;
     let mut shapes = Vec::new();
-    if let Some(changes) = &plan.changes {
-        match taken_off {
-            0 => board.edit(LABEL, |e| changes.apply(e))?,
-            _ => board.edit_along(LABEL, |e| changes.apply(e))?,
-        };
-        // The board has to know the new tracks first.
-        board.edit_along(LABEL, |e| {
-            for laid in &plan.laid {
-                let want = &wants[laid.want];
-                let wanted = match laid.purpose {
-                    Purpose::Skew => [0, 0, want.best - want.least],
-                    _ => [want.least, want.best, want.most],
-                };
-                let Laid { purpose, is_enough, .. } = *laid;
-                let reason = Reason { purpose, wanted, is_time: want.is_time, is_enough };
-                shapes.extend(laid.shaped.save(e, &laid.tuning, &reason)?);
-            }
-            Ok(())
-        })?;
+    if let Some(found) = plan.found(&wants) {
+        shapes = found.store(board, LABEL, taken_off > 0)?;
         settle_nets(board);
     }
     // Measured anew, not added up.

@@ -535,11 +535,14 @@ impl Tuner {
         let is_other = |id: ItemId, _: &crate::item::Thing| !self.own.contains(&id.whole());
         let search = Search { filter: Some(&is_other), ..Search::any(kinds) };
         let mut found = Vec::new();
-        for (&(line, _), chain) in self.fields[new.field].parts.iter().zip(&new.chains) {
+        for (&(line, s), chain) in self.fields[new.field].parts.iter().zip(&new.chains) {
             if chain.self_crossing().is_some() {
                 return None;
             }
-            for side in chain.iter() {
+            // What is too close to the track as it was, such as the next pad, is not our doing.
+            let old = self.lines[line].chain.side(s);
+            let is_old = |p: Pt| old.distance_to(p) <= 1;
+            for side in chain.iter().filter(|side| !(is_old(side.a) && is_old(side.b))) {
                 let track = self.lines[line].track(side);
                 found.extend(world.hits(ROOT, &(&track).into(), &search));
             }

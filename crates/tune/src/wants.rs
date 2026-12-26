@@ -45,6 +45,11 @@ impl Want {
         self.allows(self.length)
     }
 
+    /// Asks for this length instead.
+    pub(crate) fn set(&mut self, to: i64) {
+        (self.least, self.best, self.most) = (to - NEAR, to, to + NEAR);
+    }
+
     pub(crate) fn key(&self) -> (&str, &[NetId], bool) {
         (&self.why, &self.nets, self.is_time)
     }
@@ -186,8 +191,7 @@ pub(crate) fn find(board: &Board, known: &Known, ask: &Ask) -> Vec<Want> {
                 let lengths = [length.total(), length.delay.total()];
                 let i = out.add_nets(vec![net], items, lengths, false, "", &found.open);
                 if let Some(to) = to.map(i64::from) {
-                    let want = &mut out.all[i];
-                    (want.least, want.most) = (to - NEAR, to + NEAR);
+                    out.all[i].set(to);
                     out.best[i] = Some(to);
                 }
             }
