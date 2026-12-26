@@ -5,6 +5,7 @@ use crate::{Finder, Place, flat};
 use ecad_board::{Board, Footprint, Geometry, Layer, Shape};
 use ecad_geom::{Pt, Rect, Vec2};
 use ecad_sexpr::{Doc, NodeId};
+use std::cell::LazyCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -33,6 +34,8 @@ pub struct Part {
     pub room: Room,
     /// Marked as not to be fitted.
     pub is_left_out: bool,
+    /// Nothing says how tall it is, so its body is an estimate.
+    pub is_guess: bool,
 }
 
 /// A box to draw where a model is missing.
@@ -64,7 +67,10 @@ pub fn parts(
             .filter(|m| !m.hidden)
             .collect();
         let room = room(f, place);
-        let part = |source, place, opacity| Part {
+        let plan = LazyCell::new(|| Plan::new(f, thickness));
+        let part = |source: Option<Source>, place, opacity| Part {
+            is_guess: matches!(source, Some(Source::Made(..)))
+                && plan.as_ref().is_some_and(|p| p.is_guess()),
             footprint: i as u32,
             source,
             place,
@@ -82,12 +88,15 @@ pub fn parts(
                 }
                 found
             });
-            if let Some(source) = source {
+            let is_better = || plan.as_ref().is_some_and(|p| p.is_better());
+            if let Some(source) = source
+                && !(matches!(source, Source::BuiltIn(_)) && is_better())
+            {
                 out.push(part(Some(source.clone()), place.after(&m.place), m.opacity));
             }
         }
         if out.len() == before {
-            let key = Plan::new(f, thickness).map(|p| p.key());
+            let key = plan.as_ref().map(|p| p.key());
             if key.is_some() || has_models {
                 let source =
                     key.map(|k| Source::Made(*made.entry(k.clone()).or_insert(i as u32), k));

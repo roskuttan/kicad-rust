@@ -169,3 +169,18 @@ fn a_tip_is_shown_on_the_flat_board() {
     assert!(!p.app.in_space());
     assert_eq!(p.has(), ["Part on the front  R1"]);
 }
+
+#[test]
+fn the_mask_gets_another_colour_and_one_undo_takes_it_back() {
+    let masks = r#"(38 "B.Mask" user) (39 "F.Mask" user) (44"#;
+    let board = Board::parse(&BOARD.replace("(44", masks)).unwrap();
+    let mut p = Person::at(Document::new("mask.kicad_pcb".into(), board));
+    alt_3(&mut p);
+    let text = |p: &Person| p.doc().board.doc.write(Default::default());
+    let before = text(&p);
+    p.app.paint_mask("Black");
+    assert_eq!(text(&p).matches(r#"(color "Black")"#).count(), 2, "one for each side");
+    assert!(p.app.in_space());
+    p.command('z');
+    assert_eq!(text(&p), before);
+}

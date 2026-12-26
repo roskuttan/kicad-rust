@@ -147,3 +147,37 @@ fn counts_what_is_lost_on_the_way() {
     );
     assert!(self::tips(&fixed(&board, &tips[0])).is_empty());
 }
+
+#[test]
+fn the_capacitor_of_a_battery_guard_goes_to_the_battery() {
+    let board = |back: &str| {
+        let pad = |number: u32, x: f64, net: &str, more: &str| {
+            format!(r#"(pad "{number}" smd rect (at {x} 0) (size 0.6 0.6) (layers "F.Cu") (net "{net}") {more})"#)
+        };
+        let part = |library: &str, name: &str, x: f64, pads: &str| {
+            format!(
+                r#"(footprint "{library}" (layer "F.Cu") (at {x} 10) (property "Reference" "{name}" (at 0 0) (layer "F.SilkS")) {pads})"#
+            )
+        };
+        let chip = pad(1, 0.0, "GUARD_VCC", r#"(pinfunction "VCC") (pintype "power_in")"#)
+            + &pad(2, 1.0, "BAT_N", r#"(pinfunction "VSS") (pintype "power_in")"#)
+            + &pad(3, 2.0, "GND", r#"(pinfunction "VM") (pintype "input")"#);
+        let capacitor = pad(1, 0.0, "GUARD_VCC", "") + &pad(2, -1.0, back, "");
+        let text = format!(
+            r#"(kicad_pcb (version 20260206) (generator "x") (general (thickness 1.6))
+            (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+            (gr_rect (start 0 0) (end 30 20) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
+            {}{})"#,
+            part("Package_TO_SOT_SMD:SOT-23-6", "U1", 10.0, &chip),
+            part("Capacitor_SMD:C_0402_1005Metric", "C1", 8.0, &capacitor),
+        );
+        Board::parse(text).unwrap()
+    };
+    let lacks = |back: &str| {
+        let board = board(back);
+        Advisor::new(&board, &Rules::load(&board, &NoShapes)).places(&board).iter().any(|t| t.key == "no-capacitor")
+    };
+    assert!(!lacks("BAT_N"));
+    assert!(!lacks("GND"));
+    assert!(lacks("PACK_SENSE"));
+}

@@ -7,7 +7,7 @@
 use crate::flat;
 use crate::parts::{reach, room};
 use ecad_board::{Footprint, Geometry, Layer, PadKind, PadShape};
-use ecad_casing::Casing;
+use ecad_casing::{Casing, Footing, Land, Placed, recognize};
 use ecad_geom::Pt;
 use ecad_solid::{Material, Piece, Solid};
 use std::collections::{HashMap, HashSet};
@@ -28,8 +28,9 @@ pub(crate) struct Plan {
     first: Option<P2>,
     height: Option<f32>,
     thickness: f32,
-    /// The true dimensions, if the footprint has them, and what is printed on the part.
-    casing: Option<(Casing, String)>,
+    /// The true dimensions, if the footprint has them or it is a part that is known, and what is
+    /// printed on it.
+    casing: Option<(Placed, String)>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -200,7 +201,7 @@ impl Plan {
         let is_none = NO_PARTS.contains(&library)
             || f.has_attribute("board_only")
             || f.has_attribute("exclude_from_pos_files") && f.has_attribute("exclude_from_bom");
-        if is_none || f.pads.is_empty() {
+        if is_none || f.pads.is_empty() || is_bare(f, name) {
             return None;
         }
         let is_front = f.side != Layer::B_CU;
@@ -263,21 +264,51 @@ impl Plan {
         if leads.is_empty() {
             return None;
         }
+        let height = f.field("Height").and_then(millimetres).or_else(|| height_in(name));
+        let casing = f.field(ecad_casing::FIELD).and_then(|t| t.parse().ok());
+        let casing = casing.map(|c| Placed { casing: c, at: [0.0; 2], turns: 0, is_sure: true });
+        let casing = casing.or_else(|| {
+            let land = |l: &Lead| {
+                let [a, b] = l.half;
+                let half = [a[0].abs().max(b[0].abs()), a[1].abs().max(b[1].abs())];
+                Land { at: l.at, half, hole: l.hole }
+            };
+            let pads: Vec<Land> = leads.iter().map(land).collect();
+            let names = [name, f.field("Value").unwrap_or(""), f.field("Marking").unwrap_or("")];
+            let mut found =
+                recognize(&Footing { names: &names, body: bounds(&outline), pads: &pads, first })?;
+            // What a person wrote down counts more than what is usual.
+            if let Some(height) = height {
+                let own = found.casing.clone().with_height(height);
+                (found.casing, found.is_sure) = (own.unwrap_or(found.casing), true);
+            }
+            Some(found)
+        });
         Some(Plan {
             library: library.to_owned(),
             name: name.to_owned(),
             outline,
             first: first.filter(|_| leads.len() > 2),
             leads,
-            height: f.field("Height").and_then(millimetres).or_else(|| height_in(name)),
+            height,
             thickness,
-            casing: f.field(ecad_casing::FIELD).and_then(|t| t.parse().ok()).map(|c| (c, marking(f))),
+            casing: casing.map(|c| (c, marking(f))),
         })
     }
 
     /// Nothing says how high the body is, so its width has to tell.
     pub fn is_guess(&self) -> bool {
-        self.casing.is_none() && self.height.is_none() && kin(&self.library, &self.name).is_none()
+        match &self.casing {
+            Some((placed, _)) => !placed.is_sure,
+            None => self.height.is_none() && kin(&self.library, &self.name).is_none(),
+        }
+    }
+
+    /// Whether the body shows more than the models of KiCad's library do, which leave out what is
+    /// printed on modules, or their antennas.
+    pub fn is_better(&self) -> bool {
+        let is_radio = |p: &Placed| p.is_sure && matches!(p.casing, Casing::Radio(_));
+        self.casing.as_ref().is_some_and(|(p, _)| is_radio(p))
     }
 
     /// The same for footprints that would get the same body, however they are turned.
@@ -306,7 +337,7 @@ impl Plan {
                 [l.at, [a[0].abs() + b[0].abs(), a[1].abs() + b[1].abs()]]
             });
             let marking: Vec<&str> = marking.lines().collect();
-            return casing.soldered(&marking, &pads.collect::<Vec<_>>());
+            return casing.solid(&marking, &pads.collect::<Vec<_>>());
         }
         let kin = kin(&self.library, &self.name);
         let [low, high] = bounds(&self.outline);
@@ -406,6 +437,20 @@ impl Plan {
         }
         out.done()
     }
+}
+
+/// Contacts of the board itself, which springs or clips touch later: nobody buys a part for them,
+/// and nothing is soldered there.
+fn is_bare(f: &Footprint, name: &str) -> bool {
+    let is_lying = f.pads.iter().all(|p| p.drill.is_none() && p.kind != PadKind::ThroughHole);
+    if !f.has_attribute("exclude_from_bom") || !is_lying {
+        return false;
+    }
+    let paste = if f.side == Layer::B_CU { Layer::B_PASTE } else { Layer::F_PASTE };
+    let words = [name, f.field("Value").unwrap_or(""), f.field("Description").unwrap_or("")];
+    let words = words.join(" ").to_lowercase().replace(['_', '-'], " ");
+    let says = ["pogo", "test pad", "testpad", "test point", "testpoint", "contact pad", "bare pad"];
+    f.pads.iter().all(|p| !p.layers.contains(paste)) || says.iter().any(|w| words.contains(w))
 }
 
 /// Parts whose contacts are caps at their ends, such as `R_0603_1608Metric`.
@@ -667,6 +712,10 @@ mod tests {
     use ecad_board::Board;
 
     fn body_of(library: &str, name: &str) -> Solid {
+        plan_of(library, name).solid()
+    }
+
+    fn plan_of(library: &str, name: &str) -> Plan {
         let pack = ecad_library::pack::built_in();
         let library = pack.footprints.iter().find(|l| l.name == library).unwrap();
         let text = pack.text(library.find(name).unwrap()).unwrap();
@@ -676,7 +725,7 @@ mod tests {
              (footprint \"{}:{name}\" (at 0 0) (layer{rest})",
             library.name
         ));
-        Plan::new(&board.unwrap().footprints[0], 1.6).unwrap().solid()
+        Plan::new(&board.unwrap().footprints[0], 1.6).unwrap()
     }
 
     /// Each edge is used once in each direction, and the volume is positive: nothing is open or
@@ -701,6 +750,45 @@ mod tests {
     }
 
     #[test]
+    fn bare_contacts_have_no_body() {
+        let plan = |attributes: &str, layers: &str, name: &str| {
+            let pads: String = (0..4)
+                .map(|i| format!("(pad \"{i}\" smd circle (at {i} 0) (size 0.8 0.8) (layers {layers}))"))
+                .collect();
+            let board = Board::parse(format!(
+                "(kicad_pcb (version 20240108) (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal)) \
+                 (footprint \"own:{name}\" (at 0 0) (layer \"F.Cu\") (attr {attributes}) {pads}))"
+            ));
+            Plan::new(&board.unwrap().footprints[0], 1.6).is_some()
+        };
+        let (soldered, bare) = ("\"F.Cu\" \"F.Mask\" \"F.Paste\"", "\"F.Cu\" \"F.Mask\"");
+        assert!(plan("smd", soldered, "Thing") && plan("smd", bare, "Thing"));
+        assert!(plan("smd exclude_from_bom", soldered, "Thing"));
+        assert!(!plan("smd exclude_from_bom", bare, "Thing"));
+        assert!(!plan("smd exclude_from_bom", soldered, "Pogo_1x04"));
+    }
+
+    /// Packages with a usual name get their true leads, also when no model has these sizes.
+    #[test]
+    fn known_packages_have_true_leads() {
+        for (library, name, size) in [
+            ("Package_SO", "SOIC-8-1EP_3.9x4.9mm_P1.27mm_EP2.41x3.3mm", [6.0, 4.9, 1.75]),
+            ("Package_SO", "TSSOP-20_4.4x6.5mm_P0.65mm", [6.4, 6.5, 1.2]),
+            ("Package_QFP", "LQFP-64_10x10mm_P0.5mm", [12.0, 12.0, 1.6]),
+            ("Package_TO_SOT_SMD", "SOT-23-5", [2.8, 2.9, 1.45]),
+            ("Package_DFN_QFN", "QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm", [5.0, 5.0, 0.9]),
+        ] {
+            let plan = plan_of(library, name);
+            assert!(plan.casing.is_some() && !plan.is_guess(), "{name}");
+            let [low, high] = plan.casing.unwrap().0.casing.solid(&[]).bounds().unwrap();
+            for i in 0..3 {
+                let own = high[i] - low[i];
+                assert!((own - size[i]).abs() < 0.25, "{name}: {own} for {}", size[i]);
+            }
+        }
+    }
+
+    #[test]
     fn bodies_fit_their_footprints() {
         for (library, name, size) in [
             ("Package_SO", "SOIC-8_3.9x4.9mm_P1.27mm", [6.0, 4.9]),
@@ -711,7 +799,7 @@ mod tests {
             ("Inductor_SMD", "L_12x12mm_H8mm", [12.4, 12.4]),
             ("Package_DFN_QFN", "QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm", [5.0, 5.0]),
         ] {
-            let solid = body_of(library, name);
+            let solid = Plan { casing: None, ..plan_of(library, name) }.solid();
             assert!(is_whole(&solid), "{name}");
             let [low, high] = solid.bounds().unwrap();
             for i in 0..2 {

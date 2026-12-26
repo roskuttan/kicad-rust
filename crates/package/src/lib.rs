@@ -25,6 +25,7 @@
 //! dimensions, and names follow their rules, so that a part that the library has already is found.
 
 mod draw;
+mod drawn;
 mod form;
 mod names;
 mod pins;
@@ -33,6 +34,7 @@ mod solder;
 mod symbol;
 
 pub use draw::Area;
+pub use drawn::Inside;
 pub use form::{Field, Form, Mistake, Unmatched, match_pads};
 pub use names::plain_pin_name;
 pub use pins::{Kind, Pin, PinTable, Side};
@@ -135,6 +137,38 @@ pub enum Package {
         between: Option<f64>,
         /// Counts across the rows, as pin headers do, and not around the part.
         in_pairs: bool,
+    },
+    /// Leads at the left and a wide metal tab at the right: TO-252, TO-263, SOT-223, SOT-89.
+    Tab {
+        name: String,
+        /// Away from the leads, and along them.
+        body: [Size; 2],
+        /// From the tips of the leads to the end of the tab.
+        span: Size,
+        /// How far the tab stands out of the body.
+        out: Size,
+        lead_length: Size,
+        lead_width: Size,
+        pitch: f64,
+        /// `rows` with the leads that are cut short. These are the `gaps` too and keep their
+        /// numbers.
+        pins: Pins,
+        /// What of the tab lies on the board, away from the leads and along them.
+        tab: [Size; 2],
+        /// The number of its pad. `None` for that of a lead that is cut short, or the next one.
+        tab_pin: Option<u32>,
+    },
+    /// A body that stands on a row of leads: TO-220, TO-247, TO-92.
+    Upright {
+        name: String,
+        /// Along the leads, and from the front to the back.
+        body: [Size; 2],
+        /// The thickest a lead gets, corner to corner.
+        lead: f64,
+        pitch: f64,
+        rows: u32,
+        /// From the middle of the leads to the back.
+        behind: f64,
     },
 }
 
@@ -255,6 +289,8 @@ impl Package {
             Package::Balls { .. } => self.balls(density)?,
             Package::Chip { .. } => self.chip(density),
             Package::Through { .. } => self.through()?,
+            Package::Tab { .. } => self.tab(density)?,
+            Package::Upright { .. } => self.upright()?,
         };
         plan.check()?;
         let description = format!("{}, made from its dimensions with pads by IPC-7351B", plan.what);
@@ -278,7 +314,9 @@ impl Package {
             | Package::NoLead { name, .. }
             | Package::Balls { name, .. }
             | Package::Chip { name, .. }
-            | Package::Through { name, .. } => name,
+            | Package::Through { name, .. }
+            | Package::Tab { name, .. }
+            | Package::Upright { name, .. } => name,
         }
     }
 
@@ -330,6 +368,32 @@ impl Package {
                 sizes.push(("lead", Size::exact(*lead)));
                 sizes.extend(between.map(|b| ("distance of the rows", Size::exact(b))));
                 (*rows as u64 * if between.is_some() { 2 } else { 1 }, [*pitch; 2])
+            }
+            Package::Tab { body, span, out, lead_length, lead_width, pitch, pins, tab, .. } => {
+                sizes.extend([("body width", body[0]), ("body height", body[1])]);
+                sizes.extend([("lead length", *lead_length), ("lead width", *lead_width)]);
+                sizes.extend([("length with the leads", *span)]);
+                sizes.extend([("tab length", tab[0]), ("tab width", tab[1])]);
+                if span.nominal <= body[0].nominal + out.nominal {
+                    return wrong(
+                        "The length with leads and tab is smaller than the body and the tab.",
+                    );
+                }
+                if pins.gaps.iter().any(|g| *g == 0 || *g > pins.rows) {
+                    return wrong(format!("There are only {} places for leads.", pins.rows));
+                }
+                let left = pins.rows as u64 - (pins.gaps.len() as u64).min(pins.rows as u64);
+                (left, [*pitch; 2])
+            }
+            Package::Upright { body, lead, pitch, rows, behind, .. } => {
+                sizes.extend([("body width", body[0]), ("body thickness", body[1])]);
+                sizes.push(("lead", Size::exact(*lead)));
+                if !(0.0..body[1].max).contains(behind) {
+                    return wrong(
+                        "The leads have to be between the front and the back of the body.",
+                    );
+                }
+                (*rows as u64, [*pitch; 2])
             }
         };
         for (what, size) in sizes {
@@ -500,6 +564,122 @@ impl Package {
             room: solder.courtyard,
             has_first: *has_first,
         }
+    }
+
+    fn tab(&self, density: Density) -> Result<Plan, Wrong> {
+        let Package::Tab {
+            name,
+            body,
+            span,
+            out,
+            lead_length,
+            lead_width,
+            pitch,
+            pins,
+            tab,
+            tab_pin,
+        } = self
+        else {
+            unreachable!("only called for these")
+        };
+        // Small ones lie flat on the board with all of their leads: SOT-89.
+        let is_flat = body[0].nominal < 3.0 && tab[0].nominal > out.nominal;
+        let lead = if is_flat { Lead::Flat } else { Lead::GullWing { is_fine: false } };
+        let solder = Solder::of(lead, density);
+        let step = |v: f64| (v / 0.05).round() * 0.05;
+        let end = body[0].nominal / 2.0 + out.nominal;
+        // Each end takes a part of what the length differs.
+        let toe = solder.toe + (span.max - span.min) / 4.0;
+        let length = step(lead_length.max + solder.heel + toe);
+        let width = Rows::new(&solder, *span, *span, *lead_width).width;
+        let left = step(end - span.nominal - toe);
+        let mut pads: Vec<Pad> = Vec::new();
+        for i in (0..pins.rows).filter(|i| !pins.gaps.contains(&(i + 1))) {
+            let along = (i as f64 - (pins.rows - 1) as f64 / 2.0) * pitch;
+            let area = Area { at: (left + length / 2.0, along), size: (length, width) };
+            let number = (i + 1).to_string();
+            pads.push(Pad { number, area, shape: Shape::Rounded, drill: None, paste: None });
+        }
+        let outer = step(end + toe);
+        // Under the body it needs no more than the tab, and stays clear of the leads.
+        let long = step(tab[0].max + solder.heel + toe).min(outer - left - length - 0.5);
+        let size = (long, step(tab[1].max + 2.0 * solder.side + 0.1));
+        let own = tab_pin.or(pins.gaps.first().copied()).unwrap_or(pins.rows + 1);
+        // One opening for paste in each 3 mm, so that gas gets out of a large one.
+        let parts = |v: f64| (v / 3.2).ceil().clamp(1.0, 20.0) as u32;
+        let paste = (size.0.min(size.1) > 2.5).then(|| (parts(size.0), parts(size.1)));
+        pads.push(Pad {
+            number: own.to_string(),
+            area: Area { at: (outer - long / 2.0, 0.0), size },
+            shape: if paste.is_some() { Shape::Rect } else { Shape::Rounded },
+            drill: None,
+            paste,
+        });
+        let count = pads.len() - 1;
+        let family = name.strip_suffix(&format!("-{count}")).unwrap_or(name);
+        let mut full = format!("{family}-{count}_{}mm_P{}mm", two(*body), short(*pitch));
+        // As in KiCad's library: with a lead cut short nobody asks.
+        if pins.gaps.is_empty() {
+            full.push_str(&format!("_TabPin{own}"));
+        }
+        Ok(Plan {
+            what: format!(
+                "{name}, {count} leads and a tab, {} mm, pitch {} mm",
+                two(*body),
+                short(*pitch)
+            ),
+            name: full,
+            body: Area::centred(body[0].nominal, body[1].nominal),
+            pads,
+            room: solder.courtyard,
+            has_first: true,
+        })
+    }
+
+    fn upright(&self) -> Result<Plan, Wrong> {
+        let Package::Upright { name, body, lead, pitch, rows, behind } = self else {
+            unreachable!("only called for these")
+        };
+        // With little room between the leads, as in TO-92, the hole is only as large as it has to
+        // be, and the pads are longer than wide.
+        let is_close = *rows > 1 && *pitch < 2.0;
+        let drill = match is_close {
+            true => ((lead + 0.1) * 20.0 - 1e-6).ceil() / 20.0,
+            false => ((lead + 0.2) * 10.0 - 1e-6).ceil() / 10.0,
+        };
+        // Where there is room, more copper holds a heavy part and leads its current.
+        let is_wide = *rows > 1 && *pitch > 4.0;
+        let long = drill
+            + match () {
+                _ if is_close => 0.75,
+                _ if is_wide => 2.9,
+                _ => 1.0,
+            };
+        let wide =
+            if *rows > 1 { long.min(pitch - if is_close { 0.2 } else { 0.6 }) } else { long };
+        let wide = if is_wide { drill + 1.0 } else { wide };
+        if wide < drill + 0.25 {
+            return wrong(
+                "The leads are too thick for this pitch: no copper is left around the holes.",
+            );
+        }
+        let pad = |i: u32| Pad {
+            number: (i + 1).to_string(),
+            area: Area { at: (i as f64 * pitch, 0.0), size: (wide, long) },
+            shape: if i == 0 { Shape::Rect } else { Shape::Round },
+            drill: Some(drill),
+            paste: None,
+        };
+        let middle = ((rows - 1) as f64 * pitch / 2.0, body[1].nominal / 2.0 - behind);
+        let family = name.strip_suffix(&format!("-{rows}")).unwrap_or(name);
+        Ok(Plan {
+            name: format!("{family}-{rows}_{}mm_P{}mm_Vertical", two(*body), short(*pitch)),
+            what: format!("{name}, {rows} leads, upright, pitch {} mm", short(*pitch)),
+            body: Area { at: middle, size: (body[0].nominal, body[1].nominal) },
+            pads: (0..*rows).map(pad).collect(),
+            room: 0.25,
+            has_first: true,
+        })
     }
 
     fn through(&self) -> Result<Plan, Wrong> {

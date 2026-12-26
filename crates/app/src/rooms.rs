@@ -54,7 +54,8 @@ impl App {
             }
         }
         let mut checks = Area::default();
-        if self.shows_checks() || self.shows_power() || self.shows_live() {
+        let is_beside = self.shows_checks() || self.shows_power();
+        if is_beside || self.shows_live() || self.shows_analyzer() {
             checks = rest.cut_left(CHECKS.min(rest.w * 0.6));
             rest.cut_left(SEAM);
         }

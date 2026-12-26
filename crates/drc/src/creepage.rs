@@ -6,11 +6,11 @@ use crate::report::{Broken, Report};
 use crate::sheet::Sheet;
 use crate::site::{MOST, Site};
 use crate::sizes::is_ignored;
-use crate::surface::{Corner, FINE, Surface};
 use ecad_board::{Layer, NetId};
 use ecad_finding::Finding;
 use ecad_geom::{Nm, Pt, Rect, round};
 use ecad_rules::{self as rules, Item, Limit};
+use ecad_shape::surface::{Corner, FINE, Surface};
 use ecad_shape::{Shape, Tree};
 use rayon::prelude::*;
 use std::cmp::Reverse;
@@ -62,7 +62,7 @@ struct Ground {
 
 pub(crate) fn creepage(site: &Site) -> Vec<Finding<Kind>> {
     let Some(worst) = site.rules.worst(rules::Kind::Creepage) else { return Vec::new() };
-    let surface = Surface::new(site.board);
+    let surface = Surface::new(site.board, FINE, 0);
     let ways = surface.ways(f64::from(worst));
     let ground = Ground { surface, ways };
     let mut found: Vec<Short> = site.sheets.iter().flat_map(|s| on_layer(site, &ground, s, worst)).collect();

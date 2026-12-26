@@ -57,7 +57,101 @@ fn all() -> Vec<Casing> {
         Casing::Chip(chip(ChipKind::Capacitor)),
         Casing::Dual(dip8()),
         Casing::Header(Header { height: 8.5, pin: 0.64, pitch: 2.54, pins: [2, 5] }),
+        Casing::Strip(Strip { height: 8.5, pin: 0.64, pitch: 2.54, pins: [1, 4] }),
+        radio(Antenna::Printed, false),
+        radio(Antenna::Chip, false),
+        radio(Antenna::Patch, false),
+        radio(Antenna::Socket, false),
+        radio(Antenna::Pin, true),
     ]
+}
+
+fn radio(antenna: Antenna, is_open: bool) -> Casing {
+    let reach = if matches!(antenna, Antenna::Printed | Antenna::Chip) { 6.0 } else { 0.0 };
+    let (body, height, board) = ([18.0, 25.5], 3.1, 0.8);
+    Casing::Radio(Radio { body, height, board, antenna, reach, mask: Mask::Blue, is_open })
+}
+
+/// Pads of a module: at its three edges, and one below it.
+fn around() -> Vec<[P2; 2]> {
+    let side = |x: f32| (0..14).map(move |i| [[x, 5.0 - i as f32 * 1.27], [0.75, 0.45]]);
+    let below = (0..10).map(|i| [[i as f32 * 1.27 - 5.7, -12.7], [0.45, 0.75]]);
+    side(-8.75).chain(side(8.75)).chain(below).chain([[[0.0, 0.0], [2.0, 2.0]]]).collect()
+}
+
+/// A module is as large as its maker says, with contacts and solder where the pads are.
+#[test]
+fn modules_stand_on_their_pads() {
+    for antenna in [Antenna::Printed, Antenna::Chip, Antenna::Socket, Antenna::Pin] {
+        let solid = radio(antenna, false).soldered(&["ESP32"], &around());
+        let [low, high] = solid.bounds().unwrap();
+        assert!((high[2] - 3.1).abs() < 0.01 && low[2] >= 0.0, "{low:?} {high:?}");
+        // Solder goes on to the ends of the pads.
+        assert!((high[0] - 9.49).abs() < 0.02 && (low[1] + 13.44).abs() < 0.02, "{low:?} {high:?}");
+        assert!((high[1] - 12.75).abs() < 0.01);
+        let gold = solid.pieces.iter().find(|p| p.material == GOLD).unwrap();
+        for [at, _] in &around()[..38] {
+            let near = |p: &[f32; 3]| (p[0] - at[0]).abs() < 1.0 && (p[1] - at[1]).abs() < 1.0;
+            assert!(gold.points.iter().any(near), "nothing at {at:?}");
+        }
+    }
+}
+
+fn dpak() -> Tab {
+    Tab {
+        body: [6.1, 6.6],
+        span: 9.9,
+        out: 1.1,
+        height: 2.3,
+        standoff: 0.05,
+        lead: [0.76, 1.5, 0.5],
+        pitch: 2.29,
+        rows: 3,
+        cut: vec![2],
+        tab: [5.4, 5.2],
+    }
+}
+
+/// From TO-252 and SOT-223 to all kinds that stand upright.
+fn power() -> Vec<Casing> {
+    let bent = Tab {
+        body: [3.5, 6.5],
+        span: 7.0,
+        out: 1.75,
+        height: 1.7,
+        lead: [0.7, 0.9, 0.28],
+        cut: vec![],
+        tab: [0.9, 3.0],
+        ..dpak()
+    };
+    let upright = |back, body, height, pitch, behind| {
+        let lead = [0.8, 0.5];
+        Casing::Upright(Upright { back, body, height, lead, pitch, rows: 3, behind })
+    };
+    vec![
+        Casing::Tab(dpak()),
+        Casing::Tab(bent),
+        upright(Back::Tab, [10.2, 4.5], 19.0, 2.54, 2.6),
+        upright(Back::Plastic, [10.0, 4.5], 17.0, 2.54, 2.6),
+        upright(Back::Plate, [15.9, 5.0], 25.0, 5.45, 2.4),
+        upright(Back::Round, [4.8, 3.7], 8.0, 1.27, 1.4),
+    ]
+}
+
+/// The leads of a transistor end on their pads, the tab too, and nothing stands out further.
+#[test]
+fn transistors_have_their_size() {
+    let [low, high] = Casing::Tab(dpak()).solid(&["X"]).bounds().unwrap();
+    assert!((high[0] - low[0] - 9.9).abs() < 0.02, "{low:?} {high:?}");
+    assert!((high[0] - 4.15).abs() < 0.02 && (high[2] - 2.3).abs() < 0.02, "{high:?}");
+    for casing in &power()[2..] {
+        let Casing::Upright(u) = casing else { unreachable!() };
+        let [low, high] = casing.solid(&["X"]).bounds().unwrap();
+        assert!((high[2] - u.height).abs() < 0.02, "{:?}: {high:?}", u.back);
+        assert!((high[0] - low[0] - u.body[0]).abs() < 0.02, "{:?}: {low:?} {high:?}", u.back);
+        assert!((high[1] - u.behind).abs() < 0.02, "{:?}: {high:?}", u.back);
+        assert!(low[2] < -2.0, "its leads go through the board");
+    }
 }
 
 /// A body has exactly the size that the datasheet gives.
@@ -78,7 +172,7 @@ fn sizes_are_exact() {
 /// What is written down says the same when it is read.
 #[test]
 fn words_keep_all() {
-    for casing in all() {
+    for casing in all().into_iter().chain(power()) {
         assert_eq!(casing.to_string().parse(), Ok(casing));
     }
     for wrong in
@@ -91,8 +185,8 @@ fn words_keep_all() {
 /// All triangles face the way that their normals say.
 #[test]
 fn faces_look_outwards() {
-    for casing in all() {
-        for p in casing.solid(&["A1"]).pieces {
+    for casing in all().into_iter().chain(power()) {
+        for p in casing.soldered(&["A1"], &around()).pieces {
             for t in &p.triangles {
                 let [a, b, c] = t.map(|i| p.points[i as usize]);
                 let (u, v) = ([0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| c[i] - a[i]));

@@ -24,8 +24,9 @@ type Fills = HashMap<(usize, usize), Outline>;
 
 /// Tracks that are to be added to a board whose planes are filled.
 pub fn bridges(task: &Task, board: &Board, tidy: &Tidy<'_>) -> Vec<Piece> {
-    let all = task.pins.iter().flat_map(|p| p.joints.iter().map(move |j| (p, j)));
-    let joints: Vec<(&Pin, &Joint)> = all.filter(|(_, j)| j.wanted > 0 && !j.spokes.is_empty() && j.gap > 0.0).collect();
+    let is_wanted = |p: &&Pin| !task.nets[p.net as usize].pins.is_empty();
+    let all = task.pins.iter().filter(is_wanted).flat_map(|p| p.joints.iter().map(move |j| (p, j)));
+    let joints: Vec<(&Pin, &Joint)> = all.filter(|(p, j)| j.wanted > 0 && !j.spokes.is_empty() && j.gap > 0.0 && task.nets[p.net as usize].barred >> j.layer & 1 == 0).collect();
     let mut places: Vec<(usize, usize)> = (0..task.planes.len()).flat_map(|p| (0..task.layers.len()).map(move |l| (p, l))).collect();
     places.retain(|&(p, l)| task.planes[p].layers >> l & 1 == 1);
     let fills: Fills = places.into_par_iter().map(|(p, l)| ((p, l), fill_of(task, board, p, l))).collect();
@@ -87,7 +88,7 @@ impl Site<'_> {
             }
         }
         let usual = self.joint.width.max(self.thinnest());
-        let neck = usual.min(self.task.nets[self.pin.net as usize].neck);
+        let neck = usual.min(self.task.nets[self.pin.net as usize].neck[self.joint.layer]);
         let mut out = Vec::new();
         while spokes.len() < self.joint.wanted {
             let new = [usual, neck].iter().find_map(|&w| self.best(pad, fill, center, &spokes, w, true));
@@ -106,7 +107,7 @@ impl Site<'_> {
     }
 
     fn thinnest(&self) -> f64 {
-        self.task.classes[self.task.nets[self.pin.net as usize].class].thinnest
+        self.task.classes[self.task.nets[self.pin.net as usize].class].thinnest[self.joint.layer]
     }
 
     /// The best track across the gap, and where it crosses. It is one apart from the others, or along

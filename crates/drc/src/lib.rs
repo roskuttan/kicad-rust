@@ -37,7 +37,6 @@ mod site;
 mod sizes;
 mod slivers;
 mod stitches;
-mod surface;
 mod texts;
 mod thermal;
 mod variables;

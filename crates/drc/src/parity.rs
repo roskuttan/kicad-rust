@@ -151,12 +151,9 @@ fn attributes<'a>(report: &mut Report<'_, 'a>, c: &Wanted, f: &'a Footprint) {
         ("dnp", "Do not populate", v.and_then(|v| v.dnp).unwrap_or(c.c.dnp)),
         ("exclude_from_bom", "Exclude from bill of materials", is_out(v.and_then(|v| v.in_bom), c.c.in_bom)),
         ("exclude_from_sim", "Exclude from simulation", is_out(v.and_then(|v| v.in_simulation), c.c.in_simulation)),
-        (
-            "exclude_from_pos_files",
-            "Exclude from position files",
-            is_out(v.and_then(|v| v.in_position_files), c.c.in_position_files),
-        ),
     ];
+    // KiCad 11 says nothing where the position files differ, and rightly so: libraries leave out
+    // holes and test points there, which their symbols know nothing of.
     for (word, title, is_on) in settings {
         if f.has_attribute(word) != is_on {
             report.add(Kind::FootprintSymbolMismatch, None, "", at, None, &item).into_iter().for_each(|f| {

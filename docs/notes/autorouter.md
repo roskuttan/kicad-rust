@@ -9,7 +9,7 @@ How it is measured, and the numbers: `autorouter-tests.md`.
 
 ## Crates
 - `ecad-congest`: fast estimate of how routable a placement is; placement calls it in its inner loop. Plain input, no board type.
-- `ecad-autoroute`: `route(&board, &rules, &compute, &watch) -> Outcome { copper, open, wanted }`, `strip`, `Copper::add_to`. Command: `ecad route BOARD [-o FILE] [--again] [--seconds N] [--cores N]`. `ecad-advice` depends on it through `ecad-arrange`, so it can use `ecad-intent`, `ecad-roles`, `ecad-signal`, but not `ecad-advice`.
+- `ecad-autoroute`: `route(&board, &rules, &compute, &watch) -> Outcome { copper, open, wanted, notes }`, `strip`, `Copper::add_to`; `route_as_wished` takes the wishes of a person, `route` those that the project holds. Command: `ecad route BOARD`, see its help. `ecad-advice` depends on it through `ecad-arrange`, so it can use `ecad-intent`, `ecad-roles`, `ecad-signal`, but not `ecad-advice`.
 
 ## Design
 - `task` (what must be joined, from board and rules), `exits` (ways out of pads that are very close to each other), `grid` (maps per class and per kind of via), `own` (a net's own counted cells, so that many nets are searched at once), `price` (what 4x4 squares cost, worked out once for all nets), `guide` (rough look on these squares from the end), `search`, `route` (all nets at once, crossings get dearer each round, then settle, `rescue`, `improve`), `plane` (zones as planes with KiCad's gaps and spokes), `joined` (which parts of a net are connected), `world` (exact distances).
@@ -17,9 +17,32 @@ How it is measured, and the numbers: `autorouter-tests.md`.
 - Each class has a usual and a small via (from the project's `via_dimensions`, else the rules' minimum, not below 0.4/0.2 mm).
 - `current`: how much current flows where, from `ecad-intent`; it sets the width of supplies (a width per net) and how many vias stand next to each other.
 - `layers`: which layers are planes, from what fills them. Tracks cost 4 times as much there, so fast ones do not cut the ground. A via costs as much as 3 mm of track.
+- A class has a width for each layer (rules of KiCad with a layer, such as those that `ecad-stackup` and the memory groups write), and so do pairs. The grid's step is the one that wastes least over all layers.
+- Rules that forbid tracks on a layer or vias (`disallow`) are looked up with a track far away (`Net.barred`, `Net.no_vias`). Areas with a name are asked one by one: where a rule forbids something inside of them only, or everywhere but there, it becomes a wall (`Class.kept_out`, `kept_in`).
+- Memory: a map is 4 bytes for each point, layer and combination of class and widths. Maps of planes only have the layers of their planes, and the nodes of a search are zeroed by the system when they are first touched. vme-wren: 3.1 GB of maps, 5 to 8 GB in all.
 - Large openings in the solder mask with one net or none under them keep the tracks of others out.
 - Copper of a part that has no net but lies on its pad (printed antennas) belongs to that pad. KiCad reports the tracks there, as it does the pad itself, unless the part is marked as a net tie.
 - The result must not depend on the number of cores.
+
+## What a person wants (`wishes`)
+- Nothing is needed. `Wishes`: only some nets, parts or an area; nets first or left out; layers of a net or class; no vias; main direction of a layer; price of a via; vias in pads; from when on gaps hold through all layers. Names are those of nets or classes, with `*` and `?`; a pattern does not mean the class `Default`. Kept in the project as text variables (`VARIABLES`, `ROUTE_...`), so KiCad keeps them, too.
+- They become a `Plan` with all names looked up, which each `Task` carries (`Task::planned`). `first` works in stages: those nets are routed alone, their copper is added, the rest goes around it.
+- Wished layers are 8 times cheaper than others and not forbidden, or pads on other layers could not be left. A rule is what forbids.
+- `Outcome.notes` says which names do not exist, `Open.why` why something is open. The command routes a second time without the wishes that shape tracks and says what they cost (`Sum::costs`).
+- These worked before: locked tracks stay, others stay unless asked, keepout areas, stopping with what is good so far and going on by hand or again.
+
+## Vias in pads
+- Off unless wished. Only in surface-mounted pads that are narrower than 2.5 vias, and only with the whole hole inside (`Pin::misses`). In the search such a via costs 2.5 times as much, so it only comes where it saves room. Points of the grid near the middle of a pad are moved there for vias (`middles_of_pads`), or holes would not fit into pads that are hardly wider.
+- `NewVia.in_pad` names the pad. The file says `capping` and `filling` for them (from file version 20250228 on), which the factory files know.
+- They also lead off a layer that is forbidden for the net.
+
+## Wide gaps (mains, isolation)
+- Gaps come from clearance, creepage and physical clearance, whichever is largest.
+- A slot does not help clearance (`Gap.air`), but it makes the way along the surface longer. `cuts` knows the corners of slots, holes and notches and the ways between them; `Thing::is_behind_slot` and `World::are_behind_slot` ask it when something is closer than its gap. It uses the surface of the design check for creepage (`ecad_shape::surface`), and is never less strict: slots less wide than 1 mm count as closed, as in IEC 60664-1 for usual dirt, unless the project says something else (`min_groove_width`).
+- KiCad lets creepage be not even a nanometre short, unlike clearance, so it gets `SLACK` on top.
+- No gap is ever made smaller: what cannot be laid with it stays open with `Why::Apart(gap)`. To know that the gap is the reason, the open nets are tried alone without the wide gaps (`find_reasons`).
+- KiCad's clearance only holds on the same layer, so a mains track could lie 0.2 mm above one that people touch. From 4 mm on (`wishes::THROUGH`, with the reason there) gaps hold through all layers: things get a copy on the other layers (`Gap::NONE` for the classes that are near anyway), and `Task::is_apart` does the same for tracks. Fills do not know that; they need areas without copper.
+- `tests/mains.rs` measures the least gap over all layers. KiCad 11 was asked about the same boards. Mains: nothing with 6.5 mm, 13 violations when the rule is changed to 12 mm. Slot: nothing, 4 violations when the slot is taken out. So it does look.
 
 ## Every connection
 - `make_room` (for `rescue` and for pairs without a way): one net after the other takes the way it wants at a price for each net it crosses, and those lose the wires in its way and look for another one. Places that were fought for get dearer. Nothing ever crosses in between, so it does not go around in circles like rounds do when only a few nets are left that want the same place. It tries four prices, since no single one is best.
@@ -51,7 +74,7 @@ How it is measured, and the numbers: `autorouter-tests.md`.
 - Known gaps: a pin in front of the pads that both lines have to go around on different sides (issue6039); three stations where one has room for one link only (issue14559: the short rest runs apart, 9 mm difference); vias at tight gates (issue11814).
 
 ## State and next steps (2026-12-26)
-Merged: pull requests 114 and 141, wide supplies and pairs, then planes free of tracks and the faster search, then every connection. Next, in this order, after a width for each layer, wishes of the person (layers, order, only some nets) and the known gaps of pairs:
+Merged: pull requests 114 and 141, wide supplies and pairs, then planes free of tracks and the faster search, then every connection. Then a width for each layer, wishes, vias in pads and wide gaps. Next, in this order, after the known gaps of pairs:
 1. The fast tracks that still cross gaps (numbers in `autorouter-tests.md`; `TELL=plane-gap` of `quality` shows them). Fewer rounds on full boards. Ground vias at layer changes, widths for the wanted impedance; pairs no wider than the rules of each layer allow (vme-wren `zdiff_100R_inner`: 0.1 mm).
 2. vme-wren (12 layers, 1036 nets), before the faster search: first plan complete after 98 s, then 130 to 270 s per round, 10 GB of memory, 42 s to set up. After that thor, VCU118, issue25955, issue23053. Weigh it together with the GPU.
 3. GPU on wgpu, choice of devices. 4. Blind vias. 5. Lengths of groups: run `ecad-tune` after routing, before pouring. 6. Numbers on all boards, also against Freerouting.

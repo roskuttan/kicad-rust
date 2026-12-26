@@ -270,6 +270,10 @@ pub fn read(page: &Page, number: usize) -> Vec<Outline> {
             letters = l;
         }
         let letters = if is_items(head) { usual(letters) } else { letters };
+        // One lead is wider and stands elsewhere, as in SOT-143. No form has that yet.
+        if code.form == Form::TwoSides && letters.contains_key("e2") && letters.contains_key("b1") {
+            continue;
+        }
         let Some((sizes, mut doubts)) =
             outline::meaning(code.family, code.form, code.pins, &letters)
         else {

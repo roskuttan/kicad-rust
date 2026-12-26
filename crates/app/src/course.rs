@@ -112,6 +112,8 @@ impl Chart<'_> {
         let end = (times.partition_point(|t| *t <= to) + 1).min(times.len());
         let points = times[start..end].iter().zip(&course[start..end]);
         let plot = Plot {
+            more: Vec::new(),
+            band: None,
             words: self.words,
             trace: points.map(|(&t, &v)| [t, v]).collect(),
             along: [from, to],

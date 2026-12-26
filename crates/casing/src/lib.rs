@@ -4,13 +4,19 @@
 //!
 //! All dimensions are in millimetres. The board is at height 0 and the first pin at the top left.
 
+mod known;
 mod mesh;
 mod package;
+mod power;
+mod radio;
 mod through;
 mod words;
 
 pub use package::footprint;
-pub use through::{Dual, Header};
+pub use known::{Footing, Land, Placed, recognize};
+pub use power::{Back, Tab, Upright};
+pub use radio::{Antenna, Mask, Radio};
+pub use through::{Dual, Header, Strip};
 pub use words::{FIELD, NotABody};
 
 use ecad_geom::{Angle, Pt};
@@ -100,6 +106,10 @@ pub enum Casing {
     Chip(Chip),
     Dual(Dual),
     Header(Header),
+    Strip(Strip),
+    Radio(Radio),
+    Tab(Tab),
+    Upright(Upright),
 }
 
 const fn plastic(color: P3, roughness: f32) -> Material {
@@ -140,8 +150,8 @@ const ABOVE: f32 = 0.004;
 impl Casing {
     /// The same, soldered to these pads, given by their middles and halves.
     pub fn soldered(&self, marking: &[&str], pads: &[[[f32; 2]; 2]]) -> Solid {
-        let mut m = self.mesh(marking);
-        for (contact, high) in self.contacts() {
+        let mut m = self.mesh(marking, pads);
+        for (contact, high) in self.contacts(pads) {
             let [at, half] = contact;
             let on = |[p, h]: &&[P2; 2]| (0..2).all(|i| (at[i] - p[i]).abs() <= h[i]);
             let Some([p, h]) = pads.iter().find(on) else { continue };
@@ -159,7 +169,7 @@ impl Casing {
     }
 
     /// What touches a pad, and how high solder climbs there.
-    fn contacts(&self) -> Vec<([P2; 2], f32)> {
+    fn contacts(&self, pads: &[[P2; 2]]) -> Vec<([P2; 2], f32)> {
         let along = |pins: &Pins, ends: [f32; 2], long: f32, wide: f32, high: f32| {
             let one = |p: Place| {
                 let end = ends[if p.is_at_side() { 0 } else { 1 }];
@@ -180,7 +190,13 @@ impl Casing {
                 along(&p.pins, ends, p.lead_length, p.lead_width, 0.8 * p.lead_thickness)
             }
             // Balls are solder themselves.
-            Casing::Balls(_) | Casing::Dual(_) | Casing::Header(_) => Vec::new(),
+            Casing::Balls(_)
+            | Casing::Dual(_)
+            | Casing::Header(_)
+            | Casing::Strip(_)
+            | Casing::Upright(_) => Vec::new(),
+            Casing::Tab(p) => p.contacts(),
+            Casing::Radio(p) => p.contacts(pads),
             Casing::Chip(p) => [-1.0, 1.0]
                 .map(|side| {
                     let x = side * (p.length - p.contact) / 2.0;
@@ -192,10 +208,11 @@ impl Casing {
 
     /// The body, with what is printed on it: one line for each.
     pub fn solid(&self, marking: &[&str]) -> Solid {
-        self.mesh(marking).done()
+        self.mesh(marking, &[]).done()
     }
 
-    fn mesh(&self, marking: &[&str]) -> Mesh {
+    /// Modules have their contacts where the pads under them are.
+    fn mesh(&self, marking: &[&str], pads: &[[P2; 2]]) -> Mesh {
         let mut m = Mesh::default();
         match self {
             Casing::GullWing(p) => p.build(&mut m, marking),
@@ -204,6 +221,10 @@ impl Casing {
             Casing::Chip(p) => p.build(&mut m, marking),
             Casing::Dual(p) => p.build(&mut m, marking),
             Casing::Header(p) => p.build(&mut m),
+            Casing::Strip(p) => p.build(&mut m),
+            Casing::Radio(p) => p.build(&mut m, marking, pads),
+            Casing::Tab(p) => p.build(&mut m, marking),
+            Casing::Upright(p) => p.build(&mut m, marking),
         }
         m
     }
