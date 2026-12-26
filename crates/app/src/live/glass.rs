@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::document::{Document, Target};
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, Ui, id, text};
-use ecad_bench::{Edge, Feel, Screen};
+use ecad_bench::{Edge, Feel, Screen, three};
 use ecad_board::Layer;
 
 /// Glass without light.
@@ -25,6 +25,8 @@ const TALLEST: f32 = 0.75;
 /// What stands at the right of a sensor's row, and the letters in it.
 const RIGHT: f32 = 158.0;
 const VALUE: f32 = 66.0;
+/// Steps for a turn that steppers have, with and without gears.
+const STEPS: [f64; 9] = [20.0, 24.0, 48.0, 96.0, 200.0, 400.0, 513.0, 2048.0, 4076.0];
 
 /// The largest box of that shape in the middle of an area.
 fn fitted(area: Area, width: usize, height: usize) -> Area {
@@ -96,9 +98,20 @@ fn shares(dots: usize, pixels: usize) -> Vec<Vec<(usize, f32)>> {
     (0..pixels).map(of).collect()
 }
 
+/// Whether it goes from very little to very much, as the currents of motors do. Its handle moves by
+/// equal parts for each doubling.
+fn is_wide(feel: &Feel) -> bool {
+    matches!(feel.unit, "A" | "V" | "/min" | "")
+        && feel.least > 0.0
+        && feel.most > 50.0 * feel.least
+}
+
 /// Where the handle of a slider is for a value, from 0 to 1. Light and turns span so much that the
 /// small values get more room.
 fn handle(feel: &Feel, value: f64) -> f64 {
+    if is_wide(feel) {
+        return ((value / feel.least).ln() / (feel.most / feel.least).ln()).clamp(0.0, 1.0);
+    }
     let part = ((value - feel.least) / (feel.most - feel.least)).clamp(0.0, 1.0);
     match feel.unit {
         "lx" => part.powf(0.25),
@@ -109,6 +122,16 @@ fn handle(feel: &Feel, value: f64) -> f64 {
 
 /// The value for a place of the handle, rounded to what one would say.
 fn value_at(feel: &Feel, at: f64) -> f64 {
+    if is_wide(feel) {
+        let value = feel.least * (feel.most / feel.least).powf(at);
+        if feel.unit.is_empty() {
+            // Steps come in few numbers.
+            let far = |steps: &f64| (steps / value).ln().abs();
+            return STEPS.into_iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(value);
+        }
+        let step = 10f64.powf(value.log10().floor() - 1.0);
+        return ((value / step).round() * step).clamp(feel.least, feel.most);
+    }
     let part = match feel.unit {
         "lx" => at.powi(4),
         "°/s" => 0.5 + 0.5 * (2.0 * at - 1.0).powi(3),
@@ -120,6 +143,9 @@ fn value_at(feel: &Feel, at: f64) -> f64 {
 }
 
 fn words(feel: &Feel) -> String {
+    if is_wide(feel) && feel.unit != "/min" && feel.value < 100.0 {
+        return format!("{} {}", three(feel.value), feel.unit);
+    }
     let digits = usize::from(feel.value.abs() < 1000.0 && feel.value.fract().abs() > 0.04);
     let gap = if feel.unit == "°" { "" } else { " " };
     format!("{:.digits$}{gap}{}", feel.value, feel.unit)
@@ -179,8 +205,14 @@ impl Live {
         if feels.is_empty() {
             return;
         }
+        let mut all = together(&feels);
+        // Motors have what is set for them in their own list.
+        all.iter_mut().for_each(|own| own.retain(|i| !self.is_of_motor(feels[*i].0)));
+        all.retain(|own| !own.is_empty());
+        if all.is_empty() {
+            return;
+        }
         head(ui, at, y, "What the sensors feel");
-        let all = together(&feels);
         for own in all.iter().take(self.few(List::Feels, all.len())) {
             let name = feels[own[0]].1.name;
             let is_open = self.apart == Some(name) && own.len() > 1;
@@ -210,7 +242,7 @@ impl Live {
 
     /// A slider for one or several sensors.
     #[allow(clippy::too_many_arguments)]
-    fn feel_row(
+    pub(super) fn feel_row(
         &mut self,
         ui: &mut Ui,
         doc: &Document,
@@ -331,6 +363,9 @@ mod tests {
             (feel("lx", 0.0, 65535.0), [0.0, 300.0, 40000.0]),
             (feel("°/s", -2000.0, 2000.0), [-1500.0, 0.0, 20.0]),
             (feel("°C", -40.0, 85.0), [-5.5, 25.0, 85.0]),
+            (feel("A", 0.02, 30.0), [0.02, 1.8, 30.0]),
+            (feel("", 4.0, 4096.0), [48.0, 200.0, 2048.0]),
+            (feel("/min", 1.0, 20000.0), [300.0, 2500.0, 20000.0]),
         ] {
             for v in values {
                 assert!((value_at(&feel, handle(&feel, v)) - v).abs() < 1e-6, "{v} {}", feel.unit);

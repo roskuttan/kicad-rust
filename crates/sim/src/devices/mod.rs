@@ -37,6 +37,12 @@ pub(crate) trait Device: Send {
     /// Sets the value that is swept: that of a source, or a resistance.
     fn set_value(&mut self, _value: f64) {}
 
+    /// Changes a capacitance or an inductance while it runs. Its voltage or current stays, so what it
+    /// holds becomes so many times as much. Gives where that is kept.
+    fn resize(&mut self, _value: f64) -> Option<(State, f64)> {
+        None
+    }
+
     /// The current into one of the terminals.
     fn current(&self, sim: &Sim, terminal: usize) -> f64;
 
