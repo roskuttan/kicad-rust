@@ -107,6 +107,22 @@ pub struct Maps {
     pub history: Vec<f32>,
     pub history_columns: usize,
     history_sheet: usize,
+    /// What is not as it was when [`Prices`](crate::price::Prices) looked last. Until then `rough` is
+    /// not up to date.
+    pub changed: Changed,
+}
+
+/// Squares where the maps or the history are not as they were.
+#[derive(Clone, Debug, Default)]
+pub struct Changed {
+    /// All of them.
+    pub all: bool,
+    /// Each once, counting through the layers of the maps of tracks, and then the maps of vias.
+    pub squares: Vec<u32>,
+    /// A bit for each of them.
+    noted: Vec<u64>,
+    /// The places in the history.
+    pub history: Vec<u32>,
 }
 
 /// More nets in the way of a square are not told apart.
@@ -268,6 +284,7 @@ impl Maps {
             history: vec![0.0; history_sheet * (layers + 1)],
             history_columns,
             history_sheet,
+            changed: Changed { all: true, ..Changed::default() },
             shift: vec![[0; 2]; grid.sheet * layers],
             usual,
             grid,
@@ -325,6 +342,25 @@ impl Maps {
 
     pub fn history_at(&self, layer: usize, x: usize, y: usize) -> usize {
         layer * self.history_sheet + y / HISTORY_BLOCK * self.history_columns + x / HISTORY_BLOCK
+    }
+
+    /// The square around a place in the history, counting through the layers.
+    pub fn square_of_history(&self, i: usize) -> usize {
+        const EACH: usize = SQUARE / HISTORY_BLOCK;
+        let (layer, i) = (i / self.history_sheet, i % self.history_sheet);
+        (layer * self.grid.square_rows + i / self.history_columns / EACH) * self.grid.square_columns + i % self.history_columns / EACH
+    }
+
+    /// Makes a place more expensive.
+    pub fn learn(&mut self, i: usize, by: f32) {
+        self.history[i] += by;
+        self.changed.history.push(i as u32);
+    }
+
+    /// Replaces the whole history.
+    pub fn set_history(&mut self, new: &[f32]) {
+        self.history.copy_from_slice(new);
+        self.changed.all = true;
     }
 
     /// The least history in a square of a layer, or of vias.
@@ -452,7 +488,8 @@ impl Maps {
 
     /// Joins spans that overlap, so that a net counts once in each cell.
     pub fn settle(spans: &mut Vec<Span>) {
-        spans.sort_unstable();
+        // It mostly consists of parts that are in order.
+        spans.sort();
         let mut kept = 0;
         for i in 0..spans.len() {
             let s = spans[i];
@@ -500,29 +537,56 @@ impl Maps {
         self.look_again(spans);
     }
 
-    /// Finds out anew what is in squares.
+    /// Notes the squares in which something is not as it was.
     fn look_again(&mut self, spans: &[Span]) {
-        // The squares that they are in, each once.
-        let tracks = self.tracks.len() * self.grid.layers;
-        let matters = |s: &&Span| s.map as usize >= tracks || self.tracks[s.map as usize / self.grid.layers].floor.is_none();
-        let square = |v: u16| v / SQUARE as u16;
-        let squares = spans.iter().filter(matters).map(|s| Span { map: s.map, row: square(s.row), from: square(s.from), to: square(s.to - 1) + 1 });
-        let mut squares: Vec<Span> = squares.collect();
-        Maps::settle(&mut squares);
-        for s in squares {
-            let (map, layers) = (s.map as usize, self.grid.layers);
-            let (cells, rough, layer) = if map < tracks {
-                let m = &mut self.tracks[map / layers];
-                (&m.cells, &mut m.rough, map % layers)
-            } else {
-                let m = &mut self.vias[map - tracks];
-                (&m.cells, &mut m.rough, 0)
-            };
-            let row = (layer * self.grid.square_rows + s.row as usize) * self.grid.square_columns;
-            for (i, rough) in rough.iter_mut().enumerate().take(row + s.to as usize).skip(row + s.from as usize) {
-                *rough = self.grid.rough(i, |cell| (cells[cell] & BLOCKED == FREE).then_some(cells[cell] >> USE_BITS));
+        let grid = &self.grid;
+        let sheet = grid.square_rows * grid.square_columns;
+        let maps = self.tracks.len() * grid.layers + self.vias.len();
+        let Changed { squares, noted, .. } = &mut self.changed;
+        noted.resize((maps * sheet).div_ceil(64), 0);
+        for s in spans {
+            // Planes have none.
+            if self.tracks.get(s.map as usize / grid.layers).is_some_and(|t| t.floor.is_some()) {
+                continue;
+            }
+            let row = s.map as usize * sheet + s.row as usize / SQUARE * grid.square_columns;
+            for i in row + s.from as usize / SQUARE..=row + (s.to as usize - 1) / SQUARE {
+                let bit = 1 << (i % 64);
+                if noted[i / 64] & bit == 0 {
+                    noted[i / 64] |= bit;
+                    squares.push(i as u32);
+                }
             }
         }
+    }
+
+    /// Finds out what is in the squares that were noted, and hands out what has changed.
+    pub fn refresh(&mut self) -> Changed {
+        let grid = &self.grid;
+        let sheet = grid.square_rows * grid.square_columns;
+        let tracks = self.tracks.len() * grid.layers;
+        // The map of a square, and its place there.
+        let place = |i: u32| match (i as usize / sheet).checked_sub(tracks) {
+            None => (i as usize / (sheet * grid.layers), i as usize % (sheet * grid.layers)),
+            Some(via) => (self.tracks.len() + via, i as usize % sheet),
+        };
+        let look = |&i: &u32| {
+            let (map, i) = place(i);
+            let cells = self.tracks.get(map).map_or_else(|| &self.vias[map - self.tracks.len()].cells, |t| &t.cells);
+            (map, i, grid.rough(i, |cell| (cells[cell] & BLOCKED == FREE).then_some(cells[cell] >> USE_BITS)))
+        };
+        let new: Vec<(usize, usize, Rough)> = self.changed.squares.par_iter().with_min_len(1000).map(look).collect();
+        let count = self.tracks.len();
+        for (map, i, rough) in new {
+            match map.checked_sub(count) {
+                None => self.tracks[map].rough[i] = rough,
+                Some(via) => self.vias[via].rough[i] = rough,
+            }
+        }
+        let next = Changed { noted: std::mem::take(&mut self.changed.noted), ..Changed::default() };
+        let changed = std::mem::replace(&mut self.changed, next);
+        changed.squares.iter().for_each(|&i| self.changed.noted[i as usize / 64] = 0);
+        changed
     }
 }
 

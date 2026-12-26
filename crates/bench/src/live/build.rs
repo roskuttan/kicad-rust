@@ -3,13 +3,14 @@
 use super::brain::{Brain, Joint};
 use super::hands::{Touch, contacts, joins};
 use super::logic::{self, Family, Memory, Out, Pin as Place};
+use super::mark::{Mark, marks};
 use super::ports::{Acts, Chip, Drive, Input, OFF, Output, Scale, Sense};
 use crate::Bench;
 use crate::element::{Curve, Does, End};
 use crate::known::{self, ChipKind};
 use crate::view::{View, is_called, is_supply_pin};
 use ecad_board::NetId;
-use ecad_mcu::{Model, Place as Leg};
+use ecad_mcu::{Chip as Processor, Leg};
 use ecad_roles::{Kind, NetKind, PadRef};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -21,15 +22,6 @@ const LEAK: f64 = 1e9;
 const HOLDS_LOW: f64 = 1e8;
 /// What a pin of a processor resists, in ohms.
 const PIN: f64 = 40.0;
-/// The same for an AVR at 5 V (its data sheet: 0.45 to 0.5 V at 20 mA), and its weak resistor to the
-/// supply: 138 µA at 5 V.
-const AVR_PIN: f64 = 24.0;
-const PULL_UP: f64 = 36e3;
-/// Where an AVR sees high and low, as parts of its supply, and below which voltage it is switched off.
-const AVR_SEES: (f64, f64) = (0.52, 0.43);
-const AVR_LEAST: (f64, f64) = (2.7, 2.65);
-/// Its clock without a quartz.
-const AVR_CLOCK: f64 = 8e6;
 /// A relay pulls at this part of the voltage of its coil, and lets go at that one.
 const PULLS: f64 = 0.7;
 const LETS_GO: f64 = 0.2;
@@ -100,8 +92,8 @@ pub(crate) struct Free {
 
 /// The circuit as text, and what belongs to it. Nodes and elements are places among the names.
 pub(crate) struct Plan<'a> {
-    bench: &'a Bench<'a>,
-    view: View<'a>,
+    pub(super) bench: &'a Bench<'a>,
+    pub(super) view: View<'a>,
     pub text: String,
     /// Elements of the bench that are written here instead.
     pub without: HashSet<usize>,
@@ -117,8 +109,8 @@ pub(crate) struct Plan<'a> {
     pub moved: HashSet<NetId>,
     /// The parts whose work is simulated here.
     pub works: Vec<u32>,
-    /// Chips that only take their current.
-    pub idle: Vec<u32>,
+    /// How near to the real ones its parts are, without those that run a program.
+    pub marks: Vec<Mark>,
 }
 
 /// What an output is joined to: a node, what it resists, and how many diodes are in between.
@@ -148,7 +140,7 @@ impl<'a> Plan<'a> {
             brains: Vec::new(),
             moved: HashSet::new(),
             works: Vec::new(),
-            idle: Vec::new(),
+            marks: Vec::new(),
         };
         let present = |part: &u32| !plan.view.is_absent(*part);
         let parts: Vec<u32> = (0..bench.parts.len() as u32).filter(present).collect();
@@ -169,13 +161,13 @@ impl<'a> Plan<'a> {
         plan.plugs();
         for &part in &parts {
             if plan.view.part_kind(part) == Kind::Chip && !plan.works.contains(&part) {
-                match Model::of(&plan.view.names(part)) {
-                    Some(model) => plan.brain(part, model, wakers),
+                match Processor::of(&plan.view.names(part)) {
+                    Some(chip) => plan.brain(part, chip, wakers),
                     None => plan.free_pins(part, wakers),
                 }
             }
         }
-        plan.idle = parts.into_iter().filter(|p| plan.is_idle(*p)).collect();
+        plan.marks = marks(&plan);
         // What people reach for comes first, and what they solder last.
         let view = plan.view;
         plan.handles.sort_by_key(|h| match h.touch {
@@ -186,18 +178,6 @@ impl<'a> Plan<'a> {
             Touch::Plug => 3,
         });
         plan
-    }
-
-    /// Whether a chip takes current and does nothing else.
-    fn is_idle(&self, part: u32) -> bool {
-        let v = self.view;
-        let known = known::chip(&v.names(part)).map(|k| k.kind);
-        v.part_kind(part) == Kind::Chip
-            && !self.works.contains(&part)
-            && !self.pins.iter().any(|p| p.pad.part == part)
-            && !self.brains.iter().any(|b| b.part == part)
-            && !matches!(known, Some(ChipKind::Amplifiers(_) | ChipKind::Protector))
-            && self.power(part).is_some()
     }
 
     fn node(&self, end: End) -> String {
@@ -629,21 +609,22 @@ impl<'a> Plan<'a> {
     }
 
     /// A processor whose program can be run here.
-    fn brain(&mut self, part: u32, model: Model, wakers: &[PadRef]) {
+    fn brain(&mut self, part: u32, chip: Processor, wakers: &[PadRef]) {
         let v = self.view;
         let Some(power) = self.power(part) else { return };
+        let facts = chip.facts();
         let pads = v.by_number(part);
-        let has_names = pads.iter().any(|r| matches!(Leg::of(&v.pin(*r)), Some(Leg::Pin(_))));
+        let has_names = pads.iter().any(|r| matches!(chip.leg(&v.pin(*r)), Some(Leg::Pin(_))));
         let leg = |r: PadRef| match has_names {
-            true => Leg::of(&v.pin(r)),
-            false => Leg::numbered(v.roles.pad(r).number.parse().ok()?, pads.len()),
+            true => chip.leg(&v.pin(r)),
+            false => chip.numbered(v.roles.pad(r).number.parse().ok()?, pads.len()),
         };
         // A quartz at its pins gives the clock.
         let quartz = |r: &PadRef| {
             let others = v.on(v.net(*r)).iter().map(|o| o.part);
             others.into_iter().find(|p| v.part_kind(*p) == Kind::Crystal)
         };
-        let clocks = |r: &PadRef| matches!(leg(*r), Some(Leg::Pin(6 | 7))) && quartz(r).is_some();
+        let clocks = |r: &PadRef| leg(*r).is_some_and(|l| chip.is_for_quartz(l)) && quartz(r).is_some();
         let hz = pads.iter().filter(|r| clocks(r)).find_map(quartz).map(|p| {
             let rate = ecad_roles::value::number(v.footprint(p).value());
             // Written as 16 it means MHz, and so does 16mhz.
@@ -652,27 +633,29 @@ impl<'a> Plan<'a> {
                 1.0..100.0 => r * 1e6,
                 _ => r,
             });
-            rate.filter(|r| (3e4..=2.1e7).contains(r)).unwrap_or(16e6)
+            let (least, most) = facts.quartz;
+            rate.filter(|r| (least..=most).contains(r)).unwrap_or(facts.usual)
         });
         let supply = self.nodes.at(&power.high);
         let ground = self.nodes.at(&power.low);
-        let (up, down) = AVR_SEES;
+        let (up, down) = facts.sees;
         let sense =
             |node| Sense { node, ground, scale: Scale::Of(supply), up, down, is_high: false };
         let mut brain = Brain {
             part,
-            model,
-            hz: hz.unwrap_or(AVR_CLOCK),
+            chip,
+            quartz: hz,
             power: Sense {
                 node: supply,
                 scale: Scale::Volts,
-                up: AVR_LEAST.0,
-                down: AVR_LEAST.1,
+                up: facts.least.0,
+                down: facts.least.1,
                 ..sense(supply)
             },
             reset: None,
+            boot: None,
             joints: Vec::new(),
-            analog: [None; 8],
+            analog: [None; 16],
             reference: None,
             supply,
             run: None,
@@ -685,32 +668,35 @@ impl<'a> Plan<'a> {
             }
             let node = self.at(pad);
             match leg {
-                Leg::Pin(14) => {
+                Leg::Reset => {
                     let k = self.outputs.len() + self.brains.len();
-                    let _ = writeln!(self.text, "Rr{part}x{k} {} {node} 40k", power.high);
+                    let _ = writeln!(self.text, "Rr{part}x{k} {} {node} {:e}", power.high, facts.reset);
                     brain.reset = Some(sense(self.nodes.at(&node)));
                 }
                 Leg::Pin(pin) if v.kind(pad) == NetKind::Signal => {
-                    let output = self.free_pin(pad, &power, wakers, AVR_PIN);
-                    let up = (&*power.high, PULL_UP, 0);
+                    let output = self.free_pin(pad, &power, wakers, facts.pin);
+                    let up = (&*power.high, facts.pull, 0);
                     let pull = self.output(&node, Some(up), None, Drive::Off);
+                    let has_down = matches!(chip, Processor::Stm32(_));
+                    let down = (&*power.low, facts.pull, 0);
+                    let pull_down = has_down.then(|| self.output(&node, None, Some(down), Drive::Off));
                     let node = self.nodes.at(&node);
-                    let pin = usize::from(pin);
-                    brain.joints.push(Joint { pin, sense: sense(node), output, pull });
-                    if let k @ 8..=13 = pin {
-                        brain.analog[k - 8] = Some(node);
+                    brain.joints.push(Joint { pin, sense: sense(node), output, pull, pull_down });
+                    if let Some(k) = chip.channel(leg) {
+                        brain.analog[k] = Some(node);
                     }
                 }
                 // Its other pins sit on a supply or on ground.
-                Leg::Pin(pin) => {
-                    if let k @ 8..=13 = usize::from(pin) {
-                        brain.analog[k - 8] = Some(self.nodes.at(&node));
+                Leg::Pin(_) => {
+                    if let Some(k) = chip.channel(leg) {
+                        brain.analog[k] = Some(self.nodes.at(&node));
                     }
                 }
                 Leg::Analog(k) => {
                     let _ = writeln!(self.text, "Ra{part}x{k} {node} {} {HOLDS_LOW:e}", power.low);
-                    brain.analog[usize::from(k)] = Some(self.nodes.at(&node));
+                    brain.analog[k] = Some(self.nodes.at(&node));
                 }
+                Leg::Boot => brain.boot = Some(sense(self.nodes.at(&node))),
                 Leg::Reference => {
                     let _ = writeln!(self.text, "Ra{part}r {node} {} 32k", power.low);
                     brain.reference = Some(self.nodes.at(&node));

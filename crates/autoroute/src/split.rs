@@ -47,7 +47,10 @@ pub fn split<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>, links: &[Link]) -
         let mut again = Vec::new();
         for link in left {
             match split_one(router, tidy, links, link) {
-                Ok(lines) => out.push((link.clone(), lines)),
+                Ok(lines) => {
+                    router.set_lines(link.net, &lines);
+                    out.push((link.clone(), lines));
+                }
                 Err(Fault::Other(why)) => router.say(|| format!("pair {:?} cannot be split: {why}", router.task.pairs[link.pair].nets)),
                 Err(fault) => again.push((link, fault)),
             }
@@ -67,6 +70,15 @@ pub fn split<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>, links: &[Link]) -
             tidy.renew(router, link.net);
             tidy::draw(router, tidy, &[link.net]);
             left.push(link);
+        }
+        // Tracks that are not of pairs only show where there is room so far, and pairs without lines
+        // can still move. So where a pair found no other way, they make room for it.
+        let lost: Vec<u32> = left.iter().map(|l| l.net).filter(|&n| router.missing_of(n) > 0).collect();
+        if !lost.is_empty() && !router.is_stopped() {
+            let loose: Vec<u32> = router.nets().into_iter().filter(|&n| out.iter().all(|(l, _): &(Link, Lines)| l.net != n)).collect();
+            router.make_room(&loose, &lost);
+            loose.iter().for_each(|&n| tidy.renew(router, n));
+            tidy::draw(router, tidy, &left.iter().map(|l| l.net).collect::<Vec<_>>());
         }
     }
     out

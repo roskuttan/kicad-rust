@@ -2,7 +2,7 @@
 
 use crate::bench::{hertz, known, seconds, table, volts};
 use ecad_bench::{
-    Bench, Doing, Drive, Live, Loose, Processor, Settings, Told, Touch, Trace, Work, amps,
+    Bench, Doing, Drive, Likeness, Live, Loose, Processor, Settings, Told, Touch, Trace, Work, amps,
     programs_near, read_firmware, three,
 };
 use ecad_board::{Board, NetId};
@@ -192,14 +192,32 @@ fn load(live: &mut Live, names: &Names, file: &str, named: &[&str]) -> Result<()
         from(p.ok_or(none)?, Path::new(path), live)?;
     }
     if let ([], [p]) = (named, &all[..]) {
-        let folder = Path::new(file).parent().filter(|f| !f.as_os_str().is_empty());
-        for path in programs_near(folder.unwrap_or(Path::new("."))) {
+        let folder = Path::new(file).parent().unwrap_or(Path::new(""));
+        for path in programs_near(folder) {
             if from(p, &path, live).is_ok() {
                 break;
             }
         }
     }
     Ok(())
+}
+
+/// Says how near to the real ones the chips are, the least real last.
+fn likeness(live: &Live, names: &Names) {
+    let marks = live.marks();
+    for (like, words) in [
+        (Likeness::Program, "Run their real program"),
+        (Likeness::Sheet, "Work by their data sheet"),
+        (Likeness::Near, "Approximated"),
+        (Likeness::Not, "Not simulated"),
+    ] {
+        let own = marks.iter().filter(|m| m.like == like);
+        let rows: Vec<_> = own.map(|m| vec![names.part(m.part), m.says.clone()]).collect();
+        if !rows.is_empty() {
+            println!("\n{words}");
+            table(&rows);
+        }
+    }
 }
 
 pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
@@ -315,7 +333,8 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
             Doing::Held => "is held in reset, or has too little supply".to_owned(),
             Doing::Runs => format!("runs its program at {}", hertz(p.hertz)),
             Doing::Sleeps => "sleeps until something wakes it".to_owned(),
-            Doing::Lost(at) => format!("is lost: there is no instruction at {at:#x}"),
+            Doing::Other => "waits for a program over its serial port, as BOOT0 is high".to_owned(),
+            Doing::Lost(why) => format!("failed: {why}"),
         };
         println!("\n{} {does}", names.part(p.part));
         let said = live.said(p.part);
@@ -342,10 +361,7 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
         });
         table(&rows.collect::<Vec<_>>());
     }
-    if !live.works.is_empty() {
-        let works: Vec<String> = live.works.iter().map(|&p| names.part(p)).collect();
-        println!("\nThese chips do their work: {}", works.join(", "));
-    }
+    likeness(&live, &names);
     println!(
         "\n{} of the board took {}, in {} rounds.",
         seconds(live.time()),
