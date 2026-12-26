@@ -62,8 +62,7 @@ pub(crate) fn count(board: &Board) -> usize {
 }
 
 fn has_stack(board: &Board) -> bool {
-    let doc = &board.doc;
-    doc.find(doc.root(), "setup").is_some_and(|s| doc.find(s, "stackup").is_some())
+    ecad_board::has_chosen_stack(&board.doc)
 }
 
 /// The number of layers that somebody chose for a board: for a plain one of two layers it is still

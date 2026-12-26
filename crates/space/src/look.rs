@@ -62,6 +62,12 @@ const GOLD: [f32; 4] = rgb(191, 156, 59, 1.0);
 const SILVER: [f32; 4] = rgb(213, 213, 213, 1.0);
 const TIN: [f32; 4] = rgb(176, 176, 176, 1.0);
 
+/// The colours that every maker has, by the names that KiCad knows, and how they look.
+pub fn usual_masks() -> impl Iterator<Item = (&'static str, [f32; 4])> {
+    let usual = ["Green", "Red", "Yellow", "Blue", "White", "Black", "Purple"];
+    usual.into_iter().filter_map(|u| MASKS.iter().find(|m| m.0 == u).copied())
+}
+
 impl Look {
     pub fn new(board: &Board) -> Look {
         let doc = &board.doc;

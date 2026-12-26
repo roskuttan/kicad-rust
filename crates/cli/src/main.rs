@@ -16,6 +16,7 @@ mod import;
 mod info;
 mod intent;
 mod make;
+mod mask;
 mod repair;
 mod names;
 mod print;
@@ -230,6 +231,9 @@ ecad: tools for KiCad boards and schematics
       --why                     say for each part why it goes there
       --all                     also move connectors and holes that are on the board
       --both-sides  --count LAYOUTS  --effort TIMES  --seed NUMBER
+  ecad mask BOARD COLOR [-o FILE]
+                                the colour of the solder mask: green, red, yellow, blue, white,
+                                black, purple, or your own as #RRGGBB
   ecad repair BOARD [-o FILE]   repair what breaks the design rules, where tracks and vias can do
                                 that, and tell what stays and why. No repair causes a new mistake
       --try                     only tell what it would do
@@ -318,6 +322,7 @@ fn main() -> ExitCode {
         ["names", board, options @ ..] => names::run(board, options),
         ["why", board, places @ ..] => why::run(board, places),
         ["arrange", board, options @ ..] => arrange::run(board, options),
+        ["mask", board, color, options @ ..] => mask::run(board, color, options),
         ["repair", board, options @ ..] => repair::run(board, options),
         ["route", board, options @ ..] => route::run(board, options),
         ["track", board, words @ ..] => track::run(board, words),

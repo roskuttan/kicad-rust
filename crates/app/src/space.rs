@@ -5,14 +5,14 @@ use crate::camera::Point;
 use crate::document::Target;
 use crate::gpu::Stage;
 use crate::input::{Button, Cursor};
-use crate::theme;
+use crate::theme::{self, Color};
 use crate::ui::{Area, Side, id, text};
 use ecad_board::Layer;
 use ecad_geom::{Rect, pt, round};
 use ecad_library::Places;
 use ecad_render3d::glam::{Vec2, Vec3, vec2, vec3};
 use ecad_render3d::{Camera, Hit, Picker, Renderer, Show};
-use ecad_space::{Finder, Shelf, Source, Space};
+use ecad_space::{Finder, Look, Shelf, Source, Space, usual_masks};
 use std::path::PathBuf;
 use wgpu::ErrorFilter;
 
@@ -23,6 +23,9 @@ const FLIGHT: f32 = 0.45;
 const ZOOM_RATE: f32 = 28.0;
 /// Seconds without a movement after which the picture gets finer.
 const REST: f64 = 0.12;
+const MASK: &str = "Solder mask";
+/// The room for one colour to pick.
+const DOT: f32 = 22.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Motion {
@@ -618,7 +621,20 @@ impl App {
 
     pub(crate) fn space_panel_height(&self) -> f32 {
         let has_note = self.depth.waiting() > 0 || !self.depth.without_model().is_empty();
-        38.0 + 30.0 + 8.0 + 7.0 * theme::ROW + if has_note { 42.0 } else { 8.0 }
+        38.0 + 30.0 + 8.0 + 8.0 * theme::ROW + if has_note { 42.0 } else { 8.0 }
+    }
+
+    /// Has the board made with a solder mask of this colour.
+    pub fn paint_mask(&mut self, color: &str) {
+        if self.refuses() {
+            return;
+        }
+        let Some(doc) = self.doc.as_mut().filter(|d| !d.is_schematic()) else { return };
+        let label = "Colour of the solder mask";
+        if let Err(e) = doc.change(label, |e| e.set_mask_color(color).map(|()| None)) {
+            return self.tell(format!("{label} did not work: {e}"), true);
+        }
+        self.after_change();
     }
 
     /// What is shown of the board in 3D, in place of the layers.
@@ -637,13 +653,16 @@ impl App {
             }
         }
         rest.cut_top(8.0);
+        let look = self.doc.as_ref().map(|d| Look::new(&d.board));
+        let painted = look.filter(|l| l.has_mask != [false; 2]).map(|l| l.mask[usize::from(!l.has_mask[0])]);
+        let mut paint = None;
         let mut show = self.depth.show;
         let rows = [
             ("Parts", &mut show.parts),
             ("Parts that are not fitted", &mut show.left_out),
             ("Boxes for missing models", &mut show.rooms),
             ("Copper", &mut show.copper),
-            ("Solder mask", &mut show.mask),
+            (MASK, &mut show.mask),
             ("Silkscreen", &mut show.silk),
             ("Solder paste", &mut show.paste),
         ];
@@ -655,9 +674,39 @@ impl App {
                 if ui.check(label, row, label, *on) {
                     *on = !*on;
                 }
+                if let (MASK, Some(now)) = (label, painted) {
+                    let mut dots = left.cut_top(theme::ROW).inset(theme::PADDING, 0.0);
+                    dots.cut_left(26.0 - DOT / 2.0 + 4.0);
+                    let named = usual_masks().find(|m| m.1 == now).map_or("Own colour", |m| m.0);
+                    let mut name = (named, theme::QUIET);
+                    for (color, look) in usual_masks() {
+                        let place = dots.cut_left(DOT);
+                        let r = ui.sense(id(("mask", color)), place);
+                        if r.hovered {
+                            name = (color, theme::TEXT);
+                        }
+                        let [red, green, blue, _] = look;
+                        let size = if look == now { 14.0 } else { 12.0 };
+                        let dot = place.inset((place.w - size) / 2.0, (place.h - size) / 2.0);
+                        if look == now || r.hovered {
+                            let ring = dot.inset(-3.0, -3.0);
+                            let edge = if look == now { theme::TEXT } else { theme::CONTROL };
+                            ui.frame(ring, ring.w / 2.0, Color::CLEAR, edge);
+                        }
+                        ui.frame(dot, size / 2.0, Color([red, green, blue, 1.0]), theme::CONTROL);
+                        if r.clicked && look != now {
+                            paint = Some(color);
+                        }
+                    }
+                    ui.text(row, Side::Right, name.0, text(theme::SMALL, name.1));
+                }
             }
-            7.0 * theme::ROW
+            8.0 * theme::ROW
         });
+        if let Some(color) = paint {
+            show.mask = true;
+            self.paint_mask(color);
+        }
         if show != self.depth.show {
             (self.depth.show, self.depth.met) = (show, None);
         }
