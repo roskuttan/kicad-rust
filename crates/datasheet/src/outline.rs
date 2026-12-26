@@ -44,7 +44,7 @@ impl Outline {
 }
 
 /// The number in `5.00 BSC`, `0.20 REF`, `-`.
-fn number(text: &str) -> Option<f64> {
+pub fn number(text: &str) -> Option<f64> {
     let first = text.split_whitespace().next()?;
     let t = first.trim_matches(|c: char| "()*".contains(c));
     let is_plain = t.bytes().all(|b| b.is_ascii_digit() || b == b'.');
@@ -55,13 +55,13 @@ fn number(text: &str) -> Option<f64> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Limit {
+pub enum Limit {
     Min,
     Nominal,
     Max,
 }
 
-fn limit(text: &str) -> Option<Limit> {
+pub fn limit(text: &str) -> Option<Limit> {
     let t: String = text.to_uppercase().chars().filter(|c| c.is_alphabetic()).collect();
     Some(match t.as_str() {
         "MIN" | "MINIMUM" => Limit::Min,
@@ -82,6 +82,20 @@ fn unit(text: &str) -> Option<f64> {
         return Some(25.4);
     }
     (has("MIL") || has("MILS")).then_some(0.0254)
+}
+
+/// A size from what is given of its limits. `A1` is the gap below, which can be nothing.
+pub fn size(name: &str, min: Option<f64>, nominal: Option<f64>, max: Option<f64>) -> Option<Size> {
+    let size = match (min, nominal, max) {
+        (Some(a), Some(n), Some(b)) => Size::new(a, n, b),
+        (Some(a), None, Some(b)) => Size::between(a, b),
+        (None, Some(n), Some(b)) => Size::new((2.0 * n - b).max(0.0), n, b),
+        (Some(a), Some(n), None) => Size::new(a, n, 2.0 * n - a),
+        (None, None, Some(v)) if name == "A1" => Size::between(0.0, v),
+        (None, None, Some(v)) | (None, Some(v), None) | (Some(v), None, None) => Size::exact(v),
+        (None, None, None) => return None,
+    };
+    size.is_real().then_some(size)
 }
 
 /// The sizes by their letters, if this is a table of sizes.
@@ -118,17 +132,7 @@ fn letters(t: &Table) -> Option<BTreeMap<String, Size>> {
             Some(number(&text(r, *c))? * unit)
         };
         let (min, nominal, max) = (find(Limit::Min), find(Limit::Nominal), find(Limit::Max));
-        let size = match (min, nominal, max) {
-            (Some(a), Some(n), Some(b)) => Size::new(a, n, b),
-            (Some(a), None, Some(b)) => Size::between(a, b),
-            (None, Some(n), Some(b)) => Size::new((2.0 * n - b).max(0.0), n, b),
-            (Some(a), Some(n), None) => Size::new(a, n, 2.0 * n - a),
-            (None, None, Some(v)) if name == "A1" => Size::between(0.0, v),
-            (None, None, Some(v)) => Size::exact(v),
-            (None, Some(v), None) | (Some(v), None, None) => Size::exact(v),
-            (None, None, None) => continue,
-        };
-        if size.is_real() {
+        if let Some(size) = size(&name, min, nominal, max) {
             out.entry(name).or_insert(size);
         }
     }
@@ -136,7 +140,7 @@ fn letters(t: &Table) -> Option<BTreeMap<String, Size>> {
 }
 
 /// Names of families, longer ones first, and words that mean them.
-const FAMILIES: [(&str, Form); 34] = [
+const FAMILIES: [(&str, Form); 37] = [
     ("HTSSOP", Form::TwoSides),
     ("HVSSOP", Form::TwoSides),
     ("TSSOP", Form::TwoSides),
@@ -161,6 +165,9 @@ const FAMILIES: [(&str, Form); 34] = [
     ("TDFN", Form::NoLeadTwo),
     ("ODFN", Form::NoLeadTwo),
     ("DFN", Form::NoLeadTwo),
+    ("WSON", Form::NoLeadTwo),
+    ("USON", Form::NoLeadTwo),
+    ("VSON", Form::NoLeadTwo),
     ("SOIC", Form::TwoSides),
     ("HSOP", Form::TwoSides),
     ("SOP", Form::TwoSides),
@@ -248,7 +255,7 @@ const KNOWN: [(&[&str], f64, f64); 11] = [
 ];
 
 /// Finds what the letters mean, and what does not fit.
-fn meaning(
+pub fn meaning(
     family: &str,
     form: Form,
     pins: u32,
@@ -391,6 +398,11 @@ fn meaning(
 pub fn read(pages: &[Page]) -> Vec<Outline> {
     let mut out: Vec<Outline> = Vec::new();
     for (i, page) in pages.iter().enumerate() {
+        let coded = crate::jeita::read(page, i + 1);
+        if !coded.is_empty() {
+            out.extend(coded);
+            continue;
+        }
         let mut tables = crate::table::ruled(page, i + 1);
         tables.retain(|t| letters(t).is_some());
         if tables.is_empty() {

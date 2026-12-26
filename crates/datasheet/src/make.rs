@@ -3,6 +3,7 @@
 use crate::outline::{self, Outline};
 use crate::page::Page;
 use crate::part::{self, Part, Sure};
+use crate::standard;
 use ecad_package::{Density, Form, Kind, Made, MadeSymbol, Pin, Symbol, match_pads};
 
 /// A part that was made from a data sheet.
@@ -33,6 +34,7 @@ fn is_name(word: &str) -> bool {
         && (letters >= 2
             || letters == 1 && digits >= 3 && word.starts_with(|c: char| c.is_ascii_alphabetic()))
         && is_plain
+        && !["-BIT", "-PIN", "-PORT", "-CHANNEL", "MHZ", "KHZ"].iter().any(|s| word.ends_with(s))
         && outline::family(word).is_none()
         && !["JESD", "FN", "REV", "MIL-", "RS-", "IEC", "ISO", "MO-", "TB3", "R01", "R10", "REJ"]
             .iter()
@@ -98,7 +100,7 @@ fn is_family(one: &str, other: &str) -> bool {
         &["SOIC", "SOP", "HSOP"],
         &["QSOP", "SSOP"],
         &["MSOP", "VSSOP", "HVSSOP"],
-        &["DFN", "TDFN", "WDFN", "UDFN", "ODFN"],
+        &["DFN", "TDFN", "WDFN", "UDFN", "ODFN", "WSON", "USON", "VSON"],
         &["QFN", "TQFN", "WQFN", "VQFN", "UQFN"],
         &["PDIP", "DIP", "CERDIP"],
     ];
@@ -150,10 +152,10 @@ fn doubts(part: &Part) -> Vec<String> {
 
 fn ready(
     name: &str,
+    symbol: &str,
     part: &Part,
     sizes: Option<&Outline>,
     density: Density,
-    is_first: bool,
 ) -> Option<Ready> {
     let mut pins: Vec<Pin> = part.pins.iter().map(|(p, _)| p.clone()).collect();
     let mut open = doubts(part);
@@ -166,7 +168,7 @@ fn ready(
     let mut pages = part.pages.clone();
     if let Some(o) = sizes {
         package = format!("{}-{}", o.family, o.pins);
-        pages.push(o.page);
+        pages.extend((o.page > 0).then_some(o.page));
         open.extend(o.doubts.iter().map(|d| format!("{package}: {d}")));
         let answers: Vec<(&str, String)> =
             o.form.fields().iter().map(|f| (f.key, o.answer(f.key))).collect();
@@ -194,7 +196,7 @@ fn ready(
     }
     // A symbol names one footprint, so each package has its own.
     let symbol = Symbol {
-        name: if is_first { name.to_owned() } else { format!("{name}_{package}") },
+        name: symbol.to_owned(),
         pins,
         footprint: footprint.as_ref().map(|f| f.name.clone()).unwrap_or_default(),
         ..Symbol::default()
@@ -227,19 +229,37 @@ pub fn parts(pages: &[Page], density: Density) -> Vec<Ready> {
                     four == (s[1] > 0)
                 })
         };
-        let fitting: Vec<&Outline> = sizes.iter().filter(fits).collect();
+        let mut fitting: Vec<&Outline> = sizes.iter().filter(fits).collect();
+        let usual: Vec<Outline> = families
+            .iter()
+            .filter(|f| !fitting.iter().any(|o| is_family(f.0, &o.family)))
+            .filter_map(|f| standard::find(f.0, count as u32))
+            .collect();
+        fitting.extend(&usual);
         for name in &mine {
             let mut add = |o: Option<&Outline>| {
-                let is_first = !out.iter().any(|q: &Ready| q.name == *name);
-                let Some(mut r) = ready(name, &part, o, density, is_first) else { return };
+                let is_taken = |s: &str| out.iter().any(|q: &Ready| q.symbol.name == s);
+                let mut symbol = name.clone();
+                if let Some(o) = o.filter(|_| is_taken(&symbol)) {
+                    symbol = format!("{name}_{}-{}", o.family, o.pins);
+                    if is_taken(&symbol) {
+                        // An SO of 14 pins comes in two widths.
+                        let wide = o.sizes["body"][0].nominal;
+                        symbol = format!("{symbol}_{}mm", (wide * 100.0).round() / 100.0);
+                    }
+                }
+                let Some(mut r) = ready(name, &symbol, &part, o, density) else { return };
                 if !is_named && names.len() > 1 {
                     r.open.push(format!(
                         "the drawing does not say which of {} it is",
                         names.join(", ")
                     ));
                 }
-                let is_known =
-                    |q: &Ready| q.name == r.name && q.package == r.package && q.pins == r.pins;
+                let is_known = |q: &Ready| {
+                    let foot = |r: &Ready| r.footprint.as_ref().map(|f| f.name.clone());
+                    (&q.name, &q.package, &q.pins, foot(q))
+                        == (&r.name, &r.package, &r.pins, foot(&r))
+                };
                 if !out.iter().any(is_known) {
                     out.push(r);
                 }

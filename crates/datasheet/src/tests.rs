@@ -219,3 +219,60 @@ fn sizes_at_arrows() {
     assert_eq!(nominal("lead"), [0.4]);
     assert_eq!(nominal("height"), [1.0]);
 }
+
+/// The form of Japanese makers: a code above, and letters with sizes at the right.
+fn coded(code: &str, along: &str) -> Page {
+    let mut p = page();
+    write(&mut p, 60.0, 60.0, 5.0, "JEITA Package Code");
+    write(&mut p, 60.0, 67.0, 5.0, code);
+    write(&mut p, 450.0, 200.0, 5.0, "Reference");
+    write(&mut p, 455.0, 205.0, 5.0, "Symbol");
+    for (x, text) in [(480.0, "Min"), (500.0, "Nom"), (520.0, "Max")] {
+        write(&mut p, x, 207.0, 5.0, text);
+    }
+    let rows = [
+        ("D", "", ["", along, "9.05"]),
+        ("E", "", ["", "3.95", ""]),
+        ("A", "1", ["0.10", "0.14", "0.25"]),
+        ("A", "", ["", "", "1.75"]),
+        ("b", "p", ["0.34", "0.40", "0.46"]),
+        ("c", "", ["0.15", "0.20", "0.25"]),
+        ("H", "E", ["5.80", "6.10", "6.20"]),
+        ("e", "", ["", "1.27", ""]),
+        ("L", "", ["0.40", "0.60", "1.27"]),
+    ];
+    for (i, (big, small, sizes)) in rows.iter().enumerate() {
+        let y = 217.0 + 9.0 * i as f64;
+        write(&mut p, 458.0, y, 5.0, big);
+        if !small.is_empty() {
+            write(&mut p, 461.0, y + 1.5, 3.0, small);
+        }
+        for (x, text) in [480.0, 500.0, 520.0].iter().zip(sizes) {
+            if !text.is_empty() {
+                write(&mut p, *x, y, 5.0, text);
+            }
+        }
+    }
+    p
+}
+
+#[test]
+fn a_code_checks_the_sizes_beside_it() {
+    let all = outline::read(&[coded("P-SOP14-3.95x8.65-1.27", "8.65")]);
+    assert_eq!((all.len(), all[0].pins, all[0].form), (1, 14, Form::TwoSides));
+    assert_eq!(all[0].doubts, Vec::<String>::new());
+    assert_eq!(all[0].sizes["span"][0].nominal, 6.1);
+    assert_eq!(all[0].sizes["width"][0].max, 0.46);
+    let wrong = outline::read(&[coded("P-SOP14-3.95x9.9-1.27", "8.65")]);
+    assert_eq!(wrong[0].doubts.len(), 1, "{:?}", wrong[0].doubts);
+}
+
+#[test]
+fn a_standard_gives_the_sizes_of_a_named_package() {
+    let find = crate::standard::find;
+    let one = find("TSSOP", 14).unwrap();
+    assert_eq!(one.sizes["body"][1].nominal, 5.0);
+    assert!(one.doubts[0].contains("MO-153"));
+    // Narrow or wide: the name does not say.
+    assert_eq!(find("SOIC", 16), None);
+}

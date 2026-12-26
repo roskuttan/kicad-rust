@@ -153,7 +153,12 @@ impl Adding {
             let mut said = Vec::new();
             for f in &files {
                 match f.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
-                    true => said.extend(read_sheet(f, &mut found)?),
+                    true => match read_sheet(f, &mut found) {
+                        Ok(notes) => said.extend(notes),
+                        // One bad sheet does not hold up the others.
+                        Err(why) if files.len() > 1 => said.push(why),
+                        Err(why) => return Err(why),
+                    },
                     false => found.open(f),
                 }
             }
