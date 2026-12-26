@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo/falkonda-logo-on-dark.svg">
+  <img src="docs/logo/falkonda-logo-on-light.svg" alt="Falkonda" height="56">
+</picture>
+
 # Falkonda
 
 Circuit boards from the schematic to the factory, in Rust. It began as a native port of KiCad, reads

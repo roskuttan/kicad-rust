@@ -109,6 +109,8 @@ impl App {
         if !is_low {
             let mut name = rest.cut_top(26.0).inset(2.0, 0.0);
             about = name.cut_right(56.0);
+            let mark = self.ui.mark(name, 22.0, theme::TEXT);
+            name.cut_left(mark);
             let style = text(theme::LARGE, theme::TEXT).semibold();
             self.ui.text(name, Side::Left, crate::NAME, style);
             rest.cut_top(16.0);

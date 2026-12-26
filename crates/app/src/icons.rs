@@ -1,6 +1,6 @@
 //! Line icons on a 24 by 24 grid.
 
-use zeno::{Cap, Join, Mask, Stroke, Transform};
+use zeno::{Cap, Fill, Join, Mask, Stroke, Style, Transform};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Icon {
@@ -40,6 +40,9 @@ pub enum Icon {
     Flip,
     Folder,
     Lock,
+    /// The logo without its stone. `Ui::mark` draws both.
+    Mark,
+    Stone,
     Move,
     Panels,
     Part,
@@ -56,6 +59,8 @@ pub enum Icon {
 impl Icon {
     fn path(self) -> &'static str {
         match self {
+            Icon::Mark => "M0 0 L23 0 L16 7 L7 7 L7 24 L0 24 Z",
+            Icon::Stone => "M14.25 8.5 L20 14.25 L14.25 20 L8.5 14.25 Z",
             Icon::After => "M9.5 6 L15.5 12 L9.5 18",
             Icon::Before => "M14.5 6 L8.5 12 L14.5 18",
             Icon::Below => "M6 9.5 L12 15.5 L18 9.5",
@@ -193,8 +198,10 @@ impl Icon {
         let scale = size as f32 / 24.0;
         let mut pen = Stroke::new(1.6);
         pen.cap(Cap::Round).join(Join::Round);
+        let is_filled = matches!(self, Icon::Mark | Icon::Stone);
+        let style = if is_filled { Fill::NonZero.into() } else { Style::from(pen) };
         Mask::new(self.path())
-            .style(pen)
+            .style(style)
             .transform(Some(Transform::scale(scale, scale)))
             .size(size, size)
             .render_into(&mut out, None);
@@ -205,6 +212,16 @@ impl Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_logo_is_filled_and_its_stone_lies_free() {
+        for size in [16, 22, 44] {
+            let (mark, stone) = (Icon::Mark.pixels(size), Icon::Stone.pixels(size));
+            let full = |p: &[u8]| p.iter().filter(|&&v| v > 200).count() as f32 / p.len() as f32;
+            assert!(full(&mark) > 0.35 && full(&stone) > 0.05, "{size}");
+            assert!(mark.iter().zip(&stone).all(|(&m, &s)| m == 0 || s == 0), "{size}");
+        }
+    }
 
     #[test]
     fn every_icon_draws_inside_its_square() {

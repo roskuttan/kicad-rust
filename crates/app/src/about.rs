@@ -51,7 +51,10 @@ impl App {
         rest.cut_bottom(12.0);
 
         let name = text(theme::LARGE, theme::TEXT).semibold();
-        self.ui.text(rest.cut_top(28.0), Side::Left, crate::NAME, name);
+        let mut head = rest.cut_top(28.0);
+        let mark = self.ui.mark(head, 22.0, theme::TEXT);
+        head.cut_left(mark);
+        self.ui.text(head, Side::Left, crate::NAME, name);
         let small = text(theme::SMALL, theme::QUIET);
         let version = format!("Version {}", crate::VERSION);
         self.ui.text(rest.cut_top(20.0), Side::Left, &version, small);
