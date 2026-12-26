@@ -98,16 +98,7 @@ impl App {
         self.wanted.open = !self.wanted.open;
         self.wanted.typing = None;
         if self.wanted.open {
-            self.checks.open = false;
-            if self.power.open {
-                self.power_up_or_not();
-            }
-            if self.live.open {
-                self.plug_in_or_not();
-            }
-            if self.analyzer.open {
-                self.analyzer_or_not();
-            }
+            self.close_beside(Command::Wanted);
             // KiCad may have changed the project since.
             self.wanted.is_read &= self.wanted.is_new;
         }

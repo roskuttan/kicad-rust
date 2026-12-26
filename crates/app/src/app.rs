@@ -1,6 +1,7 @@
 //! The app itself, without a window: takes events, gives frames.
 
 use crate::add_parts::{self, Adding};
+use crate::carry::Carry;
 use crate::advice::Advice;
 use crate::analyzer::Analyzer;
 use crate::around::Around;
@@ -28,10 +29,12 @@ use crate::live::{DUSK, Live};
 use crate::looking::Looking;
 use crate::make::Making;
 use crate::make_part::NewPart;
+use crate::fanout::Fanout;
 use crate::matching::Matching;
 use crate::mini::Minis;
 use crate::moving::{Moving, Step};
 use crate::neat::Tidying;
+use crate::noise::Signals;
 use crate::number::Numbering;
 use crate::origin::{Heard, Stroke};
 use crate::pages::is_fill;
@@ -186,6 +189,7 @@ commands! {
     Track "Lay a track" "W",
     Pair "Lay a differential pair" "Alt W",
     Lengths "Match the lengths of tracks" "L",
+    Fanout "Lead all pads of a chip out" "X",
     Outline "Draw the board's outline" "O",
     Zone "Fill an area with copper" "P",
     Line "Draw a line" "D",
@@ -223,6 +227,7 @@ commands! {
     Simulate "Power the board up, and see how warm it gets" "F10",
     Live "Switch the board on and try it out" "F11",
     Analyzer "Measure antennas and lines, as a network analyzer does" "F12",
+    Signals "Check fast signals and radio noise" "Shift F7",
     Usual "Choose the usual footprints for all parts" "Shift U",
     Tidy "Tidy up the page" "Shift T",
     Around "Draw what a chip needs, or join two" "Shift A",
@@ -269,8 +274,8 @@ impl Command {
         use Command::*;
         matches!(self, Lock | Keep | Front | Back | Copper | Default | OnFront | OnBack | Outline)
             || matches!(self, Zone | Line | Arc | Rectangle | Circle | Polygon | BoardText)
-            || matches!(self, Track | Pair | Lengths | Route | NextLoose | Loose | Make | Fill)
-            || matches!(self, Simulate | Live | Analyzer | Wanted)
+            || matches!(self, Track | Pair | Lengths | Fanout | Route | NextLoose | Loose | Make | Fill)
+            || matches!(self, Simulate | Live | Analyzer | Wanted | Signals)
     }
 
     pub(crate) fn is_for_schematic(self) -> bool {
@@ -306,7 +311,7 @@ impl Command {
                 || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
                 || matches!(self, What | AddParts | Bring | MakePart | Guide | Script | Check)
                 || matches!(self, Route | Compare | Arrange | Look | Signal | Print | Simulate)
-                || matches!(self, Live | Analyzer);
+                || matches!(self, Live | Analyzer | Signals);
         !looks
     }
 
@@ -326,7 +331,7 @@ impl Command {
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack | Panels)
             || matches!(self, OpenSheet | SheetAbove | NextSheet | PreviousSheet | SelectNet)
             || matches!(self, Loose | NextLoose | Check | Guide | Units | Pointer | Simulate)
-            || matches!(self, Live | Analyzer);
+            || matches!(self, Live | Analyzer | Signals);
         views
             || matches!(self, New | Open | Window | Start | Search | Save | Copy | Reload)
             || matches!(
@@ -361,6 +366,7 @@ impl Command {
             Command::Text => Tool::Text,
             Command::Track => Tool::Track,
             Command::Lengths => Tool::Lengths,
+            Command::Fanout => Tool::Fanout,
             Command::Outline => Tool::Outline,
             Command::Zone => Tool::Zone,
             Command::Line => Tool::Line,
@@ -465,6 +471,7 @@ pub struct App {
     pub(crate) layers: crate::layers::Layers,
     pub(crate) arrival: Option<Arrival>,
     pub(crate) adding: Adding,
+    pub(crate) carry: Carry,
     pub(crate) bringing: Option<Bringing>,
     pub(crate) new_part: NewPart,
     /// Where the user's own parts are, if not in the usual folder.
@@ -477,6 +484,7 @@ pub struct App {
     pub(crate) repairs: Repairs,
     pub power: Power,
     pub(crate) analyzer: Analyzer,
+    pub(crate) signals: Signals,
     pub(crate) wanted: Wanted,
     pub(crate) jobs: Jobs,
     pub live: Live,
@@ -595,6 +603,7 @@ impl App {
             layers: Default::default(),
             arrival: None,
             adding: Adding::default(),
+            carry: Carry::default(),
             bringing: None,
             new_part: NewPart::default(),
             own_parts: None,
@@ -604,6 +613,7 @@ impl App {
             repairs: Repairs::default(),
             power: Power::default(),
             analyzer: Analyzer::default(),
+            signals: Signals::default(),
             wanted: Wanted::default(),
             jobs: Jobs::default(),
             live: Live::default(),
@@ -768,6 +778,7 @@ impl App {
         self.forget_checks();
         self.forget_power();
         self.forget_analyzer();
+        self.forget_signals();
         self.forget_wanted();
         self.forget_live();
         self.saving = None;
@@ -1032,7 +1043,7 @@ impl App {
             Command::Part | Command::Power | Command::Wire | Command::Bus => {}
             Command::Label | Command::Unused | Command::Text => {}
             Command::Outline | Command::Zone | Command::Line | Command::Arc => {}
-            Command::Track | Command::Pair | Command::Lengths => {}
+            Command::Track | Command::Pair | Command::Lengths | Command::Fanout => {}
             Command::Rectangle | Command::Circle | Command::Polygon | Command::BoardText => {}
             Command::Fit if self.in_space() => self.fit_space(),
             Command::Fit => {
@@ -1088,20 +1099,14 @@ impl App {
             Command::Usual => self.usual_footprints(),
             Command::Check => {
                 self.checks.open = !self.checks.open;
-                if self.checks.open && self.power.open {
-                    self.power_up_or_not();
+                if self.checks.open {
+                    self.close_beside(Command::Check);
                 }
-                if self.checks.open && self.live.open {
-                    self.plug_in_or_not();
-                }
-                if self.checks.open && self.analyzer.open {
-                    self.analyzer_or_not();
-                }
-                self.wanted.open &= !self.checks.open;
             }
             Command::Simulate => self.power_up_or_not(),
             Command::Live => self.plug_in_or_not(),
             Command::Analyzer => self.analyzer_or_not(),
+            Command::Signals => self.signals_or_not(),
             Command::Wanted => self.wanted_or_not(),
             Command::Fill => self.fill_copper(),
             Command::Route => self.route_all(),
@@ -1209,6 +1214,7 @@ impl App {
         self.look_for_loose();
         self.hear_router();
         self.hear_matcher();
+        self.hear_fanout();
         self.look_for_advice();
         self.hear_why();
         self.look_at_copper();
@@ -1224,8 +1230,10 @@ impl App {
         self.look_at_repairs();
         self.look_at_power();
         self.look_at_analyzer();
+        self.look_at_signals();
         self.look_at_live();
         self.look_at_new_parts();
+        self.look_at_carried();
         self.look_at_bringing();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
             self.notice = None;
@@ -1397,6 +1405,7 @@ impl App {
             || self.power.is_typing()
             || self.analyzer.is_typing()
             || self.wanted.is_typing()
+            || self.signals.is_typing()
             || self.live.is_typing()
             || self.types_length()
             || self.types_size()
@@ -1495,7 +1504,8 @@ impl App {
             || self.types_length()
             || self.types_size()
             || self.analyzer.is_typing()
-            || self.wanted.is_typing();
+            || self.wanted.is_typing()
+            || self.signals.is_typing();
         let is_for_words = clipboard || !matches!(key, Key::Letter(l) if l != 'a');
         if types && self.palette.is_none() && (!mods.command || is_for_words) {
             return self.ui.input.keys.push(key);
@@ -1623,6 +1633,7 @@ impl App {
             (_, Key::Letter('b')) if !self.on_schematic() => Command::Fill,
             (_, Key::Letter('b')) if mods.shift => Command::Blocks,
             (_, Key::Letter('b')) => Command::Bus,
+            (_, Key::Letter('x')) if !self.on_schematic() => Command::Fanout,
             (_, Key::Letter('x')) => Command::Unused,
             (_, Key::Delete | Key::Backspace) => Command::Delete,
             (_, Key::Letter('f')) if !mods.shift && self.has_selection() => Command::Swap,
@@ -1641,6 +1652,7 @@ impl App {
             (_, Key::Home) => Command::Fit,
             (_, Key::F1) => Command::Guide,
             (_, Key::Letter('?')) => Command::What,
+            (_, Key::F(7)) if mods.shift => Command::Signals,
             (_, Key::F(7)) => Command::Check,
             (_, Key::F8) if mods.shift => Command::Whole,
             (_, Key::F8) if mods.alt => Command::Compare,
@@ -1683,6 +1695,14 @@ impl App {
             (_, Key::Letter('-')) => Command::Further,
             _ => return,
         };
+        // What a finished board does is asked for from its pages, too.
+        use Command::{Analyzer, Live, Signals, Simulate};
+        if self.on_schematic() && matches!(command, Simulate | Live | Analyzer | Signals) {
+            return match self.what_lacks(crate::jobs::Does::Run(command)) {
+                Some(why) => self.tell(why.to_owned(), false),
+                None => self.do_next(command),
+            };
+        }
         self.run(command);
     }
 
@@ -2065,7 +2085,8 @@ impl App {
                 };
                 paints.iter().map(light).collect()
             };
-            let matched = self.matching().is_some_and(Matching::is_focused);
+            let matched = self.matching().is_some_and(Matching::is_focused)
+                || self.fanout().is_some_and(Fanout::is_focused);
             let focused = matched || !self.focus().is_empty();
             let mut selected = lit(if focused { 0.12 } else { 0.55 }, 1.0);
             if self.ghost().is_some_and(|g| !g.is_ok) {

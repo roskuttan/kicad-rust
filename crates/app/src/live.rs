@@ -411,14 +411,7 @@ impl App {
         let was_whole = self.sees_all();
         self.live.open = !self.live.open;
         if self.live.open {
-            self.checks.open = false;
-            if self.power.open {
-                self.power_up_or_not();
-            }
-            self.wanted.open = false;
-            if self.analyzer.open {
-                self.analyzer_or_not();
-            }
+            self.close_beside(Command::Live);
             self.drop_tool();
             self.select(Vec::new());
         } else {

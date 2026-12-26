@@ -60,8 +60,7 @@ pub struct Symbol {
 }
 
 impl Library {
-    /// Reads a symbol library: a file, or a folder of them.
-    pub fn read_symbols(&self) -> Result<SymbolLibrary, LibraryError> {
+    pub(crate) fn read_own_symbols(&self) -> Result<SymbolLibrary, LibraryError> {
         if let Some(pack) = &self.pack {
             let own = packed(&pack.symbols, self)?;
             let texts =
@@ -199,9 +198,7 @@ fn packed_symbol(library: &Library, pack: &Pack, name: &str) -> Result<Symbol, L
 }
 
 impl Library {
-    /// Reads a single symbol. This is quick for libraries that are part of the program; of others
-    /// it reads all. One from a pack outside may have to be loaded first.
-    pub fn symbol(&self, name: &str) -> Result<Symbol, LibraryError> {
+    pub(crate) fn own_symbol(&self, name: &str) -> Result<Symbol, LibraryError> {
         match &self.pack {
             Some(pack) => packed_symbol(self, pack, name),
             None => {
@@ -209,15 +206,13 @@ impl Library {
                 let single = folder.is_dir().then(|| symbol_in_folder(&self.name, folder, name));
                 match single.flatten() {
                     Some(symbol) => Ok(symbol),
-                    None => self.read_symbols()?.symbol(name),
+                    None => self.read_own_symbols()?.symbol(name),
                 }
             }
         }
     }
 
-    /// The symbols in this library by the names that files write, with what a chooser shows of
-    /// them.
-    pub fn symbol_infos(&self) -> Result<Vec<(String, SymbolInfo)>, LibraryError> {
+    pub(crate) fn own_symbol_infos(&self) -> Result<Vec<(String, SymbolInfo)>, LibraryError> {
         if let Some(pack) = &self.pack {
             let library = packed(&pack.symbols, self)?;
             return Ok(library.parts.iter().map(|p| (p.name.clone(), p.info.clone())).collect());
@@ -226,7 +221,7 @@ impl Library {
         if place.is_dir() {
             return infos_in_folder(&self.name, place);
         }
-        let library = self.read_symbols()?;
+        let library = self.read_own_symbols()?;
         let info = |name: &str| Some((name.to_owned(), library.info(name).ok()?));
         Ok(library.names().filter_map(info).collect())
     }

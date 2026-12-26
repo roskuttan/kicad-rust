@@ -13,6 +13,7 @@ mod eye;
 mod noise;
 mod vna;
 mod fab;
+mod fanout;
 mod files;
 mod fill;
 mod fix;
@@ -176,6 +177,8 @@ ecad: tools for KiCad boards and schematics
   ecad parts share FILE.pack --licence CC0-1.0
                                 make a pack of your own parts for others, 3D files included
       --name TEXT  --credits TEXT  --library NAME ...  --from FOLDER
+  ecad parts keep SCHEMATIC     copy the parts it uses into the project, so that it opens anywhere,
+                                also in KiCad. The window does it when it saves
   ecad make SCHEMATIC           the whole way: a board with all parts placed and connected, checked,
                                 and the files for the factory
       -o BOARD  --to FOLDER     other places for them
@@ -298,6 +301,10 @@ ecad: tools for KiCad boards and schematics
       --via-price MM            how much further tracks go to save a via, 3 if left out
       --vias-in-pads yes        vias may stand in small pads where that saves room; the factory has
                                 to fill and cap them
+      --widths \"NETS: MM\"       how wide these tracks are where there is room, as in
+                                \"+24V: 1 mm; LED*: 0.8 mm\"; with --again, those that were wider
+                                than usual stay so without this
+      --ground-vias no          none that only join the ground areas of all layers
       --gaps-through MM         gaps from so many millimetres on hold through all layers, 4 if left
                                 out; \"no\" is on the same layer only
       --save                    keep all this in the project, for the next time and the window
@@ -327,6 +334,14 @@ ecad: tools for KiCad boards and schematics
       --turn DEGREES  --flip    turn it too, or take it to the other side; alone also in its place
       --around                  don't push anything
       --anyway                  also if a track has no room or something gets too close
+      -o FILE  --try            save it there, or nothing
+  ecad fanout BOARD PART...     lead all pads of a chip out, or only some, such as U1.A3: supplies
+                                down to the copper that fills a layer, the rest past the last pads.
+                                Says what has no way out, why, and what would help
+      --layers F.Cu,In2.Cu      tracks only there; if left out, on all that are no planes
+      --width MM  --via D/HOLE  other sizes than what fits best, such as --via 0.45/0.2
+      --in-pads                 vias may stand in the pads; the factory has to fill and cap them
+      --beyond MM               how far tracks go past the last pads
       -o FILE  --try            save it there, or nothing
   ecad tune BOARD [NET...]      make tracks as long as the rules of the board and its fast pairs
                                 need, or only those nets, all as long as the longest of them.
@@ -407,10 +422,11 @@ fn main() -> ExitCode {
         ["arrange", board, options @ ..] => arrange::run(board, options),
         ["mask", board, color, options @ ..] => mask::run(board, color, options),
         ["repair", board, options @ ..] => repair::run(board, options),
-        ["route", board, options @ ..] => route::run(board, options),
+        ["route", words @ ..] if !words.is_empty() => route::run(words),
         ["track", board, words @ ..] => track::run(board, words),
         ["drag", board, words @ ..] => drag::run(board, words),
         ["move", board, words @ ..] => shift::run(board, words),
+        ["fanout", board, words @ ..] => fanout::run(board, words),
         ["tune", board, words @ ..] => tune::run(board, words),
         ["intent", board] => intent::run(board),
         ["widths", board, options @ ..] => widths::run(board, options),

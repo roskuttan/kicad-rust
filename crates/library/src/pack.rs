@@ -250,6 +250,14 @@ impl Pack {
         }
     }
 
+    /// Whether a part can be read without loading it first.
+    pub(crate) fn is_here(&self, part: &Packed) -> bool {
+        match &self.pieces[part.piece] {
+            Piece::Here(_) => true,
+            Piece::Far(far, i) => far.has(*i),
+        }
+    }
+
     /// Both as one, with the libraries of the other one last.
     fn and(mut self, mut other: Pack) -> Pack {
         let before = self.pieces.len();

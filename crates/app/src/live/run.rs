@@ -7,7 +7,7 @@ use super::wifi::Radio;
 use crate::app::Wake;
 use ecad_bench::{
     Bench, Feel, Hand, Live, Loose, Mark, Processor, Screen, Settings, Told, Touch, Turning, Wifi, Work,
-    all_pins, filled, programs_near, open_firmware,
+    all_pins, filled, open_firmware, programs_near,
 };
 use ecad_board::{Board, NetId};
 use ecad_compute::Compute;

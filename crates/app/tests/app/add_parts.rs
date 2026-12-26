@@ -2,8 +2,17 @@
 
 use crate::person::Person;
 use ecad_app::app::Request;
+use ecad_app::facts::Unit;
 use ecad_app::input::{Event, Key};
+use ecad_app::settings::Setting;
+use ecad_library::SymbolLibrary;
+use ecad_library::outside::Outside;
+use ecad_library::pack::{About, Packer, compress};
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 
 fn symbol(name: &str) -> String {
@@ -197,4 +206,175 @@ fn an_order_number_becomes_a_part_by_its_saved_sheet() {
     assert_eq!(names, ["My_Parts:ZQX54331"]);
     // The sheet has no drawing of a package.
     assert!(!notes.is_empty());
+}
+
+/// A pack with one part and its footprint.
+fn pack() -> Vec<u8> {
+    let about = About { name: "Gauges".into(), licence: "CC0".into(), credits: String::new() };
+    let mut packer = Packer::new(about);
+    let part = symbol("Gauge").replace("\"Two\"", "\"Gauges:Two\"");
+    let library = SymbolLibrary::parse("Gauges", Path::new(""), part).unwrap();
+    packer.add_symbol_library("Gauges", "", &library).unwrap();
+    let footprint = Ok(("Two".to_owned(), FOOTPRINT.to_owned()));
+    packer.add_footprint_texts("Gauges", "", [footprint]).unwrap();
+    packer.write(compress)
+}
+
+/// Types into the window for parts, once the libraries are read.
+fn looks_for(p: &mut Person, text: &str) {
+    p.app.run(ecad_app::app::Command::Part);
+    while p.app.is_reading_libraries() {
+        std::thread::sleep(Duration::from_millis(2));
+        p.wait(0.01);
+    }
+    p.does(Event::Text(text.to_owned()));
+}
+
+#[test]
+fn a_dropped_pack_is_found_and_stays() {
+    let (mut p, dir) = Person::with_schematic("drop-pack");
+    p.app.own_parts = Some(dir.join("own"));
+    let file = dir.join("gauges.pack");
+    std::fs::write(&file, pack()).unwrap();
+    drops(&mut p, std::slice::from_ref(&file));
+    assert_eq!(notice(&p), "1 part of Gauges can be found now. Licence: CC0");
+    // It was copied.
+    std::fs::remove_file(&file).unwrap();
+    looks_for(&mut p, "Gauge");
+    assert!(p.app.offered_parts().contains(&"Gauges:Gauge".to_owned()));
+
+    std::fs::write(&file, "no pack").unwrap();
+    drops(&mut p, &[file]);
+    assert!(notice(&p).starts_with("gauges.pack was not added:"), "{}", notice(&p));
+}
+
+/// Sends a pack in parts, and nothing any more once it is off.
+fn server(bytes: Vec<u8>) -> (String, Arc<AtomicBool>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/gauges.pack", listener.local_addr().unwrap());
+    let is_off = Arc::new(AtomicBool::new(false));
+    let off = is_off.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            let head: Vec<String> =
+                lines.map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
+            let head = head.join("\n").to_lowercase();
+            let range = head.split_once("range: bytes=").unwrap().1.lines().next().unwrap();
+            let (from, to) = range.split_once('-').unwrap();
+            let (from, to): (usize, usize) = (from.parse().unwrap(), to.parse().unwrap());
+            let part = &bytes[from..=to.min(bytes.len() - 1)];
+            let (status, part) = match off.load(Relaxed) {
+                true => ("503 Service Unavailable", &[][..]),
+                false => ("206 Partial Content", part),
+            };
+            let length = part.len();
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(part));
+        }
+    });
+    (address, is_off)
+}
+
+#[test]
+fn a_part_is_loaded_from_an_address_when_it_is_taken() {
+    let (mut p, dir) = Person::with_schematic("far-pack");
+    p.app.own_parts = Some(dir.join("own"));
+    let (address, is_off) = server(pack());
+    looks_for(&mut p, &address);
+    p.presses(Key::Enter);
+    while p.app.is_adding_parts() {
+        std::thread::sleep(Duration::from_millis(2));
+        p.wait(0.01);
+    }
+    assert_eq!(notice(&p), "1 part of Gauges can be found now. Licence: CC0");
+
+    // Without a network it says so, and the part can be asked for again.
+    let waits = |p: &mut Person, until: &dyn Fn(&Person) -> bool| {
+        for _ in 0..5000 {
+            if until(p) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+            p.wait(0.01);
+        }
+        panic!("it never came: {}", notice(p));
+    };
+    is_off.store(true, Relaxed);
+    looks_for(&mut p, "Gauge");
+    assert_eq!(p.app.offered_parts()[0], "Gauges:Gauge");
+    p.presses(Key::Enter);
+    waits(&mut p, &|p| notice(p).starts_with("This part cannot be loaded:"));
+    assert!(p.app.is_choosing_part());
+    is_off.store(false, Relaxed);
+    p.presses(Key::Enter);
+    waits(&mut p, &|p| !p.app.is_choosing_part());
+    let before = p.doc().pages.as_ref().unwrap().design.parts.len();
+    p.clicks(101.6, 101.6);
+    let design = &p.doc().pages.as_ref().unwrap().design;
+    assert_eq!(design.parts.len(), before + 1);
+    assert!(design.parts.iter().any(|p| p.value == "Gauge"));
+}
+
+#[test]
+fn what_a_design_uses_is_saved_with_it() {
+    let (mut p, dir) = Person::with_schematic("carry");
+    p.app.own_parts = Some(dir.join("own"));
+    drops(
+        &mut p,
+        &[file(&dir, "Gauge.kicad_sym", &symbol("Gauge")), file(&dir, "Two.kicad_mod", FOOTPRINT)],
+    );
+    p.clicks(101.6, 101.6);
+    p.presses(Key::Escape);
+    let saves = |p: &mut Person| {
+        p.command('s');
+        while p.app.is_keeping_parts() {
+            std::thread::sleep(Duration::from_millis(2));
+            p.wait(0.01);
+        }
+    };
+    p.app.prefs.keep_parts = false;
+    saves(&mut p);
+    assert!(!dir.join("parts").exists());
+    p.app.prefs.keep_parts = true;
+    saves(&mut p);
+    assert_eq!(notice(&p), "Saved, with its parts in the project");
+    assert!(dir.join("parts/My_Parts.pretty/Two.kicad_mod").exists());
+    assert!(dir.join("parts/My_Parts.kicad_symdir/Gauge.kicad_sym").exists());
+    let table = std::fs::read_to_string(dir.join("fp-lib-table")).unwrap();
+    assert!(table.contains("${KIPRJMOD}/parts/My_Parts.pretty"), "{table}");
+}
+
+#[test]
+fn the_board_waits_for_footprints_from_elsewhere() {
+    let (mut p, dir) = Person::with_schematic("fetch");
+    p.app.own_parts = Some(dir.join("own"));
+    let (address, is_off) = server(pack());
+    Outside::in_own(&dir.join("own")).add(&address).unwrap();
+    p.clicks(50.8, 50.8);
+    let doc = p.app.doc.as_mut().unwrap();
+    let (all, footprint) = (doc.selection.clone(), Setting::Field("Footprint".into()));
+    doc.set(&all, &footprint, "Gauges:Two", Unit::default()).unwrap();
+    let updates = |p: &mut Person| {
+        p.presses(Key::F8);
+        assert_eq!(notice(p), "Loading a footprint from its pack");
+        while p.app.review.is_none() {
+            std::thread::sleep(Duration::from_millis(2));
+            p.wait(0.01);
+        }
+        let said = p.app.review.as_ref().unwrap().report.notes.iter().map(|n| n.to_string());
+        let said = said.collect::<Vec<_>>().join("\n");
+        p.presses(Key::Escape);
+        said
+    };
+    // Without a network, the review tells which part is concerned.
+    is_off.store(true, Relaxed);
+    let said = updates(&mut p);
+    assert!(said.contains("refuses it (code 503)"), "{said}");
+    is_off.store(false, Relaxed);
+    let said = updates(&mut p);
+    assert!(!said.contains("503"), "{said}");
 }

@@ -7,6 +7,8 @@ use crate::shelf::Sample;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, Ui, text};
 use ecad_compute::Compute;
+use ecad_library::outside::Outside;
+use ecad_library::pack::PackedLibrary;
 use ecad_library::{Libraries, Places, SymbolLibrary};
 use ecad_parts::sheet::{self, Awaited};
 use ecad_parts::{Added, Found, Same, Store};
@@ -15,7 +17,8 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 /// Endings of files that hold parts, or something of a part.
-pub(crate) const ENDINGS: [&str; 22] = [
+pub(crate) const ENDINGS: [&str; 23] = [
+    "pack",
     "pdf",
     "zip",
     "json",
@@ -48,6 +51,8 @@ const LOOK: Duration = Duration::from_millis(500);
 /// Files on their way into the library, and what came of them.
 #[derive(Default)]
 pub(crate) struct Adding {
+    /// The address of a pack.
+    pack: Option<String>,
     /// All that were dropped at once belong together: a symbol and its footprint can be two files.
     files: Vec<PathBuf>,
     /// Made in the program, and not from files.
@@ -71,6 +76,8 @@ struct Coming {
 #[derive(Default)]
 struct Outcome {
     parts: Vec<Added>,
+    /// One line for each pack that was added.
+    packs: Vec<String>,
     /// What the user has to know, a sentence each.
     notes: Vec<String>,
     /// The only symbol among them, ready to be placed.
@@ -81,6 +88,30 @@ struct Outcome {
 pub(crate) fn is_part(path: &Path) -> bool {
     let ending = path.extension().unwrap_or_default();
     ENDINGS.iter().any(|e| ending.eq_ignore_ascii_case(e)) && !ecad_formats::is_design(path)
+}
+
+/// Adds a pack, and tells what it has. One that is a file is copied, as people tidy up where they
+/// save things.
+fn add_pack(store: &Store, address: &str) -> Result<String, String> {
+    let shown = address.rsplit(['/', '\\']).next().unwrap_or(address);
+    let failed = |e: std::io::Error| format!("{shown} was not added: {e}");
+    let added = Outside::in_own(store.folder()).add(address).map_err(failed)?;
+    if !is_address(address) {
+        added.load_all().map_err(failed)?;
+    }
+    let count = |all: &[PackedLibrary]| all.iter().map(|l| l.parts.len()).sum::<usize>();
+    let (symbols, footprints) = (count(&added.pack.symbols), count(&added.pack.footprints));
+    let (count, what) = if symbols > 0 { (symbols, "part") } else { (footprints, "footprint") };
+    let s = if count == 1 { "" } else { "s" };
+    let about = &added.pack.about;
+    Ok(format!("{count} {what}{s} of {} can be found now. Licence: {}", about.name, about.licence))
+}
+
+/// Whether somebody typed where a pack is.
+pub(crate) fn is_address(text: &str) -> bool {
+    let text = text.trim();
+    (text.starts_with("https://") || text.starts_with("http://"))
+        && !text.contains(char::is_whitespace)
 }
 
 /// A symbol out of the user's own library.
@@ -119,7 +150,7 @@ fn add(store: &Store, found: &Found) -> Result<Outcome, String> {
     let mut symbols = parts.iter().filter_map(|p| p.symbol.as_ref());
     let only = symbols.next().filter(|_| symbols.next().is_none());
     let sample = only.map(|id| sample(store, id)).transpose()?;
-    Ok(Outcome { parts, notes, sample })
+    Ok(Outcome { parts, notes, sample, ..Outcome::default() })
 }
 
 /// Makes the parts that a data sheet is about, or only those that an order number means. Gives
@@ -157,7 +188,15 @@ impl Adding {
     }
 
     pub fn is_busy(&self) -> bool {
-        self.coming.is_some() || !self.files.is_empty() || self.made.is_some()
+        self.coming.is_some()
+            || !self.files.is_empty()
+            || self.made.is_some()
+            || self.pack.is_some()
+    }
+
+    /// Adds the pack at this address.
+    pub fn fetch(&mut self, address: &str) {
+        self.pack = Some(address.trim().to_owned());
     }
 
     /// The order number whose data sheet a person is about to save.
@@ -202,12 +241,27 @@ impl Adding {
     }
 
     fn begin(&mut self, store: Store, compute: &Compute, wake: &Wake) {
-        let files = std::mem::take(&mut self.files);
+        let is_pack = |f: &PathBuf| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("pack"));
+        let (packs, files): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.files).into_iter().partition(is_pack);
+        let packs = packs.iter().map(|p| p.to_string_lossy().into_owned());
+        let packs: Vec<String> = self.pack.take().into_iter().chain(packs).collect();
         let made = self.made.take();
         let order = self.awaited.as_ref().filter(|a| a.is_reading).map(|a| a.order.clone());
         self.start(compute, wake, move || {
             let mut found = made.unwrap_or_default();
             let mut said = Vec::new();
+            let mut lines = Vec::new();
+            for pack in &packs {
+                match add_pack(&store, pack) {
+                    Ok(line) => lines.push(line),
+                    Err(why) if packs.len() + files.len() > 1 => said.push(why),
+                    Err(why) => return Err(why),
+                }
+            }
+            if files.is_empty() && !packs.is_empty() {
+                return Ok(Outcome { packs: lines, notes: said, ..Outcome::default() });
+            }
             for f in &files {
                 match f.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
                     true => match read_sheet(f, order.as_deref(), &mut found) {
@@ -221,6 +275,7 @@ impl Adding {
             }
             let mut outcome = add(&store, &found)?;
             outcome.notes.splice(0..0, said);
+            outcome.packs = lines;
             Ok(outcome)
         });
     }
@@ -286,7 +341,7 @@ impl App {
             match self.own_parts() {
                 Some(store) => self.adding.begin(store, &self.compute, &self.wake),
                 None => {
-                    (self.adding.files, self.adding.made) = Default::default();
+                    (self.adding.files, self.adding.made, self.adding.pack) = Default::default();
                     self.finish_new_part(false);
                     self.tell("No folder for your own parts was found".to_owned(), true);
                 }
@@ -308,7 +363,10 @@ impl App {
             Err(why) => self.tell(why, true),
             Ok(mut new) => {
                 let on_page = self.can_place();
-                if new.parts.len() > 1 || !new.notes.is_empty() {
+                if let ([only], [], []) = (&new.packs[..], &new.parts[..], &new.notes[..]) {
+                    return self.tell(only.clone(), false);
+                }
+                if new.parts.len() > 1 || !new.notes.is_empty() || !new.packs.is_empty() {
                     self.adding.list = Some(new);
                     return self.hover(None);
                 }
@@ -337,14 +395,19 @@ impl App {
         let w = 600.0f32.min(window.w - 24.0);
         let room = Area::new(0.0, -1e6, w - 48.0, 0.0);
         let most = (window.h - 180.0).max(ROW);
-        let said = notes(&mut self.ui, &list.notes, room).min(most * 0.5);
-        let gap = if list.notes.is_empty() { 0.0 } else { 14.0 };
+        // What packs brought needs no care, and what is wrong comes first.
+        let all: Vec<&String> = list.notes.iter().chain(&list.packs).collect();
+        let warned = list.notes.len();
+        let said = notes(&mut self.ui, &all, warned, room).min(most * 0.5);
+        let gap = if all.is_empty() { 0.0 } else { 14.0 };
         let rows = (list.parts.len() as f32 * ROW).min(most - said - gap);
         let h = 18.0 + 22.0 + 10.0 + rows + gap + said + 18.0 + 28.0 + 18.0;
         let area = Area::new((window.w - w) / 2.0, ((window.h - h) * 0.4).max(8.0), w, h);
         self.ui.panel(area);
         let mut rest = area.inset(24.0, 18.0);
         let title = match list.parts.len() {
+            0 if list.packs.is_empty() => "No pack was added".to_owned(),
+            0 => "More parts can be found now".to_owned(),
             1 => "One part is in your library now".to_owned(),
             n => format!("{n} parts are in your library now"),
         };
@@ -376,7 +439,7 @@ impl App {
         });
         rest.cut_top(gap);
         let place = rest.cut_top(said);
-        self.ui.scrolled("part notes", place, |ui, at| notes(ui, &list.notes, at));
+        self.ui.scrolled("part notes", place, |ui, at| notes(ui, &all, warned, at));
         rest.cut_top(18.0);
         let mut row = rest.cut_top(28.0);
         close |= self.ui.main_button("Close", row.cut_right(90.0));
@@ -413,11 +476,12 @@ fn about(part: &Added) -> String {
     all.join(", ")
 }
 
-/// Writes notes from the top of an area on, and gives their height.
-fn notes(ui: &mut Ui, all: &[String], at: Area) -> f32 {
+/// Writes notes from the top of an area on, and gives their height. The first ones are warnings.
+fn notes(ui: &mut Ui, all: &[&String], warned: usize, at: Area) -> f32 {
     let mut y = at.y;
-    for note in all {
-        ui.fill(Area::new(at.x + 1.0, y + 6.0, 6.0, 6.0), 3.0, theme::WARNING);
+    for (i, note) in all.iter().enumerate() {
+        let color = if i < warned { theme::WARNING } else { theme::QUIET };
+        ui.fill(Area::new(at.x + 1.0, y + 6.0, 6.0, 6.0), 3.0, color);
         let place = Area::new(at.x + 18.0, y, at.w - 28.0, 20.0 * LINE);
         y += ui.paragraph(place, note, LINE, text(theme::BODY, theme::QUIET)) + 5.0;
     }

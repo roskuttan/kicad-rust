@@ -62,7 +62,7 @@ impl Store {
             let mut footprints = Vec::new();
             for (path, mut doc) in read_all(&store.footprints(), "kicad_mod")? {
                 let own = file_name(&path);
-                out.models += take_models_in(&mut doc, &own, &mut out.notes);
+                out.models += take_models_in(&mut doc, &own, true, &mut out.notes);
                 without_paths(&mut doc, &own, &mut out.notes);
                 footprints.push(Ok((own, doc.write(Style::Normal))));
                 out.footprints += 1;
@@ -111,8 +111,14 @@ fn is_local(text: &str) -> bool {
     drive || home || root || text.starts_with("\\\\") || text.starts_with("file:")
 }
 
-/// Puts the 3D files that a footprint names into it, and gives their number.
-fn take_models_in(doc: &mut Doc, own: &str, notes: &mut Vec<String>) -> usize {
+/// Puts the 3D files that a footprint names into it, and gives their number. For others, a path
+/// that leads nowhere is taken out.
+pub(crate) fn take_models_in(
+    doc: &mut Doc,
+    own: &str,
+    for_others: bool,
+    notes: &mut Vec<String>,
+) -> usize {
     let root = doc.root();
     let models: Vec<NodeId> = doc.find_all(root, "model").collect();
     let mut inside: Vec<String> = Vec::new();
@@ -134,8 +140,10 @@ fn take_models_in(doc: &mut Doc, own: &str, notes: &mut Vec<String>) -> usize {
                 doc.set_str(name, &format!("kicad-embed://{file}"));
             }
             Err(e) => {
-                notes.push(format!("{own}: its 3D file {file} is not in the pack: {e}"));
-                doc.remove_where(root, |_, c| c == model);
+                notes.push(format!("{own}: its 3D file {file} could not be taken along: {e}"));
+                if for_others {
+                    doc.remove_where(root, |_, c| c == model);
+                }
             }
         }
     }

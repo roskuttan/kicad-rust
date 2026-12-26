@@ -4,7 +4,6 @@ use crate::app::App;
 use crate::document::{Document, Target};
 use crate::shelf::Fit;
 use ecad_board::Board;
-use ecad_library::Libraries;
 use ecad_sexpr::{Doc, NodeId};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -111,7 +110,8 @@ impl App {
             return self.tell("This is locked. Press L to unlock it".to_owned(), true);
         }
         let folder = doc.path.parent().unwrap_or(Path::new("")).to_owned();
-        let source = match Libraries::for_project(&folder).footprint(id) {
+        let source = match crate::shelf::libraries(&folder, self.own_parts.as_deref()).footprint(id)
+        {
             Ok(f) => f.doc,
             Err(e) => return self.tell(format!("This footprint cannot be read: {e}"), true),
         };

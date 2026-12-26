@@ -263,17 +263,21 @@ impl App {
             self.meet(Document::blank_board(&doc.path));
         }
         self.number_for_board();
+        let own = self.own_parts.clone();
         let Some((board, schematic)) = self.board_and_schematic() else { return };
         let folder: PathBuf = board.path.parent().map(Path::to_owned).unwrap_or_default();
         let is_new = board.board.footprints.is_empty();
-        let mut review = Review {
-            report: Report::default(),
-            options: Options::default(),
-            components: schematic.components(),
-            variants: schematic.pages.as_ref().map_or(Vec::new(), |p| p.design.variants()),
-            libraries: Libraries::for_project(&folder),
-            rows: Vec::new(),
-        };
+        let components = schematic.components();
+        let variants = schematic.pages.as_ref().map_or(Vec::new(), |p| p.design.variants());
+        let libraries = crate::shelf::libraries(&folder, own.as_deref());
+        let footprints: Vec<String> = components.iter().map(|c| c.footprint.clone()).collect();
+        if self.has_to_fetch(&libraries, &footprints) {
+            return;
+        }
+        let Some((board, _)) = self.board_and_schematic() else { return };
+        let (report, options) = (Report::default(), Options::default());
+        let rows = Vec::new();
+        let mut review = Review { report, options, components, variants, libraries, rows };
         match review.look(board) {
             Err(e) => self.tell(format!("The board cannot be updated: {e}"), true),
             // Only what is wrong with a part is worth asking about.

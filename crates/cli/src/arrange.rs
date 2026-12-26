@@ -1,8 +1,11 @@
 use crate::route::follow;
 use ecad_arrange::{Options, Proposal, Trial, arrange, old_tracks, place_and_route_with};
+use ecad_autoroute::ground_vias;
 use ecad_board::Board;
-use ecad_compute::{Choice, Compute};
+use ecad_compute::{Choice, Compute, Watch};
 use ecad_roles::Roles;
+use ecad_rules::Rules;
+use ecad_shape::Places;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -57,7 +60,7 @@ pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
         let (all, is_stopped) = follow(seconds, |watch| {
             place_and_route_with(&board, &roles, &wanted, &compute, watch, &with_ground)
         });
-        return routed(&all?, is_stopped, out, tells);
+        return routed(&all?, is_stopped, out, tells, &compute);
     }
     let found = arrange(&board, roles, &wanted, &|_| true);
     if found.is_empty() {
@@ -122,7 +125,7 @@ fn tell(f: &Proposal, why: bool) {
 }
 
 /// Says what became of layouts that were routed, and writes the best one with its tracks.
-fn routed(all: &[Trial], is_stopped: bool, out: Option<&str>, tells: bool) -> crate::Outcome {
+fn routed(all: &[Trial], is_stopped: bool, out: Option<&str>, tells: bool, compute: &Compute) -> crate::Outcome {
     let Some(best) = all.first() else {
         println!("{}", if is_stopped { "stopped before there was a layout" } else { NOTHING });
         return Ok(ExitCode::from(u8::from(is_stopped)));
@@ -138,6 +141,8 @@ fn routed(all: &[Trial], is_stopped: bool, out: Option<&str>, tells: bool) -> cr
     }
     if let Some(out) = out {
         let mut board = best.finished()?;
+        let rules = Rules::load(&board, &Places::new(&board));
+        ground_vias(&board, &rules, compute, &Watch::default()).add_to(&mut board)?;
         let poured = ecad_fill::refill(board.clone());
         board.edit("Fill zones", |e| poured.store(e))?;
         std::fs::write(out, board.doc.write(Default::default()))?;
