@@ -17,6 +17,8 @@ enum Way {
     Apart,
     /// Between the directions of the tracks.
     Aslant,
+    /// Without spokes, where there is only room for one, such as at the edge of the board.
+    Whole,
 }
 
 /// Changes how such pads join the areas around them, where that helps. The areas have to be filled,
@@ -24,33 +26,42 @@ enum Way {
 pub(crate) fn mend(board: &mut Board) -> Result<(), EditError> {
     let mut starved = starved(board);
     for way in [Way::Apart, Way::Aslant] {
-        let pads = board.footprints.iter().flat_map(|f| &f.pads);
-        let chosen: Vec<NodeId> = pads.filter(|p| starved.contains(&p.node) && suits(p, way)).map(|p| p.node).collect();
-        if chosen.is_empty() {
-            continue;
-        }
-        let mut tried = board.clone();
-        tried.edit("Join pads to areas", |e| {
-            for &pad in &chosen {
-                let (name, value) = match way {
-                    Way::Apart => ("zone_connect", "0"),
-                    Way::Aslant => ("thermal_bridge_angle", "45"),
-                };
-                e.change(pad, |doc| ecad_edit::values::set_value(doc, pad, name, value))??;
-            }
-            Ok::<_, EditError>(())
-        })?;
-        let poured = ecad_fill::refill(tried.clone());
-        tried.edit("Fill zones", |e| poured.store(e))?;
-        let left = self::starved(&tried);
-        if left.len() < starved.len() && open(&tried) <= open(board) {
-            (*board, starved) = (tried, left);
-        }
+        join(board, &mut starved, way)?;
     }
     if starved.is_empty() {
         return Ok(());
     }
-    drop_dead_ends(board)
+    drop_dead_ends(board)?;
+    starved = self::starved(board);
+    join(board, &mut starved, Way::Whole)
+}
+
+/// Joins the starved pads that it suits in another way, if fewer of them are left then.
+fn join(board: &mut Board, starved: &mut Vec<NodeId>, way: Way) -> Result<(), EditError> {
+    let pads = board.footprints.iter().flat_map(|f| &f.pads);
+    let chosen: Vec<NodeId> = pads.filter(|p| starved.contains(&p.node) && suits(p, way)).map(|p| p.node).collect();
+    if chosen.is_empty() {
+        return Ok(());
+    }
+    let mut tried = board.clone();
+    tried.edit("Join pads to areas", |e| {
+        for &pad in &chosen {
+            let (name, value) = match way {
+                Way::Apart => ("zone_connect", "0"),
+                Way::Aslant => ("thermal_bridge_angle", "45"),
+                Way::Whole => ("zone_connect", "2"),
+            };
+            e.change(pad, |doc| ecad_edit::values::set_value(doc, pad, name, value))??;
+        }
+        Ok::<_, EditError>(())
+    })?;
+    let poured = ecad_fill::refill(tried.clone());
+    tried.edit("Fill zones", |e| poured.store(e))?;
+    let left = self::starved(&tried);
+    if left.len() < starved.len() && open(&tried) <= open(board) {
+        (*board, *starved) = (tried, left);
+    }
+    Ok(())
 }
 
 /// How far an area without copper goes beyond the piece it is for, which has a gap around it.
@@ -109,6 +120,8 @@ fn suits(p: &Pad, way: Way) -> bool {
     match way {
         Way::Apart => p.drill.is_none() && !on_both,
         Way::Aslant => true,
+        // Small parts stand up while they are soldered if one of their ends is cold.
+        Way::Whole => p.drill.is_some(),
     }
 }
 

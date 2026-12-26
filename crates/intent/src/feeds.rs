@@ -112,7 +112,64 @@ impl Finder<'_> {
             // Nobody wants to read that 1.4666667 A flow somewhere.
             feeds.iter_mut().for_each(|f| f.0.amps = (f.0.amps * 100.0).round() / 100.0);
         }
+        self.pass_on(&mut out);
         out
+    }
+
+    /// What a fuse lets through flows on through what is behind it: contacts, triacs, chokes and plugs with
+    /// two pins, and back again through the other wire.
+    fn pass_on(&self, feeds: &mut [Vec<(Feed, Way)>]) {
+        let ways: Vec<Vec<Vec<PadRef>>> = (0..self.roles.parts.len() as u32).map(|i| self.passes(i)).collect();
+        loop {
+            let mut added = false;
+            for nets in &ways {
+                let known = nets.iter().find_map(|pads| {
+                    let of = &feeds[self.roles.pad(pads[0]).net.0 as usize];
+                    most(of).filter(|m| matches!(m.from, AmpsFrom::Fuse(_)))
+                });
+                let Some(known) = known else { continue };
+                for pads in nets {
+                    let of = &mut feeds[self.roles.pad(pads[0]).net.0 as usize];
+                    if of.is_empty() {
+                        of.push((Feed { pads: pads.clone(), amps: known.amps, from: known.from.clone() }, Way::Either));
+                        added = true;
+                    }
+                }
+            }
+            if !added {
+                return;
+            }
+        }
+    }
+
+    /// The pads of a part that one current flows through, by their nets. Empty if it has none.
+    fn passes(&self, part: u32) -> Vec<Vec<PadRef>> {
+        let net = |r: PadRef| self.roles.pad(r).net;
+        let f = &self.board.footprints[part as usize];
+        let name = format!("{} {}", f.lib_id, f.value()).to_ascii_uppercase();
+        let is_ground = |r: PadRef| net(r) == NetId::NONE || self.roles.kind(net(r)) == NetKind::Ground;
+        let mut nets = self.by_net(part, |r| !is_ground(r));
+        // The coil of a relay and the gate of a triac hang on parts that control them, the rest on a fuse or
+        // on what leads to a plug.
+        let is_load = |pads: &Vec<PadRef>| {
+            let others = self.pads(net(pads[0])).iter().filter(|r| r.part != part);
+            let others: Vec<Kind> = others.map(|r| self.roles.parts[r.part as usize].kind).collect();
+            let leads_out = |k: &Kind| matches!(k, Kind::Connector | Kind::Relay | Kind::Switch);
+            let is_quiet = others.iter().all(|k| k.is_passive() || *k == Kind::TestPoint || leads_out(k));
+            others.contains(&Kind::Fuse)
+                || is_quiet && others.iter().any(leads_out) && self.roles.kind(net(pads[0])) != NetKind::Supply
+        };
+        let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
+        let fits = match self.roles.parts[part as usize].kind {
+            Kind::Connector | Kind::Ferrite | Kind::NetTie => f.pads.len() == 2,
+            Kind::Switch => nets.len() <= 3,
+            k if k == Kind::Relay || has(&["TRIAC", "THYRISTOR"]) => {
+                nets.retain(is_load);
+                true
+            }
+            _ => has(&["CHOKE", "COMMONMODE", "COMMON_MODE"]) && f.pads.len() == 4,
+        };
+        if fits && nets.len() > 1 { nets } else { Vec::new() }
     }
 
     /// The pads of a part that `fit`, put together by their nets.

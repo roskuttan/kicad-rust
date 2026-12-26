@@ -554,10 +554,18 @@ fn wires(board: &Board, roles: &Roles, circuits: &Circuits) -> Vec<BTreeSet<NetI
     // What only opens a wire has the same one on both ends. The two halves of a choke are two wires.
     let mut joined = Joined((0..board.nets.len().max(1) as u32).collect());
     for (i, p) in roles.parts.iter().enumerate() {
+        // With two poles, one part switches both wires. So does one that joins something to either of them.
+        let own: BTreeSet<NetId> = nets(i).filter(|n| out.contains(n)).collect();
+        let is_plug = |f: &Footprint| {
+            let on: BTreeSet<NetId> = f.pads.iter().map(|p| p.net).filter(|n| circuits.is_mains(*n)).collect();
+            on.len() == 2 && on.is_subset(&own)
+        };
+        let joins_both = roles.parts.iter().zip(&board.footprints).any(|(p, f)| p.kind == Connector && is_plug(f));
         let is_triac = has(&names(&board.footprints[i]), &["TRIAC", "THYRISTOR"]);
-        let is_one = matches!(p.kind, Fuse | Jumper | NetTie | Relay | Switch) || is_triac || p.kind != Connector && nets(i).collect::<BTreeSet<_>>().len() == 2 && hands_on(i);
-        if is_one {
-            joined.join(nets(i).filter(|n| out.contains(n)));
+        let only_opens = matches!(p.kind, Fuse | Jumper | NetTie | Relay | Switch) && own.len() <= 3;
+        let is_one = only_opens || is_triac || p.kind != Connector && own.len() == 2 && hands_on(i);
+        if is_one && !joins_both {
+            joined.join(own);
         }
     }
     let mut wires: BTreeMap<u32, BTreeSet<NetId>> = BTreeMap::new();
