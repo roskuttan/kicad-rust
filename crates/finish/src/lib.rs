@@ -21,6 +21,6 @@ pub use files::{Output, files};
 pub use ground::add_ground;
 pub use layers::stacks;
 pub use layouts::{Aim, Allowed, Ask, Layout, aims, layouts};
-pub use fine::{finer, keep_sizes, sizes_beside};
+pub use fine::{keep_sizes, sizes_beside};
 pub use ready::{Ready, is_open, marked, ready};
 pub use smaller::Swap;

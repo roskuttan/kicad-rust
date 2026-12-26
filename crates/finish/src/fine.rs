@@ -60,13 +60,6 @@ pub fn sizes_beside(board: &Board) -> String {
     ecad_project::settings_beside(&board.path).unwrap_or_else(|| json!({})).to_string()
 }
 
-/// The same settings with thin tracks and small vias.
-pub fn finer(settings: &str) -> String {
-    let mut json = serde_json::from_str(settings).unwrap_or_else(|_| json!({}));
-    make_fine(&mut json);
-    json.to_string()
-}
-
 /// Writes the sizes that a board goes by to the project beside it. All else there stays as it is. To be
 /// called when the board itself is saved.
 pub fn keep_sizes(board: &Board, path: &Path) -> io::Result<()> {
@@ -118,4 +111,40 @@ pub fn keep_sizes(board: &Board, path: &Path) -> io::Result<()> {
     let beside = file.with_extension("kicad_pro.new");
     std::fs::write(&beside, format!("{new:#}\n"))?;
     std::fs::rename(beside, file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ecad_board::BLANK;
+
+    #[test]
+    fn only_sizes_go_to_the_project() {
+        let folder = std::env::temp_dir().join(format!("ecad-fine-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (path, file) = (folder.join("p.kicad_pcb"), folder.join("p.kicad_pro"));
+        let read = || serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap();
+        let mut board = Board::open_as(&path, BLANK).unwrap();
+        let usual = sizes_beside(&board);
+        let mut fine = json!({ "other": 1 });
+        make_fine(&mut fine);
+        board.beside.settings = Some(fine.to_string().into());
+        let theirs = json!({ "net_settings": { "classes": [{ "name": "Default", "track_width": 0.3, "color": "x" }, { "name": "Power", "track_width": 1.0 }] } });
+        std::fs::write(&file, theirs.to_string()).unwrap();
+
+        keep_sizes(&board, &path).unwrap();
+        let now = read();
+        let classes = &now["net_settings"]["classes"];
+        assert_eq!((&classes[0]["track_width"], &classes[0]["color"]), (&json!(0.12), &json!("x")));
+        assert_eq!(classes[1]["track_width"], 1.0);
+        assert_eq!(now["board"]["design_settings"]["rules"]["min_via_diameter"], 0.45);
+        assert!(now.get("other").is_none());
+
+        // A board that goes by what was there before brings that back.
+        board.beside.settings = Some(theirs.to_string().into());
+        keep_sizes(&board, &path).unwrap();
+        assert_eq!(read()["net_settings"], theirs["net_settings"]);
+        assert_eq!(usual, "{}");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }

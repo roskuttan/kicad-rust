@@ -131,13 +131,14 @@ impl Maker<'_> {
         let update = ecad_update::Options::default();
         let wish = Wish { update: &update, anew: false, layers: plan.layers, how: plan.how, show: &|_| {} };
         let board = Board::open_as(&file, self.blank)?;
-        let built = build_with(self.design, board, self.libraries, wish, self.compute, self.watch)?;
+        let mut built = build_with(self.design, board, self.libraries, wish, self.compute, self.watch)?;
         let is_open = built.doubts.iter().any(|d| matches!(d.about, About::Connections | About::Outline));
         if self.watch.is_stopped() && is_open || plan.how.small && is_open {
             remove(&file)?;
             return Ok(None);
         }
         std::fs::write(&file, built.board.doc.write(Default::default()))?;
+        ecad_classes::keep(&mut built.board, &file)?;
         let mut layout = self.judged(&plan.name, built);
         layout.uses.fine = plan.fine;
         Ok(Some(layout))
@@ -191,7 +192,7 @@ pub fn layouts(
         Some(board) => {
             let (board, update) = (board.clone(), Default::default());
             let doubts = doubts(&board, false);
-            let first = maker.judged("usual", Built { board, update, doubts, layers: None, swaps: Vec::new() });
+            let first = maker.judged("usual", Built { board, update, doubts, layers: None, signals: Default::default(), swaps: Vec::new() });
             usual.layers = Some(first.facts.layers);
             first
         }

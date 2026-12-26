@@ -9,7 +9,7 @@ use crate::mini::Mini;
 use crate::theme;
 use crate::ui::{Area, Side, TextStyle, Ui, id, text};
 use crate::whole::{Outcome, facts as in_words};
-use ecad_board::Board;
+use ecad_board::{Beside, Board};
 use ecad_finish::{Aim, Allowed, Ask, Doubt, Facts, Layout, Swap, aims, is_open, layouts};
 use ecad_library::Libraries;
 use ecad_outline::Kind;
@@ -37,6 +37,8 @@ const QUIET: TextStyle = text(theme::SMALL, theme::QUIET);
 /// One of the boards.
 struct One {
     board: Arc<Board>,
+    /// The files next to it are only there while boards are made.
+    beside: Beside,
     mini: Option<Mini>,
     facts: Facts,
     doubts: Vec<Doubt>,
@@ -167,8 +169,21 @@ fn title(is_first: bool, aims: &[Aim]) -> String {
     letters.next().map_or(String::new(), |c| c.to_uppercase().chain(letters).collect())
 }
 
+/// The settings and rules that a board goes by.
+fn rules_beside(board: &Board) -> Beside {
+    if board.beside.settings.is_some() {
+        return board.beside.clone();
+    }
+    let rules = std::fs::read_to_string(board.path.with_extension("kicad_dru"));
+    Beside {
+        settings: Some(ecad_finish::sizes_beside(board).into()),
+        rules: Some(rules.unwrap_or_default().into()),
+    }
+}
+
 fn one(l: &Layout) -> One {
     One {
+        beside: rules_beside(&l.built.board),
         mini: Mini::of_board(&l.built.board),
         board: Arc::new(l.built.board.clone()),
         facts: l.facts.clone(),
@@ -250,6 +265,7 @@ impl App {
         }
         let first = One {
             board: doc.board.clone(),
+            beside: Beside::default(),
             mini: Mini::of_board(&doc.board),
             facts: Facts::default(),
             doubts: Vec::new(),
@@ -462,14 +478,9 @@ impl App {
         let mut old = Board::clone(&doc.board);
         let mut new = Board::clone(&one.board);
         (new.path, new.project) = (old.path.clone(), old.project.clone());
-        if one.uses.fine {
-            // Each of the two keeps its own rules, whatever is undone and saved.
-            let now = ecad_finish::sizes_beside(&old);
-            new.beside.settings = Some(ecad_finish::finer(&now).into());
-            old.beside.settings = Some(now.into());
-        } else {
-            new.beside = old.beside.clone();
-        }
+        // Each of the two keeps its own rules, whatever is undone and saved.
+        old.beside = rules_beside(&old);
+        new.beside = one.beside.clone();
         doc.selection.clear();
         doc.take_board(new.in_place_of(old, LABEL));
         let version = doc.versions.now();

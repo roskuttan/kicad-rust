@@ -31,18 +31,21 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
     if words.only_list {
         let all = ecad_tune::wants(&board, &ask);
         let all: Vec<Told> =
-            all.into_iter().map(|want| Told { length: want.length, shapes: 0, want }).collect();
+            all.into_iter().map(|want| Told { length: want.length, shapes: 0, is_shorter: false, want }).collect();
         tell(&board, &all, true, false);
         return Ok(ExitCode::SUCCESS);
     }
     let done = ecad_tune::tune(&mut board, &ask, &words.options)?;
     tell(&board, &done.all, !words.nets.is_empty(), true);
-    if done.taken_off + done.shapes.len() == 0 {
+    if !done.has_changed() {
         return Ok(ExitCode::SUCCESS);
     }
     let shapes = |n: usize| if n == 1 { "1 shape".into() } else { format!("{n} shapes") };
     print!("{} laid", shapes(done.shapes.len()));
     println!("{}", if done.taken_off > 0 { format!(", {} taken off", shapes(done.taken_off)) } else { "".into() });
+    if done.shorter > 0 {
+        println!("{} got a shorter way", if done.shorter == 1 { "1 connection".into() } else { format!("{} connections", done.shorter) });
+    }
     if words.only_try {
         return Ok(ExitCode::SUCCESS);
     }
@@ -133,7 +136,7 @@ fn tell(board: &Board, all: &[Told], lists_all: bool, is_done: bool) {
     for why in reasons {
         let these: Vec<&Told> = all.iter().filter(|t| t.want.why == why).collect();
         println!("{}{}", if why.is_empty() { String::new() } else { format!("{why}: ") }, count(&these));
-        for told in these.iter().filter(|t| lists_all || !t.is_good() || t.want.is_open) {
+        for told in these.iter().filter(|t| lists_all || !t.is_good() || t.want.is_open || t.is_shorter) {
             let nets: Vec<&str> = told.want.nets.iter().map(|n| &*board.nets[n.0 as usize]).collect();
             println!("  {}: {}", nets.join(" and "), state(told, is_done));
         }
@@ -142,7 +145,7 @@ fn tell(board: &Board, all: &[Told], lists_all: bool, is_done: bool) {
 
 /// Such as `31.250 mm, was 30.100: 0.350 mm too short, there is no more room beside it`.
 fn state(told: &Told, is_done: bool) -> String {
-    let Told { want, length, shapes } = told;
+    let Told { want, length, shapes, is_shorter } = told;
     let Want { least, most, .. } = *want;
     let unit = if want.is_time { "ps" } else { "mm" };
     // Nanometres and attoseconds.
@@ -151,13 +154,14 @@ fn state(told: &Told, is_done: bool) -> String {
         return "not connected all the way yet".into();
     }
     let was = if want.length == *length { String::new() } else { format!(", was {}", size(want.length)) };
+    let was = was + if *is_shorter { ", on a shorter way" } else { "" };
     let rest = match length {
         l if l < &least && is_done => {
             format!(": {} {unit} too short, there is no more room beside it", size(least - l))
         }
         l if l < &least => format!(": {} {unit} too short", size(least - l)),
         l if l > &most && is_done && *shapes == 0 => {
-            format!(": {} {unit} too long, also when straight, so it needs a shorter way", size(l - most))
+            format!(": {} {unit} too long, also when straight, and there is no shorter way without moving others", size(l - most))
         }
         l if l > &most => format!(": {} {unit} too long", size(l - most)),
         _ => String::new(),

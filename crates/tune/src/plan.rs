@@ -2,7 +2,6 @@
 
 use crate::{Found, Known, Shape, Want};
 use ecad_board::{Board, Layer, NetId};
-use ecad_connect::track_delay;
 use ecad_geom::{Nm, Pt};
 use ecad_poly::Segment;
 use ecad_route::{Changes, Mode, Near, Pattern, Place, Purpose, Reason, Router, Settings};
@@ -371,7 +370,7 @@ impl<'a> Planner<'a> {
         let mut left = add;
         for layer in layers {
             // How much time a nanometre takes, or how much length.
-            let each = layer.map_or(1.0, |l| self.delay(net, l));
+            let each = layer.map_or(1.0, |l| self.known.delay(net, l));
             let add = (left as f64 / each.max(1e-9)) as i64;
             if add < LEAST || each <= 0.0 {
                 continue;
@@ -434,11 +433,6 @@ impl<'a> Planner<'a> {
         (is_own.then(|| within.unwrap_or(whole)), within.is_some())
     }
 
-    /// How many attoseconds a signal takes for a nanometre on a layer.
-    fn delay(&self, net: NetId, layer: Layer) -> f64 {
-        let profile = self.known.rules.tuning_profile(net);
-        profile.map_or(0.0, |p| track_delay(p, layer, 1_000_000_000) as f64 / 1e9)
-    }
 }
 
 /// A router that leaves everything else where it is.
