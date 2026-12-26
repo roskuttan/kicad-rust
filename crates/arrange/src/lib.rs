@@ -35,6 +35,7 @@ pub mod problem;
 pub mod proposal;
 pub mod random;
 pub mod region;
+pub mod shield;
 pub mod spot;
 pub mod state;
 pub mod tidy;

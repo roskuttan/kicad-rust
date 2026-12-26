@@ -17,6 +17,14 @@ pub trait Slave: Talks + Debug + Clone + Send + Sync + 'static {
     /// It heard a clock. What its pins show may have changed by what was said.
     fn shows(&mut self, _now: f64, _out: &mut Vec<Change>) {}
 
+    /// The clock has moved. For those that have an address pin on one of the lines.
+    fn heard_clock(&mut self, _now: f64) {}
+
+    /// An address that all of its kind answer to on purpose.
+    fn shared(&self) -> Option<u8> {
+        None
+    }
+
     /// Which of its pins lead anywhere.
     fn wires(&mut self, _used: &[bool]) {}
 
@@ -38,6 +46,22 @@ pub trait Slave: Talks + Debug + Clone + Send + Sync + 'static {
 
     fn misses(&self) -> Option<&'static str> {
         None
+    }
+
+    fn warns(&self) -> Option<&'static str> {
+        None
+    }
+
+    fn seat(&mut self, _place: u32) {}
+
+    fn asks(&self) -> bool {
+        false
+    }
+
+    fn hears(&mut self, _now: f64, _volts: &[f64]) {}
+
+    fn amps(&self, _now: f64) -> f64 {
+        0.0
     }
 }
 
@@ -67,7 +91,10 @@ impl<T: Slave> Act for On<T> {
     fn edge(&mut self, now: f64, pin: usize, is_high: bool, out: &mut Vec<Change>) {
         match pin {
             SDA => self.wire.data(now, is_high, SDA, &mut self.chip, out),
-            SCL => self.wire.clock(now, is_high, SDA, &mut self.chip, out),
+            SCL => {
+                self.chip.heard_clock(now);
+                self.wire.clock(now, is_high, SDA, &mut self.chip, out);
+            }
             _ => self.chip.edge(now, pin, is_high, out),
         }
         self.chip.shows(now, out);
@@ -98,11 +125,33 @@ impl<T: Slave> Act for On<T> {
     }
 
     fn addresses(&self) -> Vec<u8> {
-        all_addresses(&self.chip)
+        let mut all = all_addresses(&self.chip);
+        all.retain(|a| Some(*a) != self.chip.shared());
+        all
     }
 
     fn misses(&self) -> Option<&'static str> {
         self.chip.misses()
+    }
+
+    fn warns(&self) -> Option<&'static str> {
+        self.chip.warns()
+    }
+
+    fn seat(&mut self, place: u32) {
+        self.chip.seat(place);
+    }
+
+    fn asks(&self) -> bool {
+        self.chip.asks()
+    }
+
+    fn hears(&mut self, now: f64, volts: &[f64]) {
+        self.chip.hears(now, volts);
+    }
+
+    fn amps(&self, now: f64) -> f64 {
+        self.chip.amps(now)
     }
 }
 
@@ -161,6 +210,8 @@ pub mod tests {
     pub struct Line {
         pub chip: Box<dyn Act>,
         pub now: f64,
+        /// What is at its pins, for those that measure.
+        pub volts: Vec<f64>,
         drives: Vec<Drive>,
         coming: Vec<(f64, usize, Drive)>,
         own_data: bool,
@@ -174,13 +225,16 @@ pub mod tests {
             let mut line = Line {
                 chip: (model.make)(name),
                 now: 0.0,
+                volts: vec![0.0; model.pins.len() + 1],
                 drives: vec![Drive::Off; model.pins.len()],
                 coming: Vec::new(),
                 own_data: true,
                 seen_data: true,
             };
             line.edge(SDA, true);
-            line.edge(SCL, true);
+            if model.pins.len() > SCL {
+                line.edge(SCL, true);
+            }
             line.power(true);
             line.rests(1.0);
             line
@@ -229,10 +283,19 @@ pub mod tests {
                     self.look();
                 } else {
                     let mut out = Vec::new();
+                    if self.chip.asks() {
+                        self.chip.hears(next, &self.volts);
+                    }
                     self.chip.wake(next, &mut out);
                     self.note(out);
                 }
             }
+        }
+
+        /// Pulls the first line, or lets go of it.
+        pub fn pull(&mut self, is_low: bool) {
+            self.own_data = !is_low;
+            self.look();
         }
 
         fn look(&mut self) {

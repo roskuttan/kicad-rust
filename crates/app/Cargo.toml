@@ -19,6 +19,7 @@ ecad-blocks.workspace = true
 ecad-board.workspace = true
 ecad-classes.workspace = true
 ecad-casing.workspace = true
+ecad-datasheet.workspace = true
 ecad-compute.workspace = true
 ecad-connect.workspace = true
 ecad-edit.workspace = true

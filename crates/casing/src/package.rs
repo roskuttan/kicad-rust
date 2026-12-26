@@ -87,7 +87,10 @@ impl Casing {
                     middle: middle.as_ref().map(two),
                 })
             }
-            Package::Balls { body, ball, pitch, columns, rows, without, .. } => {
+            Package::Balls { name, body, ball, pitch, columns, rows, without } => {
+                // Flat contacts have only a little solder below them.
+                let is_flat = name.to_uppercase().contains("LGA");
+                let low = if is_flat { 0.04 } else { 0.67 * one(ball) };
                 let places = (0..*rows).flat_map(|r| (0..*columns).map(move |c| (c, r)));
                 let is_empty = |(c, r): &(u32, u32)| {
                     let name = format!("{}{}", ecad_package::row_name(*r), c + 1);
@@ -97,7 +100,7 @@ impl Casing {
                     body: two(body),
                     height,
                     // A ball sinks to about two thirds when it is melted on.
-                    standoff: more.gap.unwrap_or(0.67 * one(ball)).min(0.45 * height),
+                    standoff: more.gap.unwrap_or(low).min(0.45 * height),
                     ball: one(ball),
                     pitch: pitch.map(|p| p as f32),
                     columns: *columns,

@@ -42,7 +42,7 @@ pub fn ready(
         }
     }
     let is_bare = board.tracks.is_empty() && board.vias.is_empty();
-    let signals = if is_bare && std::env::var_os("ECAD_PLAIN").is_none() { plan(&board, Scope::Open) } else { Plan::default() };
+    let signals = if is_bare { plan(&board, Scope::Open) } else { Plan::default() };
     if !signals.is_empty() {
         signals.try_on(&mut board);
     }

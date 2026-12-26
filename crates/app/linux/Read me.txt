@@ -1,0 +1,17 @@
+ecad for Linux
+
+1. Double-click "Install ecad". It asks for no password.
+2. ecad opens, and is in the app menu from now on.
+3. This folder can be deleted.
+
+If nothing happens: right-click "Install ecad", choose "Run as a program",
+or drag it into a terminal and press Enter.
+
+For a newer version do the same again. Your designs and settings stay.
+To take it away: right-click ecad in the app menu and choose "Remove ecad".
+
+If it does not start, it says why, and keeps that in
+~/.local/state/ecad/problem.txt
+
+Free software under the GNU GPL, version 3 or later (see LICENSE).
+Source: https://github.com/roskuttan/kicad-rust

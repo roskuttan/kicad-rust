@@ -93,7 +93,7 @@ fn turn_in_cage(cage: &Footprint, f: &Footprint, opening: u8) -> Option<u8> {
 }
 
 /// The sheet that a part is on, as the file gives it.
-fn sheet(board: &Board, f: &Footprint) -> String {
+pub fn sheet(board: &Board, f: &Footprint) -> String {
     let path = board.doc.find(f.node, "path").and_then(|n| board.doc.arg(n, 0)).map_or("", |n| board.doc.raw(n));
     path.rsplit_once('/').map_or(String::new(), |p| p.0.to_owned())
 }
