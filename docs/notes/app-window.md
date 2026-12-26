@@ -13,6 +13,8 @@
 - One `Document` for boards and schematics; `pages` is set for schematics. `project.rs` holds the half that is not shown. `Document::board` is an `Arc`: work in the background takes a clone of it.
 - What moves over a board is checked on a thread of its own (`clashes.rs`, engine: `ecad_drc::Live`). The newest place wins, so the pointer never waits. Rings are where something is too close, the worst of it is at the foot in words. Tracks and vias that are dragged are the router's (`routing.rs`), which has its own rules. Lengths of tracks are shown and changed by `matching.rs`: [length-tuning](length-tuning.md).
 - A move is only a preview until it is put down. Boards: `moving.rs`, then one `Board::edit` through `App::change`. Schematics: `trial.rs` makes the edit on a copy; then `App::commit`. A changed copy of a design: `Document::take_design`.
+- A board that was made elsewhere takes the place of the old one with `Board::in_place_of`: one undo brings the old one back. While a whole board is being made, `App::run` refuses commands that change the board.
+- Ctrl M writes the files at once if there are no doubts and no folder `fabrication` yet. Else it asks.
 - For symbols read `pages.symbol(i)`, not `page.symbols[i]`: only that is right in a variant.
 - Checked only on a software renderer, X11. Real card, Wayland, Windows, macOS, file dialogs in a real window: not tried.
 - Quick builds: CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 and an own target dir. Format only with `cargo fmt -p ecad-app`.
