@@ -10,8 +10,8 @@ mod ops;
 mod serial;
 mod timer;
 
-pub use model::{Model, Place};
 use io::{Eeprom, Sampler, Watchdog};
+pub use model::{Model, Place};
 use ops::{Op, decode, is_long};
 use serial::{Bus, Usart, Wire};
 use std::sync::Arc;
@@ -201,8 +201,7 @@ impl Avr {
         (self.pc, self.status, self.slow) = (0, 0, 1);
         (self.raised, self.heeded) = (0, 0);
         (self.is_held, self.sleeps, self.is_frozen) = (false, false, false);
-        self.timers =
-            [Timer::new(false, false), Timer::new(true, false), Timer::new(false, true)];
+        self.timers = [Timer::new(false, false), Timer::new(true, false), Timer::new(false, true)];
         self.usart.reset();
         self.sampler = Sampler::default();
         self.eeprom.reset();

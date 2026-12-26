@@ -191,9 +191,15 @@ fn with_processor(folder: &str) -> (Person, std::path::PathBuf) {
     let mut nets = vec![""; 28];
     (nets[3], nets[18], nets[22]) = ("/BUTTON", "/LAMP", "/TURN");
     (nets[6], nets[7], nets[19], nets[21]) = ("+5V", "GND", "+5V", "GND");
+    let mut chip =
+        part("Package_DIP:DIP-28_W7.62mm", "U1", "ATmega328P-PU", 5.0, 15.0, &nets);
+    for (number, name) in [("7", "VCC"), ("8", "GND"), ("20", "AVCC"), ("22", "GND")] {
+        let old = format!(r#"(pinfunction "{number}")"#);
+        chip = chip.replace(&old, &format!(r#"(pinfunction "{name}")"#));
+    }
     let parts = [
         part("Connector_BarrelJack:BarrelJack", "J1", "5V", 5.0, 5.0, &["+5V", "GND"]),
-        part("Package_DIP:DIP-28_W7.62mm", "U1", "ATmega328P-PU", 5.0, 15.0, &nets),
+        chip,
         part("Button_Switch_SMD:SW_Push", "SW1", "Mode", 20.0, 5.0, &["/BUTTON", "GND"]),
         part("Resistor_SMD:R_0603", "R1", "330", 30.0, 5.0, &["/LAMP", "/A"]),
         part("LED_SMD:LED_0805", "D1", "Red", 45.0, 5.0, &["GND", "/A"]),
@@ -230,7 +236,7 @@ fn a_processor_runs_the_program_in_the_folder() {
     p.uses("say to U1");
     p.types("a");
     p.presses(Key::Enter);
-    p.sees("an answer", |p| !p.worker().said.is_empty());
+    p.sees("an answer", |p| p.worker().said == "<80><80>" || p.worker().said == "<7f><7f>");
     // Keys are commands again after this.
     p.presses(Key::Escape);
     p.presses(Key::F(11));

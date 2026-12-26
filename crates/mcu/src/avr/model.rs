@@ -54,9 +54,8 @@ impl Place {
 
     /// By the number of a pad and how many there are, if the pins have no names.
     pub fn numbered(number: u32, count: usize) -> Option<Place> {
-        let pin = |port: char, bit: u32| {
-            Some(Place::Pin(((port as u8 - b'B') as u32 * 8 + bit) as u8))
-        };
+        let pin =
+            |port: char, bit: u32| Some(Place::Pin(((port as u8 - b'B') as u32 * 8 + bit) as u8));
         match (count, number) {
             (28, 1) | (32 | 33, 29) => pin('C', 6),
             (28, 2..=6) => pin('D', number - 2),

@@ -81,7 +81,9 @@ pub fn read(bytes: &[u8]) -> Result<Firmware, Trouble> {
     match start.map(|k| bytes[k]) {
         None => trouble("The file is empty."),
         Some(b':') => hex(bytes),
-        Some(_) => Ok(Firmware { pieces: vec![(0, bytes.to_vec())], machine: None, is_plain: true }),
+        Some(_) => {
+            Ok(Firmware { pieces: vec![(0, bytes.to_vec())], machine: None, is_plain: true })
+        }
     }
 }
 
@@ -94,10 +96,8 @@ fn hex(bytes: &[u8]) -> Result<Firmware, Trouble> {
             continue;
         }
         let digit = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
-        let row: Option<Vec<u8>> = line[1..]
-            .chunks(2)
-            .map(|c| Some(digit(c[0])? << 4 | digit(*c.get(1)?)?))
-            .collect();
+        let row: Option<Vec<u8>> =
+            line[1..].chunks(2).map(|c| Some(digit(c[0])? << 4 | digit(*c.get(1)?)?)).collect();
         let Some(row) = row.filter(|r| line[0] == b':' && r.len() >= 5) else {
             return trouble(format!("Line {} is not Intel HEX.", k + 1));
         };
@@ -166,7 +166,10 @@ mod tests {
     #[test]
     fn a_damaged_file_says_where() {
         let said = |text: &[u8]| read(text).unwrap_err().0;
-        assert_eq!(said(b":0400000001020305F2\n"), "Line 1 has a wrong sum, so the file is damaged.");
+        assert_eq!(
+            said(b":0400000001020305F2\n"),
+            "Line 1 has a wrong sum, so the file is damaged."
+        );
         assert_eq!(said(b":04000000010203F3\n"), "Line 1 is cut off.");
         assert!(said(b":0400000001020304F2\n").contains("no end"));
         assert_eq!(said(b" \n"), "The file is empty.");

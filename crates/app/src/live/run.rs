@@ -33,7 +33,7 @@ const CLOCK: f64 = 0.25;
 const PACED: f64 = 0.5;
 /// How often the files of programs are looked at, in seconds.
 const LOOKS: f64 = 1.0;
-/// So many letters of what a processor said are kept.
+/// So many bytes of what a processor said are kept.
 const SAID: usize = 4000;
 
 /// What the window wants.
@@ -178,6 +178,19 @@ impl Table {
     }
 }
 
+/// Text as it is, and `<80>` for a byte that is no letter.
+fn readable(raw: &[u8]) -> String {
+    let mut out = String::new();
+    for chunk in raw.utf8_chunks() {
+        let plain = |c: &char| *c == '\n' || *c == '\t' || !c.is_control();
+        for c in chunk.valid().chars().filter(|c| *c != '\r') {
+            if plain(&c) { out.push(c) } else { out += &format!("<{:02x}>", c as u32) }
+        }
+        chunk.invalid().iter().for_each(|b| out += &format!("<{b:02x}>"));
+    }
+    out
+}
+
 struct Out {
     last: Arc<Mutex<Option<Shown>>>,
     wake: Wake,
@@ -206,6 +219,8 @@ struct Runner {
     programs: Vec<Program>,
     /// In the order of [`Live::processors`].
     workers: Vec<Worker>,
+    /// What each said last, as it came.
+    raw: Vec<Vec<u8>>,
     looked: Instant,
     nets: usize,
     probes: Vec<(NetId, Track)>,
@@ -260,6 +275,7 @@ impl Runner {
             folder: start.folder,
             programs: Vec::new(),
             workers: live.processors().into_iter().map(worker).collect(),
+            raw: vec![Vec::new(); live.processors().len()],
             looked: Instant::now(),
             live,
             nets: board.nets.len(),
@@ -390,11 +406,14 @@ impl Runner {
         let firmware = bytes.and_then(|b| read_firmware(&b).map_err(|e| e.to_string()));
         let result = firmware.and_then(|f| self.live.load(*part, &f));
         let is_good = result.is_ok();
-        if let Some(w) = self.workers.iter_mut().find(|w| w.is.part == *part) {
+        let place = self.workers.iter().position(|w| w.is.part == *part);
+        if let Some(at) = place {
+            let w = &mut self.workers[at];
             w.trouble = result.err();
             if is_good {
                 w.file = path.file_name().map(|n| n.to_string_lossy().into_owned());
                 w.said.clear();
+                self.raw[at].clear();
             }
         }
         is_good
@@ -424,16 +443,16 @@ impl Runner {
     }
 
     fn listen(&mut self) {
-        for (w, is) in self.workers.iter_mut().zip(self.live.processors()) {
+        let all = self.workers.iter_mut().zip(&mut self.raw);
+        for ((w, raw), is) in all.zip(self.live.processors()) {
             let said = self.live.said(is.part);
             w.is = is;
-            let letters = said.iter().map(|b| char::from(*b));
-            w.said.extend(letters.filter(|c| *c == '\n' || !c.is_control()));
-            if w.said.len() > SAID {
-                let start = w.said.len() - SAID;
-                let start = (start..).find(|i| w.said.is_char_boundary(*i)).unwrap_or(0);
-                w.said.drain(..start);
+            if said.is_empty() {
+                continue;
             }
+            raw.extend(said);
+            raw.drain(..raw.len().saturating_sub(SAID));
+            w.said = readable(raw);
         }
     }
 

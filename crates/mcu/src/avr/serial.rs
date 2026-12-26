@@ -497,7 +497,13 @@ impl Avr {
                             ends = Some(match (w.status, w.byte & 1) {
                                 (0x08 | 0x10, 0) => 0x18 + 8 * heard,
                                 (0x08 | 0x10, _) => 0x40 + 8 * heard,
-                                (0x40 | 0x50, _) => if w.is_answered { 0x50 } else { 0x58 },
+                                (0x40 | 0x50, _) => {
+                                    if w.is_answered {
+                                        0x50
+                                    } else {
+                                        0x58
+                                    }
+                                }
                                 _ => 0x28 + 8 * heard,
                             });
                         }

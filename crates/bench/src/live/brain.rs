@@ -111,7 +111,8 @@ impl Brain {
         core.watch(watched);
         core.keep(&firmware.image(KEPT, 1024));
         let waits = if self.is_awake() { now + self.wait() } else { f64::INFINITY };
-        self.run = Some(Run { kept: core.clone(), core, begun: 0.0, next: None, waits: Some(waits) });
+        self.run =
+            Some(Run { kept: core.clone(), core, begun: 0.0, next: None, waits: Some(waits) });
         Ok(())
     }
 
