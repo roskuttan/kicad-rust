@@ -11,6 +11,7 @@ use crate::neck::{Legs, Necked};
 use crate::pair::{N, P};
 use crate::pick::Spot;
 use crate::place::Placer;
+use crate::place_bus::BusPlacer;
 use crate::place_pair::{PairPlacer, Start};
 use crate::places::{CopperLayers, Place};
 use crate::seg::{distance_sq, seg};
@@ -48,6 +49,10 @@ pub enum Refusal {
     NoPair,
     /// Nothing of the other net is where the pair could start.
     NoOtherHalf,
+    /// Nothing else is there that a track could be laid for at the same time.
+    NothingBeside,
+    /// Not all of the tracks can start on the same layer.
+    OnOtherLayers,
 }
 
 /// Where the two lines of a pair would start.
@@ -156,6 +161,47 @@ impl<'a> Router<'a> {
         let net = from.item.map_or(Net::NEW, |id| self.world.item(id).net);
         let sizes = self.sizes_for(from.at, from.item, net, layer);
         self.begin_route(from.at, from.item, layer, sizes)
+    }
+
+    /// Starts several tracks side by side, each at a pad, a via or another track of its own net.
+    /// They start on `layer` if all of them can.
+    pub fn start_several(
+        &mut self,
+        from: &[Spot],
+        layer: Layer,
+        wish: Wish,
+    ) -> Result<(), Refusal> {
+        self.cancel();
+        let mut nets = Vec::new();
+        let mut starts: Vec<(Pt, ItemId)> = Vec::new();
+        for (at, id) in from.iter().filter_map(|s| Some((s.at, s.item?))) {
+            let net = self.world.item(id).net;
+            if net.code().is_some_and(|c| c > 0) && !nets.contains(&net) {
+                nets.push(net);
+                starts.push((at, id));
+            }
+        }
+        if starts.len() < 2 {
+            return Err(Refusal::NothingBeside);
+        }
+        let number = self.layers.number(layer).ok_or(Refusal::NotCopper)?;
+        let can_be = |l: i16| starts.iter().all(|s| self.world.item(s.1).layers.has(l));
+        let layer = [number].into_iter().chain(self.layers.all().iter()).find(|&l| can_be(l));
+        let layer = layer.ok_or(Refusal::OnOtherLayers)?;
+        (self.wish, self.last) = (wish, from[0]);
+        let sizes = self.sizes_for_several(&starts, &nets, layer);
+        for (&(at, id), &net) in starts.iter().zip(&nets) {
+            debug_assert_eq!(self.world.item(id).net, net);
+            self.check_start(at, Some(id), layer, &sizes)?;
+        }
+        let gaps = self.gaps_between(starts[0].0, &nets, layer);
+        let settings = self.settings.clone();
+        let places = self.places.clone();
+        let mut placer =
+            BusPlacer::new(&mut self.world, settings, sizes, gaps, &starts, layer, places);
+        placer.set_view(self.view);
+        self.action = Action::Route(Box::new(placer));
+        Ok(())
     }
 
     /// Starts both lines of a differential pair at two pads, vias or tracks. `from` is at one of
@@ -401,7 +447,7 @@ impl<'a> Router<'a> {
     }
 
     pub fn is_laying_pair(&self) -> bool {
-        matches!(&self.action, Action::Route(p) if p.nets().len() == 2)
+        matches!(&self.action, Action::Route(p) if p.is_pair())
     }
 
     /// The sizes of the track that is being laid, or of one that would start at `from`.
@@ -591,9 +637,22 @@ impl<'a> Router<'a> {
     fn renew_sizes(&mut self) {
         let Action::Route(p) = &self.action else { return };
         let (at, nets, layer) = (p.ends().0, p.nets(), p.layer());
-        let sizes = match nets.len() {
-            2 => self.pair_sizes_for(at, None, nets[P], layer),
-            _ => self.sizes_for(at, None, nets[0], layer),
+        let is_pair = p.is_pair();
+        if !is_pair && nets.len() > 1 {
+            let starts: Vec<(Pt, Net)> = p.all_ends().into_iter().map(|e| e.0).zip(nets).collect();
+            let nets: Vec<Net> = starts.iter().map(|s| s.1).collect();
+            let sizes = self.widest(starts.iter().map(|&(at, net)| (at, None, net)), layer);
+            let sizes = Sizes { via_gap: self.via_gap_between(at, &nets, layer, &sizes), ..sizes };
+            let gaps = self.gaps_between(at, &nets, layer);
+            if let Action::Route(p) = &mut self.action {
+                p.set_gaps(gaps);
+                p.set_sizes(sizes, &self.world);
+            }
+            return;
+        }
+        let sizes = match is_pair {
+            true => self.pair_sizes_for(at, None, nets[P], layer),
+            false => self.sizes_for(at, None, nets[0], layer),
         };
         if let Action::Route(p) = &mut self.action {
             p.set_sizes(sizes, &self.world);
@@ -766,7 +825,75 @@ impl<'a> Router<'a> {
         let ruled_gap = ruled(Kind::PairGap).unwrap_or(0);
         let gap = connected.map_or(setup.clearance, |c| c.1).max(ruled_gap);
         // The rules never look at the two vias of a pair together, so the gap has to do that.
-        let [a, b] = vias.each_ref().map(Thing::Via);
+        let least = self.gap_of_vias(vias.each_ref().map(Thing::Via), on, &sizes);
+        Sizes {
+            width,
+            gap: wish.gap.unwrap_or(gap).max(apart),
+            via_gap: wish.gap.unwrap_or(ruled_gap).max(least),
+            ..sizes
+        }
+    }
+
+    /// The sizes that are enough for each of several tracks.
+    fn widest(
+        &self,
+        starts: impl Iterator<Item = (Pt, Option<ItemId>, Net)>,
+        layer: i16,
+    ) -> Sizes {
+        let all = starts.map(|(at, item, net)| self.sizes_for(at, item, net, layer));
+        let widest = |a: Sizes, b: Sizes| Sizes {
+            width: a.width.max(b.width),
+            min_width: a.min_width.max(b.min_width),
+            via_diameter: a.via_diameter.max(b.via_diameter),
+            via_drill: a.via_drill.max(b.via_drill),
+            ..a
+        };
+        all.reduce(widest).expect("there are several tracks")
+    }
+
+    fn sizes_for_several(&self, starts: &[(Pt, ItemId)], nets: &[Net], layer: i16) -> Sizes {
+        let each = starts.iter().zip(nets).map(|(&(at, id), &net)| (at, Some(id), net));
+        let sizes = self.widest(each, layer);
+        let via_gap = self.via_gap_between(starts[0].0, nets, layer, &sizes);
+        Sizes { via_gap, ..sizes }
+    }
+
+    /// How far apart the outlines of each two of several tracks side by side are, one row after
+    /// the other.
+    fn gaps_between(&self, at: Pt, nets: &[Net], layer: i16) -> Vec<Nm> {
+        let on = self.layers.layer(layer).unwrap_or(Layer::F_CU);
+        let least = self.checker.rules.settings.setup.clearance;
+        let tracks: Vec<Track> = nets.iter().map(|&n| self.new_track(at, on, n)).collect();
+        let mut out = vec![0; nets.len() * nets.len()];
+        for a in 0..nets.len() {
+            for b in a + 1..nets.len() {
+                let [x, y] = [a, b].map(|i| Thing::Track(&tracks[i]));
+                let ruled = self.checker.eval(Kind::Clearance, x, Some(y), Some(on));
+                let mut gap = ruled.map_or(0, |l| l.min()).max(self.wish.gap.unwrap_or(0));
+                // The two lines of a pair keep the gap of the pair.
+                if self.world.rules.pair(nets[a]).is_some_and(|p| p.contains(&nets[b])) {
+                    gap = self.pair_sizes_for(at, None, nets[a], layer).gap;
+                }
+                out[a * nets.len() + b] = gap.max(least);
+                out[b * nets.len() + a] = gap.max(least);
+            }
+        }
+        out
+    }
+
+    /// How far apart the outlines of vias side by side have to be.
+    fn via_gap_between(&self, at: Pt, nets: &[Net], layer: i16, sizes: &Sizes) -> Nm {
+        let on = self.layers.layer(layer).unwrap_or(Layer::F_CU);
+        let vias: Vec<_> = nets.iter().map(|&n| self.new_via(at, n, sizes.via_kind)).collect();
+        let all = |a: usize| (0..a).map(move |b| (a, b));
+        let pairs = (0..vias.len()).flat_map(all);
+        let pairs = pairs.map(|(a, b)| [Thing::Via(&vias[a]), Thing::Via(&vias[b])]);
+        pairs.map(|pair| self.gap_of_vias(pair, on, sizes)).max().unwrap_or(0)
+    }
+
+    /// The least distance between the outlines of two vias by all rules.
+    fn gap_of_vias(&self, [a, b]: [Thing; 2], on: Layer, sizes: &Sizes) -> Nm {
+        let setup = &self.checker.rules.settings.setup;
         let least = |kind, a, b, on| self.checker.eval(kind, a, Some(b), on).map_or(0, |l| l.min());
         let clearance = least(Kind::Clearance, a, b, Some(on)).max(setup.clearance);
         let between_holes = [(a, a), (a, b)].map(|(a, b)| least(Kind::HoleToHole, a, b, None));
@@ -776,13 +903,7 @@ impl<'a> Router<'a> {
             to_hole = to_hole.max(least(kind, a, b, None)).max(least(kind, b, a, None));
         }
         let ring = (sizes.via_diameter - sizes.via_drill) / 2;
-        let via_gap = wish.gap.unwrap_or(ruled_gap).max(clearance);
-        Sizes {
-            width,
-            gap: wish.gap.unwrap_or(gap).max(apart),
-            via_gap: via_gap.max(between_holes - 2 * ring).max(to_hole - ring),
-            ..sizes
-        }
+        clearance.max(between_holes - 2 * ring).max(to_hole - ring)
     }
 
     /// A track that stands for the one to be laid, to ask rules about it.

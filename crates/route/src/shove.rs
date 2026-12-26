@@ -132,7 +132,7 @@ pub struct Shove {
     /// Push lines this far apart, whatever the rules say.
     pub clearance: Option<Nm>,
     /// Nothing with these nets is ever in the way.
-    pub skipped: [Net; 2],
+    pub skipped: Vec<Net>,
     /// Give up then, even within a step. One around many hulls can take seconds.
     until: Option<Instant>,
     pub steps: usize,
@@ -217,7 +217,7 @@ impl Shove {
             keep_corners: false,
             view: None,
             clearance: None,
-            skipped: [Net::NONE; 2],
+            skipped: Vec::new(),
             until: None,
             steps: 0,
         }

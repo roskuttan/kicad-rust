@@ -671,7 +671,7 @@ impl PairPlacer {
 
 fn new_shove(node: NodeId, nets: [Net; 2]) -> Shove {
     let mut shove = Shove::new(node);
-    shove.skipped = nets;
+    shove.skipped = nets.to_vec();
     shove
 }
 
@@ -728,6 +728,10 @@ impl Legs for PairPlacer {
 }
 
 impl Lay for PairPlacer {
+    fn is_pair(&self) -> bool {
+        true
+    }
+
     fn go_to(&mut self, world: &mut World, to: Pt, target: Option<ItemId>) -> bool {
         self.go_for(world, to, &Aim::Mouse(target))
     }
