@@ -142,6 +142,14 @@ impl Power {
         self.rails.iter().find(|p| p.0 == net).map(|p| p.1)
     }
 
+    /// What the person said about how the board is used.
+    pub(crate) fn settings(&self, doc: &Document) -> Settings {
+        let now = &self.conditions;
+        let known = now.volts.iter().filter_map(|(net, v)| Some((doc.net_named(net)?, *v)));
+        let volts = known.collect();
+        Settings { around: now.around, wind: now.wind, volts, ..Settings::default() }
+    }
+
     pub(crate) fn is_typing(&self) -> bool {
         self.open && self.typing.is_some()
     }
@@ -231,6 +239,9 @@ impl App {
         let was_whole = self.sees_all();
         self.power.open = !self.power.open;
         self.checks.open &= !self.power.open;
+        if self.power.open && self.live.open {
+            self.plug_in_or_not();
+        }
         self.power.typing = None;
         if was_whole && !self.sees_all() {
             self.run(Command::Fit);
@@ -240,7 +251,7 @@ impl App {
     }
 
     /// Whether all of the board is in view.
-    fn sees_all(&self) -> bool {
+    pub(crate) fn sees_all(&self) -> bool {
         let Some(doc) = self.doc.as_ref().filter(|_| !self.in_space()) else { return false };
         let area = doc.outline();
         let [w, h] = self.camera.size();
@@ -293,10 +304,7 @@ impl App {
         if is_same || self.moving.is_some() || self.copper_is_coming() || self.auto.is_busy() {
             return;
         }
-        let now = &self.power.conditions;
-        let mut settings = Settings { around: now.around, wind: now.wind, ..Settings::default() };
-        let known = now.volts.iter().filter_map(|(net, v)| Some((doc.net_named(net)?, *v)));
-        settings.volts = known.collect();
+        let settings = self.power.settings(doc);
         let design: Option<Design> =
             self.halves().find_map(|d| Some(d.pages.as_ref()?.design.clone()));
         let board = doc.board.clone();

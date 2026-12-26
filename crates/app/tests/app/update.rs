@@ -98,15 +98,33 @@ fn a_whole_board_is_made_in_one_go() {
     p.does(Event::Mods(Mods { shift: true, ..Mods::default() }));
     p.presses(Key::F8);
     p.does(Event::Mods(Mods::default()));
-    // One part has no footprint, so it asks.
-    assert!(p.app.review.is_some());
-    p.presses(Key::Enter);
-    p.waits_until("it is placed", |p| !p.doc().is_schematic() && !p.doc().board.shapes.is_empty());
-    p.waits_until("it is routed", |p| !p.doc().board.tracks.is_empty());
+    // The last part gets the footprint that the others of its kind have. So nothing is asked.
+    p.waits_until("it is made", |p| !p.doc().is_schematic() && !p.app.is_making_whole());
+    assert!(!p.doc().is_schematic() && !p.doc().board.shapes.is_empty());
     // As the project says, though the board was only just made.
     assert!(p.doc().board.tracks.iter().all(|t| t.width == 700_000));
     let places: Vec<_> = p.doc().board.footprints.iter().map(|f| f.transform.translate).collect();
-    assert!(places.len() == 2 && places[0] != places[1]);
+    assert!(places.len() == 3 && places[0] != places[1], "{places:?}");
+    // One undo takes all of it back, and one more click makes it again.
+    p.command('z');
+    assert!(p.doc().board.footprints.is_empty() && p.doc().board.shapes.is_empty());
+    p.command('y');
+    assert_eq!(p.doc().board.footprints.len(), 3);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_whole_board_asks_for_footprints_that_nobody_can_guess() {
+    let (mut p, dir) = Person::with_schematic("whole-asks");
+    library(&dir);
+    p.does(Event::Mods(Mods { shift: true, ..Mods::default() }));
+    p.presses(Key::F8);
+    p.does(Event::Mods(Mods::default()));
+    p.waits_until("a footprint is asked for", |p| p.app.is_choosing_part());
+    // One choice is enough for all of a kind.
+    p.presses(Key::Enter);
+    p.waits_until("it is made", |p| !p.doc().is_schematic() && !p.app.is_making_whole());
+    assert_eq!(p.doc().board.footprints.len(), 3);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

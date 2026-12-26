@@ -14,6 +14,7 @@ use ecad_project::Image;
 use ecad_sexpr::{Changes, Doc, Kind, NodeId};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use std::sync::Arc;
 
 /// Curves in the copper of a zone become lines that stay this close to them.
 const TOLERANCE: f64 = 500.0;
@@ -31,6 +32,7 @@ impl Board {
         let (result, nodes, items) = self.attempt(f, true);
         if result.is_ok() && !nodes.is_empty() {
             self.history.push(label.into(), nodes, items);
+            self.swaps.after = None;
         }
         result
     }
@@ -45,7 +47,14 @@ impl Board {
     ) -> Result<R, EditError> {
         let (result, nodes, items) = self.attempt(f, true);
         if result.is_ok() && !nodes.is_empty() {
-            self.history.extend(label.into(), nodes, items);
+            // What follows from taking the place of another board goes with it anyway.
+            let is_of_swap = self.history.is_empty()
+                && self.history.next_redo().is_none()
+                && self.swaps.before.is_some();
+            if !is_of_swap {
+                self.history.extend(label.into(), nodes, items);
+            }
+            self.swaps.after = None;
         }
         result
     }
@@ -96,12 +105,39 @@ impl Board {
 
     /// Takes the last change back and gives its name.
     pub fn undo(&mut self) -> Option<String> {
+        if self.history.is_empty()
+            && let Some(swap) = self.swaps.before.take()
+        {
+            let Swap { label, board } = Arc::unwrap_or_clone(swap);
+            let new = std::mem::replace(self, board);
+            self.swaps.after = Some(Arc::new(Swap { label: label.clone(), board: new }));
+            return Some(label);
+        }
         self.step(History::undo)
     }
 
     /// Makes the last undone change again and gives its name.
     pub fn redo(&mut self) -> Option<String> {
+        if self.history.next_redo().is_none()
+            && let Some(swap) = self.swaps.after.take()
+        {
+            let Swap { label, board } = Arc::unwrap_or_clone(swap);
+            let old = std::mem::replace(self, board);
+            self.swaps.before = Some(Arc::new(Swap { label: label.clone(), board: old }));
+            return Some(label);
+        }
         self.step(History::redo)
+    }
+
+    /// This board as what became of `old` in one change named `label`, however it was made. One undo
+    /// leads back to the old one. Nodes of the two have nothing to do with each other.
+    pub fn in_place_of(mut self, mut old: Board, label: impl Into<String>) -> Board {
+        old.history.forget_undone();
+        old.swaps.after = None;
+        self.history = History::default();
+        self.swaps =
+            Swaps { before: Some(Arc::new(Swap { label: label.into(), board: old })), after: None };
+        self
     }
 
     fn step(
@@ -132,11 +168,11 @@ impl Board {
 
     /// The name of the change that [`Board::undo`] would take back.
     pub fn next_undo(&self) -> Option<&str> {
-        self.history.next_undo()
+        self.history.next_undo().or(self.swaps.before.as_ref().map(|s| s.label.as_str()))
     }
 
     pub fn next_redo(&self) -> Option<&str> {
-        self.history.next_redo()
+        self.history.next_redo().or(self.swaps.after.as_ref().map(|s| s.label.as_str()))
     }
 
     /// The layer in the same place on the other side of the board.

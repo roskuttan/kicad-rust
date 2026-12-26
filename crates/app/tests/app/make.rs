@@ -63,8 +63,7 @@ fn a_finished_board_is_written_as_three_files() {
     std::fs::create_dir_all(&folder).unwrap();
     let mut p = at(folder.join("two pins.kicad_pcb"), board(EDGE, TRACK, &fill(28.0)));
     assert_eq!(p.asks_for_files(), [""; 0]);
-    assert!(!p.app.has_made_files());
-    p.presses(Key::Enter);
+    // Nothing is missing and nothing is there that could be lost, so there is no question.
     while !p.app.has_made_files() {
         std::thread::sleep(Duration::from_millis(1));
         p.wait(0.01);
@@ -135,7 +134,9 @@ fn doubts_about_real_boards() {
 
 #[test]
 fn areas_can_be_filled_from_the_page() {
-    let mut p = at("a.kicad_pcb".into(), board(EDGE, TRACK, &fill(35.0)));
+    let folder = std::env::temp_dir().join(format!("ecad-make-areas-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("fabrication")).unwrap();
+    let mut p = at(folder.join("a.kicad_pcb"), board(EDGE, TRACK, &fill(35.0)));
     assert_eq!(p.asks_for_files(), ["Copper areas touch another net in 1 place"]);
     assert_eq!(p.app.doubts().unwrap()[0].about, ecad_finish::About::Copper);
     p.presses(Key::Escape);
@@ -146,4 +147,5 @@ fn areas_can_be_filled_from_the_page() {
     // One undo, and the old copper is back.
     p.app.run(Command::Undo);
     assert_eq!(p.asks_for_files(), ["Copper areas touch another net in 1 place"]);
+    std::fs::remove_dir_all(&folder).unwrap();
 }

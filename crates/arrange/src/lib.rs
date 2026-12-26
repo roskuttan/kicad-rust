@@ -42,7 +42,7 @@ pub mod unit;
 
 pub use measure::Report;
 pub use proposal::{PartMove, Proposal, old_tracks};
-pub use trial::{Prepare, Trial, place_and_route, place_and_route_with, try_out};
+pub use trial::{Prepare, Trial, place_and_route, place_and_route_with, try_out, try_out_with};
 
 use anneal::{Found, Plan, Start, search};
 use ecad_board::Board;

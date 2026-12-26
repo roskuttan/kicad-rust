@@ -331,3 +331,24 @@ fn a_comparator_with_a_knob_moves_a_relay() {
     t.run(0.1);
     assert!(t.volts("/REST") < 0.1 && t.volts("/WORK") > 4.9);
 }
+
+/// Names of makers say nothing about a switch, but what it is joined to does.
+#[test]
+fn a_switch_that_a_chip_looks_at_is_a_button() {
+    let switch = |a: &str, b: &str| {
+        let part = two("Button_Switch_SMD:4X", "SW1", "1825", a, b);
+        let table = Table::new(&[
+            plug("5V"),
+            part,
+            resistor("R1", "10k", "/IN", "GND"),
+            two("Connector_JST:JST_XH", "J2", "Fan", "/OUT", "GND"),
+            chip("U1", "ATtiny85", "Package_SO:SOIC-8", &["/IN", "", "", "GND", "", "", "", "+5V"]),
+        ]);
+        let hands = table.live.hands();
+        let hand = hands.iter().find(|h| h.part == Some(1)).unwrap();
+        (hand.touch, hand.value)
+    };
+    assert_eq!(switch("+5V", "/IN"), (Touch::Button, 0.0));
+    // Power goes through this one.
+    assert_eq!(switch("+5V", "/OUT"), (Touch::Switch, 1.0));
+}

@@ -2,6 +2,7 @@
 
 - State 2026-12-25.
 - `ecad make SCHEMATIC` goes the whole way: electrical check, board (new or existing), placing, routing, filling, checks, factory files. It writes no factory files while something is unfinished, unless `--anyway`. On an existing board parts and tracks stay, only new parts are placed. Engine: crate `ecad-finish` (`build`, `doubts`, `files`); the window's page with the factory files uses the last two.
+- `build_with` takes a `Wish`: options of the update, `anew` (place all parts, also those that are there) and `show`, which gets to see the board on its way. The window uses it.
 - New boards get ground on front and back (`ecad_finish::add_ground`, net with the most pads among the grounds, at least 3) before their tracks are laid, and on inner layers ground and the supplies with the most pads.
 - Number of layers of new boards (`layers.rs`): 2, or 4 for pairs with edges of 300 ps and less, 6 for DDR, 6, 8 or 10 for parts with 256, 600 or 1000 pads. `ecad make` says why.
 - Boards that have more layers but no copper yet: names such as "L2 GND" or "PWR" and the kind "power" say which layers are planes, else the usual order (`ground.rs`, `planned`). Planes are marked as "power" in the file, as the autorouter keeps tracks out of those.

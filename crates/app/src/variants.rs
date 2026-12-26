@@ -650,6 +650,9 @@ impl App {
 
     /// Crosses out the parts of the board that are not fitted.
     pub(crate) fn cross_out(&mut self) {
+        if self.shows_live() {
+            return;
+        }
         let Some(doc) = self.doc.as_ref().filter(|d| !d.is_schematic()) else { return };
         let k = self.ui.scale;
         let [w, h] = self.camera.size();
