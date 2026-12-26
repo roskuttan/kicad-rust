@@ -29,7 +29,7 @@ const NARROW: f32 = 1.5;
 
 /// So much further tracks go for one via less, in millimetres. The first is for all boards, the others
 /// for those where something stays open.
-pub const VIA_PRICES: [f64; 2] = [3.0, 2.0];
+pub const VIA_PRICES: [f64; 6] = [3.0, 2.0, 4.0, 1.5, 2.5, 1.0];
 
 /// Nets for which the rules say the same.
 #[derive(Clone, Debug)]
@@ -878,23 +878,34 @@ fn mask_openings(r: &mut Reader<'_>) -> Vec<Thing> {
     out
 }
 
-/// The copper between the pads of a net tie. What is near a pad is in the way of all nets but the
-/// pad's, so that its tracks can get to it.
+/// The copper between the pads of a net tie, and other copper of a part that has no net but lies on
+/// its pads, like that of antennas. What is near a pad is in the way of all nets but the pad's, so
+/// that its tracks can get to it. KiCad still reports them if the part is not marked as a net tie,
+/// as it does with the pad itself, but without them the part would do nothing.
 fn tie_parts(r: &Reader<'_>, item: Item<'_>, layers: u32, gaps: u32, nets: &[Net]) -> Option<Vec<(u32, Solid)>> {
     let Item::Shape(Some(f), _) = item else { return None };
-    let ties = r.checker.rules.net_ties(f);
-    if ties.is_empty() || item.net().is_some_and(|n| n != NetId::NONE) {
+    if item.net().is_some_and(|n| n != NetId::NONE) {
         return None;
     }
+    let ties = r.checker.rules.net_ties(f);
     let layer = r.layers[layers.trailing_zeros() as usize];
-    let pads = f.pads.iter().filter(|p| p.layers.contains(layer) && ties.iter().any(|t| t.contains(&p.number)));
+    let copper = r.outlines.polygons(item, layer, 0, Fit::Outside);
+    let is_on = |p: &Pad| {
+        let mut both = r.outlines.polygons(Item::Pad(f, p), layer, 0, Fit::Outside);
+        both.intersect(&copper);
+        !both.is_empty()
+    };
+    let is_tied = |p: &Pad| if ties.is_empty() { p.net != NetId::NONE && is_on(p) } else { ties.iter().any(|t| t.contains(&p.number)) };
+    let pads = f.pads.iter().filter(|p| p.layers.contains(layer) && is_tied(p));
     let near = pads.map(|p| {
         let class = nets[p.net.0 as usize].class;
         let reach = r.gaps[gaps as usize][class].track + r.classes.get(class).map_or(0.0, |c| c.width) / 2.0;
         (p.net.0, r.outlines.polygons(Item::Pad(f, p), layer, reach as Nm + 1_000, Fit::Outside))
     });
     let near: Vec<(u32, PolySet)> = near.collect();
-    let copper = r.outlines.polygons(item, layer, 0, Fit::Outside);
+    if near.is_empty() && ties.is_empty() {
+        return None;
+    }
     let mut rest = copper.clone();
     let mut out = Vec::new();
     for (i, (net, area)) in near.iter().enumerate() {

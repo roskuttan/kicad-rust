@@ -5,13 +5,16 @@
 //! things that do not move, and how many nets have tracks or vias in the way.
 //!
 //! Points next to obstacles are shifted by up to half a step to where a track just fits, so gaps
-//! that are only as wide as a track are found although they are not on the grid.
+//! that are only as wide as a track are found although they are not on the grid. In front of pads
+//! that are as close to each other as tracks may be, they are shifted to the lines through the pads,
+//! so that tracks can leave all of them side by side.
 
 use crate::solid::point_to_side;
 use crate::task::{SLACK, Task, Thing, ViaSize};
 use ecad_geom::{Nm, Rect, Vec2};
 use ecad_shape::Tree;
 use rayon::prelude::*;
+use std::collections::HashMap;
 
 /// The lower bits of a cell: the net that can be there, or one of these.
 pub const FREE: u32 = 0;
@@ -33,6 +36,8 @@ pub const SQUARE: usize = 4;
 const SHIFT_UNIT: f64 = 4.0;
 /// How much closer than allowed a step may lead past a corner, at most.
 const MOST_CUT: f64 = 10_000.0;
+/// How far points move at most to where a track fits, in steps.
+const TRACK_SHIFT: f64 = 0.55;
 /// Rows that are worked on together.
 const BAND: usize = 64;
 
@@ -378,10 +383,23 @@ impl Maps {
 
     fn find_shifts(&mut self, task: &Task, old: Option<&Maps>) {
         let grid = &self.grid;
+        let thinnest = self.tracks.iter().filter(|t| t.floor.is_none()).map(|t| (t.class, t.half)).min_by(|a, b| a.1.total_cmp(&b.1));
         if let Some((class, half)) = self.usual {
             let all = (0..grid.layers).flat_map(|layer| {
-                let walls = task.things.iter().filter(move |t| t.stops_tracks && t.layers >> layer & 1 == 1);
-                find_shifts(grid, walls.map(|t| (t, task.gap(t, class).track + half)).collect(), 0.55, old.map(|o| &o.shift[layer * grid.sheet..][..grid.sheet]))
+                let walls = |(class, half): (usize, f64)| {
+                    let walls = task.things.iter().filter(move |t| t.stops_tracks && t.layers >> layer & 1 == 1);
+                    walls.map(|t| (t, task.gap(t, class).track + half)).collect::<Vec<_>>()
+                };
+                let wishes = lanes(task, grid, layer);
+                let old = old.map(|o| &o.shift[layer * grid.sheet..][..grid.sheet]);
+                // Some pins are so close to each other that only thinner tracks fit in front of them.
+                match thinnest.filter(|t| t.1 < half) {
+                    Some(thinnest) => {
+                        let all = find_shifts(grid, walls((class, half)), TRACK_SHIFT, old, &HashMap::new());
+                        find_shifts(grid, walls(thinnest), TRACK_SHIFT, Some(&all), &wishes)
+                    }
+                    None => find_shifts(grid, walls((class, half)), TRACK_SHIFT, old, &wishes),
+                }
             });
             self.shift = all.collect();
         }
@@ -389,7 +407,7 @@ impl Maps {
             let walls = task.things.iter().filter(|t| t.stops_vias);
             let walls = walls.map(|t| (t, task.via_reach(t, via.class, via.size)));
             let before = old.and_then(|o| o.vias.iter().find(|v| (v.class, v.size) == (via.class, via.size)));
-            via.shift = find_shifts(grid, walls.collect(), 0.72, before.map(|v| &v.shift[..]));
+            via.shift = find_shifts(grid, walls.collect(), 0.72, before.map(|v| &v.shift[..]), &HashMap::new());
         }
     }
 
@@ -663,7 +681,58 @@ fn across(a: Vec2, b: Vec2, reach: f64, y: f64) -> Option<(f64, f64)> {
     out
 }
 
-fn find_shifts(grid: &Grid, walls: Vec<(&crate::task::Thing, f64)>, limit: f64, old: Option<&[[i16; 2]]>) -> Vec<[i16; 2]> {
+/// Places for some points that are better than their own if there is room for a net.
+type Wishes = HashMap<usize, (u32, Vec2)>;
+
+/// Where points should be so that tracks can leave pads side by side that are hardly further apart
+/// than tracks have to be: on the lines through these pads, for a bit in front of them.
+fn lanes(task: &Task, grid: &Grid, layer: usize) -> Wishes {
+    /// How far the lines go on after the pads, in nanometres. Then there is room to go apart.
+    const LONG: f64 = 1_500_000.0;
+    let pads: Vec<(&crate::task::Pin, crate::task::Middle)> = task.pins.iter()
+        .filter(|p| p.is_pad && p.on(layer).is_some() && task.nets[p.net as usize].pins.len() > 1)
+        .filter_map(|p| Some((p, p.middle?)))
+        // Only long ones point somewhere.
+        .filter(|(_, m)| (m.half.x > 0.0) != (m.half.y > 0.0))
+        .collect();
+    let boxes: Vec<Rect> = task.things.iter().map(|t| if t.is_copper && t.layers >> layer & 1 == 1 { t.solid.bounds } else { Rect::EMPTY }).collect();
+    let tree = Tree::new(&boxes);
+    let mut out: HashMap<usize, (f64, u32, Vec2)> = HashMap::new();
+    for (pin, middle) in pads {
+        let net = &task.nets[pin.net as usize];
+        let mut is_tight = false;
+        let center = middle.center;
+        tree.visit(&Rect::of([center.round()]).grown(1_000_000), |i| {
+            let thing = &task.things[i];
+            if thing.net != pin.net {
+                // With less than a step to spare, tracks next to each other cannot be on the grid.
+                let need = net.neck / 2.0 + task.gap(thing, net.class).track;
+                let room = thing.solid.distance(center, need + grid.step) - need;
+                is_tight |= (-SLACK..grid.step).contains(&room);
+            }
+            !is_tight
+        });
+        if !is_tight {
+            continue;
+        }
+        let along = if middle.half.x > 0.0 { Vec2::new(1.0, 0.0) } else { Vec2::new(0.0, 1.0) }.rotated(middle.turn);
+        let reach = middle.half.x.max(middle.half.y) + pin.width / 2.0 + LONG;
+        let (a, b) = (center - along.scaled(reach), center + along.scaled(reach));
+        let limit = TRACK_SHIFT * grid.step;
+        let [x0, y0, x1, y1] = grid.around(&Rect::of([a.round(), b.round()]), limit);
+        for i in (y0..y1).flat_map(|y| (x0..x1).map(move |x| y * grid.columns + x)) {
+            let p = grid.point(i);
+            let q = crate::solid::closest(p, a, b);
+            let far = (q - p).length();
+            if far <= limit && out.get(&i).is_none_or(|o| far < o.0) {
+                out.insert(i, (far, pin.net, q));
+            }
+        }
+    }
+    out.into_iter().map(|(i, (_, net, q))| (i, (net, q))).collect()
+}
+
+fn find_shifts(grid: &Grid, walls: Vec<(&crate::task::Thing, f64)>, limit: f64, old: Option<&[[i16; 2]]>, wishes: &Wishes) -> Vec<[i16; 2]> {
     let boxes: Vec<Rect> = walls.iter().map(|w| w.0.solid.bounds).collect();
     let widest = walls.iter().map(|w| w.1).fold(0.0, f64::max);
     let mut near = vec![false; grid.sheet];
@@ -671,6 +740,7 @@ fn find_shifts(grid: &Grid, walls: Vec<(&crate::task::Thing, f64)>, limit: f64, 
         let [x0, y0, x1, y1] = grid.around(b, w.1);
         (y0..y1).for_each(|y| near[y * grid.columns + x0..y * grid.columns + x1].fill(true));
     }
+    wishes.keys().for_each(|&i| near[i] = true);
     let tree = Tree::new(&boxes);
     let limit = limit * grid.step;
     let find = |i: usize| -> [i16; 2] {
@@ -697,13 +767,19 @@ fn find_shifts(grid: &Grid, walls: Vec<(&crate::task::Thing, f64)>, limit: f64, 
                 return before;
             }
         }
-        if close.iter().all(|c| c.2 <= 0.0) {
-            return [0; 2];
-        }
         let shift = |q: Vec2| {
             let by = (q - p).scaled(1.0 / SHIFT_UNIT);
             [by.x.round() as i16, by.y.round() as i16]
         };
+        if let Some(&(net, q)) = wishes.get(&i) {
+            let mut others = close.iter().filter(|c| c.0.net != net);
+            if others.all(|c| c.0.solid.distance(q, c.1) >= c.1 - SLACK / 4.0) {
+                return shift(q);
+            }
+        }
+        if close.iter().all(|c| c.2 <= 0.0) {
+            return [0; 2];
+        }
         // Where every net can be, or else where at least one can.
         if let Some(q) = squeeze(p, &close, u32::MAX, limit) {
             return shift(q);

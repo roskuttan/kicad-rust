@@ -111,8 +111,8 @@ pub fn route_task(task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
 }
 
 /// Routes pairs side by side along with all others, and then the rest again around their lines.
-/// Also says how many connections cannot be made whatever it does. If `gives_up`, pairs that are in
-/// the way are routed like other nets. Gives the task back if there are none.
+/// Also says how many connections cannot be made whatever it does. If `gives_up`, also fast pairs
+/// that are in the way are routed like other nets. Gives the task back if there are none.
 fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: bool, gives_up: bool) -> Result<(Outcome, usize), Box<Task>> {
     /// Pairs so close to an open connection may be what is in its way.
     const NEAR: f64 = 3_000_000.0;
@@ -159,6 +159,8 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
         return Ok((outcome(&mut plain, board, rules), 0));
     }
     router.improve_plan(&nets(&links));
+    // What cannot be connected even if nothing else is in the way.
+    let hopeless = router.nets().iter().map(|&n| router.routes[n as usize].hopeless() as usize).sum::<usize>();
     // Pairs that only should lie together are not worth a long way around.
     let (near, far) = links.into_iter().partition::<Vec<Link>, _>(|l| router.task.pairs[l.pair].is_fast || !router.has_detour(l.net));
     links = near;
@@ -170,8 +172,6 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
     let mut made = split::split(&mut router, &mut tidy, &links);
     router.say(|| format!("{} of {} pairs lie side by side", made.len(), links.len()));
     drop(tidy);
-    // What cannot be connected even if nothing else is in the way.
-    let hopeless = router.nets().iter().map(|&n| router.routes[n as usize].hopeless() as usize).sum::<usize>();
     let mut best: Option<Outcome> = None;
     let mut better = |out: Outcome| {
         if best.as_ref().is_none_or(|b| out.open.len() < b.open.len()) {
@@ -182,26 +182,31 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
         let Some(out) = around(&router, &made, board, rules) else { break };
         let open = out.open.clone();
         better(out);
-        if open.len() <= hopeless || watch.is_stopped() || !gives_up {
+        if open.len() <= hopeless || watch.is_stopped() {
             return Ok((best.unwrap(), hopeless));
         }
         for o in &open {
             router.say(|| format!("open: net {} {} from {:?} to {:?} impossible {}", o.net.0, board.nets[o.net.0 as usize], o.from, o.to, o.is_impossible));
         }
-        // Without the pairs that are closest, there may be room.
+        // Without the pairs that are closest, there may be room. Slow ones are never worth an open
+        // connection.
         let before = made.len();
         for o in &open {
             let far = |lines: &split::Lines| {
                 let (a, b) = (o.from.vec(), o.to.vec());
                 lines.iter().flatten().map(|p| solid::side_to_side(a, b, p.a, p.b)).fold(f64::INFINITY, f64::min)
             };
-            let near = (0..made.len()).map(|i| (far(&made[i].1), i)).min_by(|a, b| a.partial_cmp(b).unwrap());
+            let gives_way = |i: &usize| gives_up || !router.task.pairs[made[*i].0.pair].is_fast;
+            let near = (0..made.len()).filter(gives_way).map(|i| (far(&made[i].1), i)).min_by(|a, b| a.partial_cmp(b).unwrap());
             if let Some((_, i)) = near.filter(|n| n.0 < NEAR) {
                 made.remove(i);
             }
         }
         if made.len() == before {
-            break;
+            if gives_up {
+                break;
+            }
+            return Ok((best.unwrap(), hopeless));
         }
         router.say(|| format!("{} are open, {} pairs less", open.len(), before - made.len()));
     }
