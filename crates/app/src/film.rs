@@ -252,13 +252,11 @@ fn bend([x, y]: At, b: At) -> [At; 3] {
 }
 
 fn layer(l: Layer) -> Color {
-    let [r, g, b, _] = look::color(Surface::Layer(l));
-    Color([r, g, b, 1.0])
+    theme::surface(Surface::Layer(l)).on(theme::GROUND)
 }
 
 fn ink(i: Ink) -> Color {
-    let [r, g, b, _] = pages::ink(i);
-    Color([r, g, b, 1.0])
+    theme::surface(Surface::Ink(i, None)).on(theme::GROUND)
 }
 
 impl Stage<'_> {

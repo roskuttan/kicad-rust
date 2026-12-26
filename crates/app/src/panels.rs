@@ -54,6 +54,7 @@ impl App {
             || self.palette.is_some()
             || self.chooser.is_some()
             || self.prefs_open
+            || self.colors.is_some()
             || self.making.is_some()
             || self.printing.is_some()
             || self.arrival.is_some()
@@ -115,6 +116,7 @@ impl App {
         self.show_review(window);
         self.show_chooser(window);
         self.show_prefs(window);
+        self.show_colors(window);
         self.show_making(window);
         self.show_printing(window);
         self.show_arrival(window);
@@ -141,12 +143,11 @@ impl App {
     fn light(&self) -> Color {
         let Some(doc) = &self.doc else { return theme::TEXT };
         if doc.is_schematic() {
-            let [r, g, b, _] = look::color(Surface::Ink(Ink::Wire, None));
-            return Color([r, g, b, 1.0]).on_panel();
+            return theme::surface(Surface::Ink(Ink::Wire, None)).on_panel();
         }
         let row = doc.layers.iter().find(|r| Some(r.surface) == doc.active);
         let row = row.filter(|_| !self.in_space());
-        row.map_or(theme::TEXT, |r| Color(r.color).on_panel())
+        row.map_or(theme::TEXT, |r| r.color().on_panel())
     }
 
     fn bar(&mut self, area: Area) {

@@ -92,7 +92,7 @@ impl App {
             }
             Some(Click::Course(c)) => self.take_course(c),
             Some(Click::Origin(origin)) => {
-                self.set_prefs(Prefs { origin: Some(origin), ..self.prefs });
+                self.set_prefs(Prefs { origin: Some(origin), ..self.prefs.clone() });
                 self.requests.push(Request::Prefs);
             }
             Some(Click::Back) => self.at_start = false,

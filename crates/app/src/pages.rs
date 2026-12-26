@@ -320,15 +320,7 @@ impl Pages {
 
     /// Everything on the page from the bottom up.
     pub(crate) fn paints(&self, scene: &Scene) -> Vec<Paint> {
-        let mut paints = look::inks(scene);
-        for p in &mut paints {
-            p.color = match p.surface {
-                Surface::Ink(_, Some(c)) => on_dark(c),
-                Surface::Ink(i, None) => ink(i),
-                _ => p.color,
-            };
-        }
-        paints
+        theme::look().inks(scene)
     }
 
     pub(crate) fn net_names(&self) -> Vec<String> {
@@ -375,55 +367,4 @@ fn whats(page: &Page) -> HashMap<NodeId, What> {
 /// Whether a surface is an area that lies below lines.
 pub(crate) fn is_fill(s: Surface) -> bool {
     matches!(s, Surface::Ink(i, _) if i.is_fill())
-}
-
-pub(crate) fn ink(i: Ink) -> [f32; 4] {
-    let (rgb, alpha) = match i {
-        Ink::Picture => (0xFFFFFF, 1.0),
-        Ink::Frame => (0x5E5C55, 1.0),
-        Ink::SheetFill => (0xB8B2A3, 0.05),
-        Ink::BodyFill => (0x222120, 1.0),
-        Ink::NoteFill => (0xFFFFFF, 0.0),
-        Ink::RuleArea => (0xE0635C, 1.0),
-        Ink::Note => (0x93A7BD, 1.0),
-        Ink::Sheet => (0xBDB6A6, 1.0),
-        Ink::Body | Ink::Pin => (0xBDB6A6, 1.0),
-        Ink::SheetName | Ink::Reference => (0xF1EFE8, 1.0),
-        Ink::Value => (0xD9B36C, 1.0),
-        Ink::PinName => (0xD5D1C6, 1.0),
-        Ink::SheetFile => (0x85827A, 1.0),
-        Ink::SheetPin | Ink::SheetLabel => (0x9FE0BE, 1.0),
-        Ink::SheetField | Ink::Field => (0x85827A, 1.0),
-        Ink::Bus => (0x5AA0F2, 1.0),
-        Ink::Wire | Ink::Junction => (0x58C48A, 1.0),
-        Ink::PinNumber => (0x9A978E, 1.0),
-        Ink::LocalLabel => (0x9FE0BE, 1.0),
-        Ink::GlobalLabel => (0xFF9A7D, 1.0),
-        Ink::Flag => (0x9A978E, 1.0),
-        Ink::NoConnect => (0xFF9A7D, 1.0),
-        Ink::NotFitted => (0xDC4B50, 0.8),
-    };
-    let [_, r, g, b] = u32::to_be_bytes(rgb);
-    [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, alpha]
-}
-
-/// A colour that somebody chose for white paper, made light enough to be read on dark.
-fn on_dark(c: Color) -> [f32; 4] {
-    let [r, g, b, a] = c.0.map(|v| v as f32 / 255.0);
-    let light = 0.3 * r + 0.59 * g + 0.11 * b;
-    let up = ((0.5 - light) / (1.0 - light)).max(0.0);
-    [r + (1.0 - r) * up, g + (1.0 - g) * up, b + (1.0 - b) * up, a]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dark_ink_becomes_readable_and_light_ink_stays() {
-        let light = |c: [f32; 4]| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
-        assert!((light(on_dark(Color([0, 0, 0, 255]))) - 0.5).abs() < 0.01);
-        assert!((light(on_dark(Color([0, 0, 200, 255]))) - 0.5).abs() < 0.01);
-        assert_eq!(on_dark(Color([255, 255, 0, 255])), [1.0, 1.0, 0.0, 1.0]);
-    }
 }

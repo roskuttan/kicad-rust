@@ -574,6 +574,5 @@ impl Wanted {
 }
 
 fn of_layer(l: Layer) -> Color {
-    let [r, g, b, _] = look::color(Surface::Layer(l));
-    Color([r, g, b, 1.0])
+    theme::surface(Surface::Layer(l))
 }

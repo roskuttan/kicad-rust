@@ -72,7 +72,7 @@ pub struct InSpace {
 
 impl Default for InSpace {
     fn default() -> InSpace {
-        let [r, g, b, _] = theme::TEXT.0;
+        let [r, g, b, _] = theme::TEXT.rgba();
         InSpace {
             is_on: false,
             leaving: false,
@@ -694,7 +694,7 @@ impl App {
                             let edge = if look == now { theme::TEXT } else { theme::CONTROL };
                             ui.frame(ring, ring.w / 2.0, Color::CLEAR, edge);
                         }
-                        ui.frame(dot, size / 2.0, Color([red, green, blue, 1.0]), theme::CONTROL);
+                        ui.frame(dot, size / 2.0, Color::of([red, green, blue, 1.0]), theme::CONTROL);
                         if r.clicked && look != now {
                             paint = Some(color);
                         }

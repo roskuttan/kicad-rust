@@ -110,6 +110,8 @@ pub enum Request {
     ChooseProgram(Option<PathBuf>),
     /// A file of a network analyzer.
     ChooseMeasured(Option<PathBuf>),
+    /// A file with colours of KiCad, as `Event::File`.
+    ChooseColors,
     /// Wants files with parts, each as `Event::File`.
     ChooseParts,
     /// Wants a folder with designs of another program, as `Event::File`.
@@ -240,6 +242,7 @@ commands! {
     Script "Write and run a script" "F9",
     Reload "Read the file again" "F5",
     Look "Only look, or allow changes" "Ctrl L",
+    Colors "Colours of the window and the design" "",
     Preferences "Preferences" "Ctrl ,",
 }
 
@@ -248,7 +251,7 @@ impl Command {
     pub fn fits(self, doc: Option<&Document>) -> bool {
         use Command::*;
         match self {
-            New | Open | Window | Start | Search | Units | Preferences => true,
+            New | Open | Window | Start | Search | Units | Colors | Preferences => true,
             AddParts | Bring | MakePart => true,
             OpenSheet | SheetAbove | NextSheet | PreviousSheet => {
                 let pages = doc.and_then(|d| d.pages.as_ref());
@@ -296,7 +299,7 @@ impl Command {
         let looks = matches!(
             self,
             New | Open | Window | Copy | Search | Fit | Flip | Front | Back | Copper | Default
-        ) || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
+        ) || matches!(self, Units | Colors | Preferences | Panels | Loose | Follow | Start)
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
             || matches!(self, What | AddParts | Bring | MakePart | Guide | Script | Check)
             || matches!(self, Route | Compare | Arrange | Look | Signal | Print | Simulate)
@@ -307,7 +310,7 @@ impl Command {
     /// Whether it can be used beside the finished boards that one compares.
     fn leaves_boards(self) -> bool {
         use Command::*;
-        matches!(self, Compare | Undo | Redo | Units | Search | Save | Preferences | Window | What)
+        matches!(self, Compare | Undo | Redo | Units | Search | Save | Colors | Preferences | Window | What)
             || matches!(self, New | Open | Start | Look | Guide)
     }
 
@@ -323,7 +326,7 @@ impl Command {
             || matches!(self, New | Open | Window | Start | Search | Save | Copy | Reload)
             || matches!(
                 self,
-                Look | What | Preferences | AddParts | Bring | MakePart | Signal | Variants | Print
+                Look | What | Colors | Preferences | AddParts | Bring | MakePart | Signal | Variants | Print
             )
     }
 
@@ -422,6 +425,10 @@ pub struct App {
     pub prefs: Prefs,
     /// The page to change them is open.
     pub(crate) prefs_open: bool,
+    /// The colours of designs, which the preferences name.
+    pub(crate) look: Arc<Look>,
+    pub(crate) colors: Option<Colors>,
+    pub color_places: crate::colors::Places,
     /// The graphics cards, once they were looked for.
     pub(crate) cards: Option<Vec<Card>>,
     /// What heavy work runs on.
@@ -554,6 +561,9 @@ impl App {
             question: None,
             prefs: Prefs::default(),
             prefs_open: false,
+            look: Arc::new(Look::dark()),
+            colors: None,
+            color_places: Default::default(),
             cards: None,
             compute: Compute::new(Choice::default()),
             system_scale: scale as f32,
@@ -649,6 +659,7 @@ impl App {
         self.unit = prefs.unit;
         self.ui.scale = self.system_scale * prefs.size as f32 / 100.0;
         self.prefs = prefs;
+        self.dress();
     }
 
     /// Opens a project or a file of one. A design of another program becomes a project first.
@@ -1041,9 +1052,10 @@ impl App {
             Command::Default => self.show_layers(Preset::Default),
             Command::Space => self.enter_or_leave_space(),
             Command::Units => {
-                self.set_prefs(Prefs { unit: self.unit.next(), ..self.prefs });
+                self.set_prefs(Prefs { unit: self.unit.next(), ..self.prefs.clone() });
                 self.requests.push(Request::Prefs);
             }
+            Command::Colors => self.open_colors(),
             Command::Preferences => self.open_prefs(),
             Command::Look => self.look_or_not(),
             Command::Switch => self.switch(),
@@ -1144,6 +1156,7 @@ impl App {
 
     /// Takes events and moves on to the time `now`, in seconds. Draws nothing yet.
     pub fn update(&mut self, events: impl IntoIterator<Item = Event>, now: f64) {
+        self.wear();
         let dt = (now - self.now).clamp(0.0, 0.05);
         self.now = now;
         self.finish_loading();
@@ -1284,7 +1297,7 @@ impl App {
             }
             Event::Scale(s) => {
                 self.system_scale = s as f32;
-                self.set_prefs(self.prefs);
+                self.set_prefs(self.prefs.clone());
             }
             Event::SaveScript(file) => self.save_script(file, true),
             Event::Cards(cards) => self.cards = Some(cards),
@@ -1299,6 +1312,9 @@ impl App {
                 }
                 if crate::plans::is_drawing(&path) {
                     return self.open_drawing(&path);
+                }
+                if crate::colors::is_colors(&path) {
+                    return self.open_color_file(&path);
                 }
                 if path.extension().is_some_and(|e| e == "kern") {
                     return self.open_script(&path);
@@ -1346,6 +1362,7 @@ impl App {
             || self.numbering.is_some()
             || self.naming.is_some()
             || self.prefs_open
+            || self.colors.is_some()
             || self.followed.is_some()
             || self.blocks.is_some()
             || self.variants.is_some()
@@ -1410,7 +1427,7 @@ impl App {
             || self.review.is_some()
             || self.making.is_some()
             || self.printing.is_some();
-        let is_window = self.prefs_open || self.adding.is_open() || self.bringing.is_some();
+        let is_window = self.prefs_open || self.colors.is_some() || self.adding.is_open() || self.bringing.is_some();
         let is_alone = asks || is_window || self.is_at_start();
         if key == Key::F6 {
             self.ui.focus_next(mods.shift);
@@ -1449,6 +1466,7 @@ impl App {
             || self.followed.is_some()
             || self.numbering.is_some()
             || self.prefs_open
+            || self.colors.is_some()
         {
             self.ui.input.keys.push(key);
             return;
@@ -1680,6 +1698,7 @@ impl App {
             }
             return self.ui.end();
         }
+        theme::over(Some(self.over()));
         self.labels();
         self.loose_lines();
         self.measured_way();
@@ -1696,6 +1715,7 @@ impl App {
         self.why_marks();
         self.mark_analyzer();
         self.selection_box();
+        theme::over(None);
         self.interface(window);
         self.canvas();
         self.ui.end();
@@ -1892,13 +1912,22 @@ impl App {
         self.ui.frame(area, 2.0, color.fade(0.08), color.fade(0.9));
     }
 
+    /// What the design that is open lies on.
+    fn over(&self) -> Over {
+        if self.on_schematic() { Over::Page } else { Over::Board }
+    }
+
     fn grid(&self) -> Option<Grid> {
         self.doc.as_ref()?;
         let step = self.grid_step();
         let [x, y] = self.camera.to_board([0.0, 0.0]);
         let nearest = [(x / step).round() * step, (y / step).round() * step];
         Some(Grid {
-            color: [0.55, 0.62, 0.72, 0.28],
+            color: if theme::is_dark(self.over()) {
+                [0.55, 0.62, 0.72, 0.28]
+            } else {
+                [0.30, 0.34, 0.40, 0.34]
+            },
             origin: self.camera.to_screen(nearest).map(|v| v as f32),
             step: (step * self.camera.scale()) as f32,
             radius: 0.6 * self.ui.scale,
@@ -1934,6 +1963,7 @@ impl App {
 
     /// Draws the frame. Gives `true` if another one should follow at once.
     pub fn draw(&mut self, stage: &mut Stage, output: &wgpu::TextureView) -> bool {
+        self.wear();
         let changed = std::mem::take(&mut self.changed);
         let mut parts: [(Vec<Paint>, f32); 4] = Default::default();
         if let Some(c) = self.chooser.as_mut().filter(|c| c.fresh) {
@@ -1993,16 +2023,18 @@ impl App {
             if has_map {
                 paints = self.over_map(&paints);
             }
+            // Away from what is behind the design.
+            let end = if theme::is_dark(self.over()) { 1.0 } else { 0.0 };
             let lit = |by: f32, alpha: f32| -> Vec<Paint> {
                 let light = |p: &Paint| {
                     let hole = matches!(p.surface, Surface::PlatedHoles | Surface::BareHoles);
                     let [r, g, b, a] = p.color;
                     if is_fill(p.surface) {
                         // Only a little, so that what is drawn on it can still be read.
-                        let up = |v: f32| v + (1.0 - v) * by * 0.2;
+                        let up = |v: f32| v + (end - v) * by * 0.2;
                         return Paint { surface: p.surface, color: [up(r), up(g), up(b), a] };
                     }
-                    let up = |v: f32| v + (1.0 - v) * by;
+                    let up = |v: f32| v + (end - v) * by;
                     // Holes only get light enough for dark letters across them.
                     let color = if hole && alpha < 1.0 {
                         [r, g, b, a]
@@ -2020,7 +2052,7 @@ impl App {
             let mut selected = lit(if focused { 0.12 } else { 0.55 }, 1.0);
             if self.ghost().is_some_and(|g| !g.is_ok) {
                 // What cannot stay there.
-                let theme::Color(bad) = theme::ERROR;
+                let bad = theme::ERROR.rgba();
                 selected.iter_mut().for_each(|p| p.color = bad);
             }
             let moves = self.moving.is_some() || self.ghost().is_some_and(|g| g.is_on);
@@ -2053,12 +2085,19 @@ impl App {
         let followed = self.followed.as_ref().and_then(|f| f.sample(self.ui.scale));
         let sample = followed.or_else(|| {
             let (view, corner) = self.sample_view()?;
-            let paints = self.shown_sample()?.0.paints.clone();
+            // They were made on another thread, which knows no theme.
+            let own = |p: &Paint| Paint { color: theme::paint(p.surface), ..*p };
+            let paints = self.shown_sample()?.0.paints.iter().map(own).collect();
             Some(Sample { view, corner, paints })
         });
         let frame = Frame {
             sample,
             view: View { thinnest, ..self.camera.view() },
+            back: match (self.is_at_start(), self.over()) {
+                (true, _) => theme::GROUND.rgba(),
+                (_, Over::Page) => theme::PAGE.rgba(),
+                (_, Over::Board) => theme::BOARD.rgba(),
+            },
             grid: self.grid().filter(|_| space.is_none()),
             space: space.map(|s| s.0),
             parts,

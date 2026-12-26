@@ -230,7 +230,7 @@ fn degrees(celsius: f64) -> String {
 
 fn on_scale(celsius: f64, (low, high): (f64, f64)) -> Color {
     let [r, g, b] = ecad_heat::color((celsius - low) / (high - low).max(1e-9)).map(|v| v as f32);
-    Color([r, g, b, 1.0])
+    Color::of([r, g, b, 1.0])
 }
 
 impl App {
@@ -346,13 +346,13 @@ impl App {
             true => [Layer::B_CU, Layer::B_SILK],
         };
         let paint = |p: &Paint| {
-            let Color([r, g, b, _]) = theme::TEXT;
+            let [r, g, b, _] = theme::TEXT.rgba();
             let part = match p.surface {
                 Surface::Layer(l) if l == copper => COPPER,
                 Surface::Layer(l) if l == print => PRINT,
                 Surface::Layer(l) if l == Layer::EDGE => 1.0,
                 Surface::PlatedHoles | Surface::BareHoles => {
-                    let Color([r, g, b, _]) = theme::GROUND;
+                    let [r, g, b, _] = theme::GROUND.rgba();
                     return Some(Paint { surface: p.surface, color: [r, g, b, 0.7] });
                 }
                 _ => return None,

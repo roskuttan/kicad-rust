@@ -58,8 +58,7 @@ impl Mini {
         let all: Vec<_> = kinds
             .into_iter()
             .map(|i| {
-                let [r, g, b, _] = ink(i);
-                (bars(i), Color([r, g, b, 1.0]))
+                (bars(i), theme::surface(Surface::Ink(i, None)))
             })
             .collect();
         let mut bounds = Rect::EMPTY;
@@ -87,7 +86,7 @@ impl Mini {
         }
         let color = |l| {
             let [r, g, b, _] = look::color(Surface::Layer(l));
-            Color([r, g, b, 1.0])
+            Color::of([r, g, b, 1.0])
         };
         let all = [
             (layer(Layer::B_CU), color(Layer::B_CU)),
