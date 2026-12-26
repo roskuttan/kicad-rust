@@ -49,7 +49,7 @@ impl App {
         }
     }
 
-    fn go_on(&mut self, next: Next) {
+    pub(crate) fn go_on(&mut self, next: Next) {
         match next {
             Next::Close => self.requests.push(Request::Close),
             Next::Open(path) => self.open(path),
@@ -90,9 +90,7 @@ impl App {
                 self.save_wishes();
                 self.retitle();
                 self.tell("Saved".to_owned(), false);
-                if let Some(next) = next {
-                    self.go_on(next);
-                }
+                self.keep_parts(next);
             }
             Err(e) => self.tell(format!("Could not save: {e}"), true),
         }

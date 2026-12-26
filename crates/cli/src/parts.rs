@@ -2,7 +2,8 @@ use crate::Outcome;
 use ecad_library::outside::Outside;
 use ecad_library::pack::{About, PackedLibrary};
 use ecad_library::search::{Query, Searchable};
-use ecad_library::{Libraries, Library, SymbolInfo};
+use ecad_library::{Libraries, Library, Places, SymbolInfo};
+use ecad_schematic::Design;
 use ecad_datasheet::make::Ready;
 use ecad_package::{Density, Form, PinTable, Symbol, match_pads};
 use ecad_parts::sheet::{self, Awaited};
@@ -26,11 +27,32 @@ pub fn run(what: &str, words: &[&str]) -> Outcome {
         "packages" => packages(),
         "packs" => packs(words),
         "share" => share(words),
+        "keep" => keep(words),
         _ => {
-            let all = "find, add, make, read, get, packages, packs and share";
+            let all = "find, add, make, read, get, packages, packs, share and keep";
             Err(format!("ecad parts can {all}, not {what}").into())
         }
     }
+}
+
+/// Copies the parts of a schematic that others may not have into the folder of its project.
+fn keep(words: &[&str]) -> Outcome {
+    let [schematic] = words else { return Err("say: ecad parts keep SCHEMATIC".into()) };
+    let design = Design::load(Path::new(schematic))?;
+    let kept = keep_with(&design, Path::new(schematic))?;
+    if kept.new.is_empty() && kept.notes.is_empty() {
+        println!("nothing new to keep");
+    }
+    Ok(if kept.notes.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
+/// The same for a schematic that is open, and tells what was done.
+pub fn keep_with(design: &Design, schematic: &Path) -> Result<ecad_parts::Kept, Box<dyn Error>> {
+    let places = Places::of_user(schematic.parent().unwrap_or(Path::new("")));
+    let kept = ecad_parts::keep(&places, &design.from_libraries(), true)?;
+    kept.new.iter().for_each(|n| println!("kept with the project: {n}"));
+    kept.notes.iter().for_each(|n| eprintln!("warning: {n}"));
+    Ok(kept)
 }
 
 /// Packs of parts outside of the program: which there are, and adding and removing them.

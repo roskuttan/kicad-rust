@@ -13,11 +13,13 @@
 //! ```
 
 mod found;
+mod keep;
 mod old;
 mod share;
 pub mod sheet;
 mod store;
 
 pub use found::{Found, LeftOut, Part};
+pub use keep::{Kept, keep};
 pub use share::Shared;
 pub use store::{Added, Same, Store};
