@@ -7,10 +7,11 @@
 - In the window: single tracks (W; V via, F bend, Shift W width, M or mouse drags) and pairs (B one line or both, Alt W only pairs), with the width that `ecad-advice` finds and its tips. Dragging one of several selected tracks drags all of them, and one line of a pair brings the other (B: only one).
 - Several at once in the window: G takes all beside it that go to the same part, Shift click adds or leaves out one, and W with several pads selected lays exactly those. As a command: `--together` or `--with U1.4,U1.5`.
 - As a command: `ecad track BOARD J1.1 U2.5` (`crates/cli/src/track.rs`), with points and vias on the way, and `ecad drag BOARD 120.5,80 by 0,2 --with 122,80` (`drag.rs`).
+- Parts that move take their tracks along, and others make way: in the window (M, R, F; T leaves the tracks) and as `ecad move BOARD U1 to 120.5,80`, see below.
 - Tracks and pairs that are wider than a pad get narrower there (`neck.rs`).
 - Length tuning has its own note: [length-tuning](length-tuning.md).
-- Next, in this order: parts that push tracks aside; BGA fanout.
-- Most votes in KiCad's tracker: thick tracks that enter pads smartly (#8027, done), several tracks side by side (#2186, done), dragging pairs (#2005, done), pushing while parts are placed or dragged (#5291, #4214), dragging several tracks (#15766, done), BGA fanout (#9568).
+- Next: BGA fanout.
+- Most votes in KiCad's tracker: thick tracks that enter pads smartly (#8027, done), several tracks side by side (#2186, done), dragging pairs (#2005, done), pushing while parts are placed or dragged (#5291, #4214, done), dragging several tracks (#15766, done), BGA fanout (#9568).
 - Not done: filling areas again after a track in the window; new teardrops after a drag; tracks that get narrower in the middle, such as between two pins; vias that are pushed out of the area of their net; tuning the length of a pair's line again after a drag.
 
 ## Pairs
@@ -60,6 +61,31 @@
 - Tracks with arcs are dragged by their corners, and rounded again after that (`bent.rs`). An arc that turns by a lot is stiff; what is on one can't be dragged together with others, and the window then moves it without the router.
 - A pushed via does not leave the pad that it sits in. KiCad pushes it out if it is not in the middle of the pad.
 - `crates/route/tests/drags.rs` drags random tracks of whole boards and checks the result; its header names the settings.
+
+## Parts that move
+- `Router::start_carry` takes hold of parts, `carry_to` puts them somewhere (moved, turned, on the other side), always seen from where they were at the start. So the way of the pointer does not matter, and back at the start all is as it was. `Carry` (`carry.rs`) does this:
+  1. What moves is put down locked: pads, vias in and near them that nothing else needs, tracks between two moved pads.
+  2. Tracks in the way are pushed aside. What can't be pushed is taken up and led anew (`mend.rs`).
+  3. The tracks of the part (`Strand`) are laid, the shortest first: by bending the old one, by pushing others, or by a search with vias that may take up others, which are then led anew too. If pushing makes others longer by more than `DETOUR`, the search is tried as well and the shorter outcome wins.
+  4. Each net is compared with the start, and what is not joined any more is joined (`join_lost`). Then ends and vias that lead nowhere are cut off (`tips.rs`).
+- What has no way is named, never left out silently: `open_ends`, and `clashes` for locked tracks and those of length patterns.
+- After the areas are filled anew, a pad may have lost an area that joined it. `ecad_connect::Network::lost` finds that by comparing with the board before, `rejoin` (`rejoin.rs`) lays tracks. The window does it with the filling (`filling.rs`), as a part of the same undo step.
+- Things that were too close before a move may stay so, but not get closer (`World::old_gap`).
+- In the window (`aside.rs`): 80 ms while the pointer moves, 1.5 s when it rests or the part is put down. If time ran out, up to 10 s more; Esc or a click takes what there is.
+- Trap: tracks of length patterns are locked for the router. They must be named as in the way, or they get shorted.
+- Trap: pads of net ties are known by their place on the board, so a moved one asks with its old place (`Item::pose`).
+- Trap: a search that starts at all of an old track prefers its end, as that is the nearest. The part of it that stays counts as length too (`Demand::rest`). Without that there are square corners.
+- Checked with `crates/route/tests/moves.rs` (its header names the settings) on 10 demo boards, random parts by up to 2 mm where the part itself has room, 1.5 s at most:
+
+| | fine | connection open | too close | not told |
+| --- | --- | --- | --- | --- |
+| moved | 181 of 200 | 18 | 2 | 2 |
+| and turned by 90° | 169 of 194 | 24 | 2 | 1 |
+| and on the other side | 182 of 200 | 18 | 1 | 0 |
+
+- Half of the moves take 1 to 29 ms, by the board; 9 in 10 under 10 ms to 1.5 s. What is left open is mostly dense: chips with 60 to 160 pads in full memory buses, where time runs out (100 pads: 106 open after 1.5 s, 22 after 15 s).
+- KiCad 11 checked 59 of these boards: nothing new is too close or touches, and it finds the same open connections.
+- Next here: fewer searches for big chips, such as leading a whole bus at once.
 
 ## The tool in the window
 - `crates/app/src/routing.rs` is the tool, `lane.rs` the router on its own thread, `advice.rs` asks `ecad-advice`, one job at a time. The lane keeps asks that are not answered, so nothing is lost if its thread has just ended; steps that are out of date are skipped; a frame waits up to 4 ms for the answer.
