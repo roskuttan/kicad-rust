@@ -182,6 +182,7 @@ commands! {
     Track "Lay a track" "W",
     Pair "Lay a differential pair" "Alt W",
     Lengths "Match the lengths of tracks" "L",
+    Fanout "Lead all pads of a chip out" "X",
     Outline "Draw the board's outline" "O",
     Zone "Fill an area with copper" "P",
     Line "Draw a line" "D",
@@ -264,7 +265,7 @@ impl Command {
         use Command::*;
         matches!(self, Lock | Keep | Front | Back | Copper | Default | OnFront | OnBack | Outline)
             || matches!(self, Zone | Line | Arc | Rectangle | Circle | Polygon | BoardText)
-            || matches!(self, Track | Pair | Lengths | Route | NextLoose | Loose | Make | Fill)
+            || matches!(self, Track | Pair | Lengths | Fanout | Route | NextLoose | Loose | Make | Fill)
             || matches!(self, Simulate | Live | Analyzer | Wanted)
     }
 
@@ -345,6 +346,7 @@ impl Command {
             Command::Text => Tool::Text,
             Command::Track => Tool::Track,
             Command::Lengths => Tool::Lengths,
+            Command::Fanout => Tool::Fanout,
             Command::Outline => Tool::Outline,
             Command::Zone => Tool::Zone,
             Command::Line => Tool::Line,
@@ -1008,7 +1010,7 @@ impl App {
             Command::Part | Command::Power | Command::Wire | Command::Bus => {}
             Command::Label | Command::Unused | Command::Text => {}
             Command::Outline | Command::Zone | Command::Line | Command::Arc => {}
-            Command::Track | Command::Pair | Command::Lengths => {}
+            Command::Track | Command::Pair | Command::Lengths | Command::Fanout => {}
             Command::Rectangle | Command::Circle | Command::Polygon | Command::BoardText => {}
             Command::Fit if self.in_space() => self.fit_space(),
             Command::Fit => {
@@ -1183,6 +1185,7 @@ impl App {
         self.look_for_loose();
         self.hear_router();
         self.hear_matcher();
+        self.hear_fanout();
         self.look_for_advice();
         self.hear_why();
         self.look_at_copper();
@@ -1587,6 +1590,7 @@ impl App {
             (_, Key::Letter('b')) if !self.on_schematic() => Command::Fill,
             (_, Key::Letter('b')) if mods.shift => Command::Blocks,
             (_, Key::Letter('b')) => Command::Bus,
+            (_, Key::Letter('x')) if !self.on_schematic() => Command::Fanout,
             (_, Key::Letter('x')) => Command::Unused,
             (_, Key::Delete | Key::Backspace) => Command::Delete,
             (_, Key::Letter('f')) if !mods.shift && self.has_selection() => Command::Swap,

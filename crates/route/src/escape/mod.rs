@@ -7,6 +7,8 @@ mod lattice;
 mod solve;
 mod words;
 
+pub use words::Trouble;
+
 use crate::chain::Chain;
 use crate::item::{Item, Kinds, Layers, Net};
 use crate::line::Line;
@@ -88,6 +90,8 @@ pub struct Escaped {
     pub usual: (Nm, (Nm, Nm)),
     /// The diameter of the largest via that has room beside the pads.
     pub room: Nm,
+    /// The narrowest track and the smallest via that rules allow, for most nets.
+    pub least: (Nm, (Nm, Nm)),
     /// Where tracks may run.
     pub layers: Vec<Layer>,
     /// The width of most tracks on the layer of the pads, and on the others.
@@ -172,7 +176,7 @@ impl Router<'_> {
         let chip = Chip::new(self, balls, wish);
         out.layers = chip.layers.iter().filter_map(|&l| self.layers.layer(l)).collect();
         (out.widths, out.via, out.pitch) = (chip.widths, chip.via, chip.pitch);
-        (out.usual, out.room) = (chip.usual, chip.room);
+        (out.usual, out.room, out.least) = (chip.usual, chip.room, chip.least);
         let mut solver = Solver::new(chip.field(self), &chip.jobs);
         solver.run(until);
         let node = self.lay(&chip, &mut solver);

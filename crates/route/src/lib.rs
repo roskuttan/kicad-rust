@@ -62,7 +62,7 @@ mod world;
 pub use carry::Pose;
 pub use changes::{Added, Changes, Copper};
 pub use dir::CornerMode;
-pub use escape::{Escape, Escaped, Fate, Idea, What, Why, ideas};
+pub use escape::{Escape, Escaped, Fate, Idea, Trouble, What, Why, ideas};
 pub use pick::{Grid, Pointer, Spot};
 pub use places::Place;
 pub use rejoin::{Rejoined, rejoin, torn};

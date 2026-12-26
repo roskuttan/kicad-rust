@@ -450,6 +450,7 @@ fn film(command: Command, turn: &str) -> Option<Film> {
         }
         Command::Track => (4.5, "Click a pad, then where it goes. V changes sides.", track),
         Command::Lengths => (3.4, "Drag along a track to make it longer.", lengths),
+        Command::Fanout => (3.6, "Click a chip. Each pad gets its own way out.", ways_out),
         Command::Outline => (3.0, "Pull it open, or type its size.", outline),
         Command::Zone => (3.0, "Enter fills the board with copper, or click corners.", zone),
         Command::Line => (4.2, "Click each corner, double click to end.", lines),
@@ -539,6 +540,44 @@ fn lengths(s: &mut Stage) {
     s.line(&[[-4.0, 76.0], [140.0, 76.0]], 2.6, front.mix(theme::GROUND, 0.45));
     s.line(&[[-4.0, 20.0], [140.0, 20.0]], 2.6, front.mix(theme::GROUND, 0.45));
     s.hand(&way, &[0.8]);
+}
+
+/// A chip with rows of pads. The outer ones leave on the front, those behind them go through a via
+/// and leave on the back.
+fn ways_out(s: &mut Stage) {
+    let (front, back) = (layer(Layer::F_CU), layer(Layer::B_CU));
+    let middle = [68.0, 48.0];
+    let way = [(0.1, [112.0, 84.0]), (0.9, middle), (3.6, middle)];
+    let grown = s.since(1.1, 1.4);
+    let pitch = 13.0;
+    let place = |x: i32, y: i32| [middle[0] + (x as f32 + 0.5) * pitch, middle[1] + (y as f32 + 0.5) * pitch];
+    let far = |from: At, to: At, by: f32| [from[0] + (to[0] - from[0]) * by, from[1] + (to[1] - from[1]) * by];
+    let outward = |v: i32| if v < 0 { -1.0 } else { 1.0 };
+    for x in -2..2i32 {
+        for y in -2..2i32 {
+            let p = place(x, y);
+            let is_inner = [x, y].iter().all(|v| (-1..1).contains(v));
+            let is_side = !(-1..1).contains(&x);
+            if is_inner {
+                // First to its via, then on below the others.
+                let via = [p[0] + outward(x) * pitch / 2.0, p[1] + outward(y) * pitch / 2.0];
+                let end = [via[0] + outward(x) * 40.0, via[1]];
+                if grown > 0.5 {
+                    s.line(&[via, far(via, end, (grown - 0.5) * 2.0)], 2.6, back);
+                }
+                s.line(&[p, far(p, via, (grown * 2.0).min(1.0))], 2.6, front);
+                if grown > 0.45 {
+                    s.dot(via, 3.4, theme::TEXT.mix(theme::GROUND, 0.25));
+                    s.dot(via, 1.5, theme::GROUND);
+                }
+            } else {
+                let end = if is_side { [p[0] + outward(x) * 27.0, p[1]] } else { [p[0], p[1] + outward(y) * 21.0] };
+                s.line(&[p, far(p, end, grown)], 2.6, front);
+            }
+            s.dot(p, 3.6, front.mix(theme::TEXT, 0.35));
+        }
+    }
+    s.hand(&way, &[1.0]);
 }
 
 /// The corners of a rectangle that is pulled from one to the other.

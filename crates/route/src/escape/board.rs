@@ -41,6 +41,8 @@ pub struct Chip {
     pub usual: (Nm, (Nm, Nm)),
     /// The diameter of the largest via that has room beside the pads.
     pub room: Nm,
+    /// The narrowest track and the smallest via that rules allow, for most nets.
+    pub least: (Nm, (Nm, Nm)),
 }
 
 /// From one pad to the nearest other one, as it usually is.
@@ -125,6 +127,12 @@ impl Chip {
         let times = |v: &(Nm, (Nm, Nm))| of_class.iter().filter(|o| *o == v).count();
         let usual_sizes = of_class.iter().max_by_key(|v| times(v)).copied().unwrap_or_default();
         router.wish = old_wish;
+        let least = {
+            let of = |n: Net| balls.iter().filter(|b| b.net == n).count();
+            let ball = balls.iter().max_by_key(|b| if code(b.net) == 0 { 0 } else { of(b.net) }).unwrap_or(&balls[0]);
+            let via = router.vias_down_from(ball, usual_sizes.1).last().copied().unwrap_or(usual_sizes.1);
+            (router.world.rules.least_width(ball.net, ball.at, layer), via)
+        };
         let two = |all: &Vec<Net>| [all[0], all.get(1).copied().unwrap_or(all[0])];
         let gaps = router.gaps(&kinds, &nets.iter().map(two).collect::<Vec<_>>(), at[0], layer);
         let (kinds, gaps, nets) = joined(kinds, gaps, nets, &mut kind_of);
@@ -178,6 +186,7 @@ impl Chip {
             vias_in_pads: wish.vias_in_pads,
             usual: usual_sizes,
             room: room_beside(&room, gap),
+            least,
         };
         chip.add_jobs(router, &kind_of, &of_parts);
         chip

@@ -35,8 +35,9 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
     println!("{}: {}", names.join(", "), out.headline());
     out.says(&board).iter().for_each(|line| println!("  {line}"));
     let troubles = out.troubles(&board);
-    for (why, open) in &troubles {
-        println!("  no way out for {}, as {why}:\n    {}", open.len(), open.join(", "));
+    for t in &troubles {
+        let names: Vec<&str> = t.pads.iter().map(|p| &*p.1).collect();
+        println!("  no way out for {}, as {}:\n    {}", names.len(), t.why, names.join(", "));
     }
     if !troubles.is_empty() {
         let found = ideas(new, &pads, &options.wish, out.open().count(), PATIENCE);

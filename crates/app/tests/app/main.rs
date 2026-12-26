@@ -13,6 +13,7 @@ mod checks;
 mod clashes;
 mod clip;
 mod drawing;
+mod fanout;
 mod filling;
 mod film;
 mod guide;

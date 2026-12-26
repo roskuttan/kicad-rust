@@ -16,6 +16,14 @@ fn several(n: usize, one: &str, more: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { more })
 }
 
+/// Pads that stay open for the same reason.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Trouble {
+    pub why: String,
+    /// With their numbers and nets, for people.
+    pub pads: Vec<(Place, String)>,
+}
+
 impl Escaped {
     /// How many pads have a way now, of how many that needed one.
     pub fn count(&self) -> [usize; 2] {
@@ -104,6 +112,14 @@ impl Escaped {
                 out.push(line);
             }
         }
+        let (width, via) = self.least;
+        if self.widths.iter().any(|&w| w < width) {
+            out.push(format!("the rules ask for tracks of {} mm at least", format_mm(width)));
+        }
+        if self.vias > 0 && (self.via.0 < via.0 || self.via.1 < via.1) {
+            let (d, h) = (format_mm(via.0), format_mm(via.1));
+            out.push(format!("the rules ask for vias of {d} mm with a hole of {h} mm at least"));
+        }
         let count = |fate: Fate| self.pads.iter().filter(|p| p.1 == fate).count();
         let (before, alone) = (count(Fate::Before), count(Fate::Alone));
         if before > 0 {
@@ -116,13 +132,13 @@ impl Escaped {
     }
 
     /// Each pad that stays open with its net, together with those that have the same reason.
-    pub fn troubles(&self, board: &Board) -> Vec<(String, Vec<String>)> {
-        let mut by_reason: BTreeMap<u8, (String, Vec<String>)> = BTreeMap::new();
+    pub fn troubles(&self, board: &Board) -> Vec<Trouble> {
+        let mut by_reason: BTreeMap<u8, Trouble> = BTreeMap::new();
         for (place, why) in self.open() {
             let Some(pad) = pad_of(board, place) else { continue };
             let net = board.nets.get(pad.net.0 as usize).map_or("", |n| n.as_str());
-            let entry = by_reason.entry(why as u8).or_insert_with(|| (self.reason(why), Vec::new()));
-            entry.1.push(format!("{} ({net})", pad.number));
+            let new = || Trouble { why: self.reason(why), pads: Vec::new() };
+            by_reason.entry(why as u8).or_insert_with(new).pads.push((place, format!("{} ({net})", pad.number)));
         }
         by_reason.into_values().collect()
     }
