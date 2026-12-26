@@ -1142,6 +1142,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-pads"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-import",
+ "ecad-poly",
+ "ecad-project",
+ "ecad-schematic",
+ "ecad-text",
+]
+
+[[package]]
 name = "ecad-paper"
 version = "0.1.0"
 dependencies = [
