@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// How many things are too close to each other, other than to filled areas.
-fn too_close(board: &Board) -> usize {
+fn too_close(board: &Board) -> Vec<String> {
     let close = [
         Kind::Clearance,
         Kind::ShortingItems,
@@ -20,8 +20,9 @@ fn too_close(board: &Board) -> usize {
         Kind::TrackWidth,
     ];
     let found = ecad_drc::check(board.clone(), true).findings;
-    let is_fill = |f: &ecad_drc::Finding<Kind>| f.items.iter().any(|i| i.name.contains("one"));
-    found.iter().filter(|f| close.contains(&f.kind) && !is_fill(f)).count()
+    let is_fill = |f: &ecad_drc::Finding<Kind>| f.items.iter().any(|i| i.name.contains("one") || i.name.contains("eardrop"));
+    let bad = found.iter().filter(|f| close.contains(&f.kind) && !is_fill(f));
+    bad.map(|f| format!("{} at {:?}: {:?}", f.message, f.at, f.items)).collect()
 }
 
 /// Pads of two parts that belong to the same nets, by the parts and the layer. In each, the pads
@@ -152,14 +153,19 @@ fn lays_groups_where_some_were() {
             after.edit("Route", |e| changes.apply(e)).unwrap();
             if let Some(dir) = &save {
                 let name = std::path::Path::new(file).file_stem().unwrap().to_string_lossy();
-                let text = after.doc.write(Default::default());
-                std::fs::write(format!("{dir}/{name}-{number}.kicad_pcb"), text).unwrap();
+                for (when, board) in [("before", &board), ("after", &after)] {
+                    let text = board.doc.write(Default::default());
+                    std::fs::write(format!("{dir}/{name}-{number}-{when}.kicad_pcb"), text).unwrap();
+                }
             }
             if checks {
                 let (before, after) = (too_close(&board), too_close(&after));
-                if after > before {
+                if after.len() > before.len() {
                     worse += 1;
-                    println!("  {what}: {before} places too close, then {after}");
+                    println!("  {what}: {} places too close, then {}", before.len(), after.len());
+                    for new in after.iter().filter(|a| !before.contains(a)).take(3) {
+                        println!("    {new}");
+                    }
                 }
             }
             let is_new = |net| changes.added.iter().any(|a| matches!(&a.copper, Copper::Track(t) if t.net == net));

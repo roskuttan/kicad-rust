@@ -450,7 +450,7 @@ impl Way<'_> {
         }
         match goal {
             Goal::Things(all) if starts.is_empty() => {
-                out.whole = self.singly(all);
+                out.whole = self.straight(all).or_else(|| self.singly(all));
                 return out;
             }
             _ if starts.is_empty() => return out,
@@ -462,6 +462,8 @@ impl Way<'_> {
                     Some(whole) => whole.target = Some(all.iter().map(|e| e.1).collect()),
                     None => out.whole = self.singly(all),
                 }
+                let straight = self.straight(all);
+                out.whole = straight.into_iter().chain(out.whole).min_by_key(Trace::length);
             }
             Goal::Vias => {
                 let mut orders: Vec<&[usize]> = starts.iter().map(|e| &e.fan.order[..]).collect();
@@ -476,6 +478,27 @@ impl Way<'_> {
             }
         }
         out
+    }
+
+    /// The ways to things there with one corner at most, if none is in the way of another. Between
+    /// two rows that are alike this is better than lanes that are closer together.
+    fn straight(&self, all: &[(End, ItemId)]) -> Option<Trace> {
+        let bus = self.bus;
+        let trace = |diagonal: bool| {
+            let way = |(a, b): (&End, &(End, ItemId))| {
+                Dir::NONE.trace(a.at, b.0.at, diagonal, bus.settings.corners)
+            };
+            let chains: Vec<Chain> = bus.from.iter().zip(all).map(way).collect();
+            // A track goes on from its end without a sharp corner.
+            let goes_on = |(a, c): (&End, &Chain)| {
+                let first = c.points().first().zip(c.points().get(1)).map(|(&p, &q)| Dir::between(p, q));
+                a.dir == Dir::NONE || [a.dir, a.dir.left(), a.dir.right()].map(Some).contains(&first)
+            };
+            let is_good = bus.from.iter().zip(&chains).all(goes_on) && self.is_sound(&chains);
+            let target = Some(all.iter().map(|e| e.1).collect());
+            is_good.then_some(Trace { chains, vias: None, target })
+        };
+        [false, true].into_iter().filter_map(trace).min_by_key(Trace::length)
     }
 
     /// The ways of all lines to things there, each for itself.

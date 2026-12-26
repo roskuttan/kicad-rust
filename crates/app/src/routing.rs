@@ -9,7 +9,7 @@ use crate::drawing::Drawing;
 use crate::guide_view::color_of;
 use crate::icons::Icon;
 use crate::input::Key;
-use crate::lane::{Answer, Ask, How, Laid, LaidLine, Lane, Lines};
+use crate::lane::{Answer, Ask, How, Kind, Laid, LaidLine, Lane, Lines};
 use crate::matching::Matching;
 use crate::theme;
 use crate::ui::{Area, Side, text};
@@ -19,6 +19,7 @@ use ecad_geom::{Nm, Pt, pt};
 use ecad_route::{Changes, Grid, Mode, Place, Pointer, Refusal, Settings, Wish};
 use ecad_rules::Item;
 use ecad_scene::{Scene, Source, Surface};
+use std::collections::HashSet;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
@@ -104,8 +105,12 @@ pub(crate) struct Laying {
     spot: Option<(Pt, bool)>,
     /// What the pointer is on.
     on: Option<Place>,
-    /// Where the second line of a pair would start.
-    second: Option<Pt>,
+    /// Where the other lines would start that are laid together with this one.
+    others: Vec<Pt>,
+    /// What a click would start.
+    kind: Kind,
+    /// How many tracks go the same way from here, with this one.
+    alike: usize,
     width: Nm,
     gap: Nm,
     via: (Nm, Nm),
@@ -130,7 +135,9 @@ impl Laying {
             pressed: [0.0; 2],
             spot: None,
             on: None,
-            second: None,
+            others: Vec::new(),
+            kind: Kind::One,
+            alike: 0,
             width: 0,
             gap: 0,
             via: (0, 0),
@@ -150,17 +157,19 @@ impl Laying {
         *self = Laying { width, gap, via, only_pairs, ..new };
     }
 
-    /// The nets of a pair that is being laid.
-    fn pair(&self) -> Option<[NetId; 2]> {
-        match &self.laid.as_ref()?.lines[..] {
-            [p, n] => Some([p.net, n.net]),
-            _ => None,
-        }
+    /// What is being laid, or would be from here.
+    fn kind(&self) -> Kind {
+        self.laid.as_ref().map_or(self.kind, |l| l.kind)
     }
 
     /// Whether a pair is being laid, or would be from here.
     pub fn takes_pair(&self) -> bool {
-        if self.laid.is_some() { self.pair().is_some() } else { self.second.is_some() }
+        self.kind() == Kind::Pair
+    }
+
+    /// How many lines are being laid, or would be from here.
+    fn count(&self) -> usize {
+        self.laid.as_ref().map_or(self.others.len(), |l| l.lines.len())
     }
 
     /// Whether the router still has something to do.
@@ -189,6 +198,8 @@ fn why_not(why: Refusal) -> String {
             "Start at one half of a pair: nets with the same name but for + and -, or P and N, at the end"
         }
         Refusal::NoOtherHalf => "The other net of the pair has nothing to connect here",
+        Refusal::NothingBeside => "Nothing beside it goes to the same part",
+        Refusal::OnOtherLayers => "These tracks start on different layers. Take only those of one",
     };
     words.to_owned()
 }
@@ -253,6 +264,7 @@ impl App {
         }
         let Some(doc) = &self.doc else { return };
         let goal = doc.shown_ends();
+        let several = self.starts_of_selection();
         let before = doc.active;
         let side = if self.camera.flipped() { Layer::B_CU } else { Layer::F_CU };
         let layer = match doc.active {
@@ -266,6 +278,24 @@ impl App {
         let laying = Laying { only_pairs, ..Laying::new(layer, before, wish, lines) };
         self.drawing = Some(Drawing::laying(laying));
         self.show_track_layer();
+        if several.len() > 1 {
+            // Those that were selected, from where they are to the pointer.
+            let first = self.place_at(several[0]);
+            let any = Pointer {
+                at: first.unwrap_or_default(),
+                reach: 0,
+                grid: None,
+                snaps: true,
+                layer,
+                shown: LayerSet::ALL_COPPER,
+            };
+            let at = aim.and_then(|(p, _)| self.aim(p)).unwrap_or(any);
+            self.route(Ask::Several(several, at));
+            if let Some(t) = self.laying_mut() {
+                t.is_on = true;
+            }
+            return;
+        }
         let Some(goal) = goal else {
             // By key, it starts at once if the pointer is on something.
             if let Some((p, _)) = aim
@@ -289,6 +319,37 @@ impl App {
         self.route(Ask::Start(any));
         if let Some((p, _)) = aim {
             self.track_to(p);
+        }
+    }
+
+    /// The pads and vias that are selected, one of each net, if there is nothing else among them.
+    fn starts_of_selection(&self) -> Vec<Place> {
+        let Some(doc) = &self.doc else { return Vec::new() };
+        let place = |t: &Target| match *t {
+            Target::Item(i) => match doc.item(i).source {
+                Source::Pad { footprint, pad } => Some(Place::Pad(footprint, pad)),
+                Source::Via(n) => Some(Place::Via(n)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let all: Option<Vec<Place>> = doc.selection.iter().map(place).collect();
+        // One of each net is enough, and one alone is no group.
+        let mut nets = HashSet::new();
+        let is_new = |p: &Place| match p.on(&doc.board) {
+            Item::Pad(_, p) => nets.insert(p.net),
+            Item::Via(v) => nets.insert(v.net),
+            _ => false,
+        };
+        all.unwrap_or_default().into_iter().filter(is_new).collect()
+    }
+
+    /// The middle of a pad or via.
+    fn place_at(&self, place: Place) -> Option<Pt> {
+        match place.on(&self.doc.as_ref()?.board) {
+            Item::Pad(_, p) => Some(p.position),
+            Item::Via(v) => Some(v.position),
+            _ => None,
         }
     }
 
@@ -397,8 +458,13 @@ impl App {
         });
         let double = before.is_some();
         self.last_click = (!double).then_some((self.now, p));
+        let adds = self.ui.input.mods.shift && !self.is_dragging_copper();
         let Some(d) = &mut self.drawing else { return };
         let Some(t) = &mut d.laying else { return };
+        if adds && !t.is_on {
+            self.last_click = None;
+            return self.route(Ask::Also(at));
+        }
         d.held = true;
         t.pressed = p;
         t.at = Some(at);
@@ -424,13 +490,22 @@ impl App {
         let (shift, alt) = (self.ui.input.mods.shift, self.ui.input.mods.alt);
         let drags = self.is_dragging_copper();
         let Some(t) = self.laying_mut() else { return false };
+        let is_all = t.lines == Lines::All;
         let ask = match key {
             Key::Letter(_) if alt => return false,
             Key::Letter('b') => {
-                let has_line = !drags && (t.laid.is_some() || t.second.is_some());
+                if !drags && t.kind() == Kind::Several {
+                    self.lay_lines(Lines::One, false);
+                    return true;
+                }
                 let is_pair = t.takes_pair();
+                let has_line = !drags && (t.laid.is_some() || is_pair);
                 let before = if has_line { is_pair } else { self.habits.ways.pairs };
                 self.use_pairs(!before);
+                return true;
+            }
+            Key::Letter('g') if !drags && !shift => {
+                self.take_alike(!is_all);
                 return true;
             }
             Key::Escape if t.is_on && !drags => {
@@ -523,7 +598,8 @@ impl App {
         self.changed.hidden |= hidden != t.hidden;
         self.changed.selection |= a.laid.is_some() || t.laid.is_some();
         self.changed.hover |= a.laid.is_some() || t.laid.is_some();
-        (t.spot, t.on, t.second, t.hidden) = (a.spot, a.on, a.second, hidden);
+        (t.spot, t.on, t.hidden) = (a.spot, a.on, hidden);
+        (t.others, t.kind, t.alike) = (a.others, a.kind, a.alike);
         (t.width, t.gap, t.via) = (a.width, a.gap, a.via);
         t.laid = a.laid;
         if !t.is_due() {
@@ -532,7 +608,8 @@ impl App {
         if a.refusal.is_some() && !t.only_pairs {
             // The router goes on as before.
             t.lines = match &t.laid {
-                Some(l) if l.lines.len() == 2 => Lines::Both,
+                Some(l) if l.kind == Kind::Several => Lines::All,
+                Some(l) if l.kind == Kind::Pair => Lines::Both,
                 Some(_) => Lines::One,
                 None => self.habits.ways.lines(),
             };
@@ -560,11 +637,16 @@ impl App {
     fn put_track(&mut self, changes: &Changes) {
         let drags = self.is_dragging_copper();
         let lines = self.habits.ways.lines();
-        if let Some(t) = self.laying_mut().filter(|t| !t.only_pairs) {
+        if let Some(t) = self.laying_mut().filter(|t| !t.only_pairs && t.lines != Lines::All) {
             t.lines = lines;
         }
         let before = self.laying_mut().and_then(|t| t.lane.take());
-        let label = if drags { "Drag a track" } else { "Lay a track" };
+        let is_several = self.laying().is_some_and(|t| t.kind() == Kind::Several);
+        let label = match (drags, is_several) {
+            (true, _) => "Drag a track",
+            (false, true) => "Lay several tracks",
+            (false, false) => "Lay a track",
+        };
         // This also puts the tool away if it was only there to drag something.
         self.change(label, |e| {
             changes.apply(e)?;
@@ -664,8 +746,14 @@ impl App {
         let usual = self.habits.ways.lines();
         let Some(t) = self.laying_mut() else { return };
         t.only_pairs = only_pairs;
-        t.lines = if t.is_on || only_pairs { lines } else { usual };
+        let stays = t.is_on || only_pairs || lines == Lines::All;
+        t.lines = if stays { lines } else { usual };
         self.use_ways();
+    }
+
+    /// Lays all tracks at once that start side by side and go to the same part, or only one.
+    pub(crate) fn take_alike(&mut self, all: bool) {
+        self.lay_lines(if all { Lines::All } else { self.habits.ways.lines() }, false);
     }
 
     /// The net and layer of the track, or of what one could start at now, and what it starts at.
@@ -720,7 +808,7 @@ impl App {
         let marks = self.marks_of(self.track_tips().iter().map(|t| (t, false)));
         self.mark(marks);
         let Some(t) = self.laying() else { return };
-        let spots = t.spot.into_iter().chain(t.second.map(|at| (at, true)));
+        let spots = t.spot.into_iter().chain(t.others.iter().map(|&at| (at, true)));
         let k = self.ui.scale as f64;
         for (at, caught) in spots.collect::<Vec<_>>() {
             let [x, y] = self.camera.to_screen([at.x as f64, at.y as f64]);
@@ -748,7 +836,7 @@ impl App {
             Mode::WalkAround => "Goes around others   ",
             Mode::MarkObstacles => "",
         };
-        let is_pair = t.takes_pair();
+        let (is_pair, kind, count) = (t.takes_pair(), t.kind(), t.count());
         Some(match &t.laid {
             Some(l) if l.is_drag && !l.is_ok => {
                 format!("{name}Too close here, it would go back   Esc cancels")
@@ -762,13 +850,20 @@ impl App {
                 format!("{name}{others}{lines}Esc cancels")
             }
             Some(l) if l.places_via && !l.has_room => {
-                let what = if is_pair { "both vias" } else { "the via" };
+                let what = match kind {
+                    Kind::One => "the via".to_owned(),
+                    Kind::Pair => "both vias".to_owned(),
+                    Kind::Several => format!("{count} vias"),
+                };
                 format!("{name}No room for {what} here, point somewhere else   V none")
             }
+            Some(l) if !l.is_ok && kind == Kind::Several => format!(
+                "{name}No room for all {count} here   Shift W narrower   V vias   G only one"
+            ),
             Some(l) if !l.is_ok => {
                 format!("{name}No room for both lines here   Shift W narrower   B one line")
             }
-            Some(l) if l.places_via && is_pair => {
+            Some(l) if l.places_via && kind != Kind::One => {
                 format!("{name}Click puts the vias down, V takes them away")
             }
             Some(l) if l.places_via => {
@@ -777,6 +872,9 @@ impl App {
             Some(_) if is_pair => format!(
                 "{name}Click sets a corner, double click ends   V vias   F other bend   B one line"
             ),
+            Some(_) if kind == Kind::Several => format!(
+                "{name}Click sets a corner, double click ends   V vias   W wider   G only one"
+            ),
             Some(_) => format!(
                 "{name}Click sets a corner, double click ends   V via   F other bend   W wider"
             ),
@@ -784,6 +882,12 @@ impl App {
             None => {
                 let layer = doc.layer_name(t.layer);
                 match (is_pair, t.only_pairs) {
+                    _ if kind == Kind::Several => format!(
+                        "{count} tracks   Click lays them side by side, Shift click takes one more or less   On {layer}"
+                    ),
+                    (false, false) if t.alike > 1 => format!(
+                        "Track   Click starts it, G takes all {} that go the same way   On {layer}", t.alike
+                    ),
                     (true, true) => format!("Pair   Click lays both lines   On {layer}"),
                     (true, false) => {
                         format!("Pair   Click lays both lines, B only one   On {layer}")
@@ -816,14 +920,16 @@ impl App {
     /// What the track is like and what can be chosen, at the side.
     pub(crate) fn track_panel(&mut self, area: Area) {
         let (Some(t), Some(doc)) = (self.laying(), &self.doc) else { return };
-        let is_pair = t.takes_pair();
+        let (kind, count) = (t.kind(), t.count());
+        let alike = t.alike.max(if kind == Kind::Several { count } else { 0 });
         let lengths = t.laid.iter().flat_map(|l| &l.lines).map(|l| l.length);
         let (length, shorter) = (lengths.clone().reduce(f64::max), lengths.reduce(f64::min));
-        let apart = length.zip(shorter).filter(|_| is_pair).map(|(a, b)| a - b);
-        let title = match (&t.laid, is_pair) {
+        let apart = length.zip(shorter).filter(|_| kind != Kind::One).map(|(a, b)| a - b);
+        let title = match (&t.laid, kind) {
             (Some(_), _) => self.laid_name().unwrap_or("No net".to_owned()),
-            (None, true) => "New pair".to_owned(),
-            (None, false) => "New track".to_owned(),
+            (None, Kind::Pair) => "New pair".to_owned(),
+            (None, Kind::Several) => "New tracks".to_owned(),
+            (None, Kind::One) => "New track".to_owned(),
         };
         let unit = self.unit;
         let layer = doc.layer_name(t.layer).to_owned();
@@ -839,9 +945,13 @@ impl App {
         let needs = needs.map(|n| (n.width, n.sizing.reason.says(|l| doc.layer_name(l))));
         let mut rest = area;
         let head = rest.cut_top(62.0).inset(theme::PADDING, 0.0);
-        let kind = Area { y: head.y + 10.0, h: 18.0, ..head };
-        let word = if is_pair { "Pair" } else { "Track" };
-        self.ui.text(kind, Side::Left, word, text(theme::SMALL, theme::QUIET));
+        let place = Area { y: head.y + 10.0, h: 18.0, ..head };
+        let word = match kind {
+            Kind::One => "Track".to_owned(),
+            Kind::Pair => "Pair".to_owned(),
+            Kind::Several => format!("{count} tracks side by side"),
+        };
+        self.ui.text(place, Side::Left, &word, text(theme::SMALL, theme::QUIET));
         let name = Area { y: head.y + 29.0, h: 22.0, w: head.w - 28.0, ..head };
         self.ui.text(name, Side::Left, &title, text(theme::TITLE, theme::TEXT).semibold());
         let close = Area::new(area.right() - 36.0, area.y + 8.0, 28.0, 28.0);
@@ -863,7 +973,7 @@ impl App {
         let mut resize = None;
         let sizes = [
             Some(("Width", size(width), ways.wish.width.is_some())),
-            is_pair.then(|| ("Gap", size(gap), ways.wish.gap.is_some())),
+            (kind != Kind::One).then(|| ("Gap", size(gap), ways.wish.gap.is_some())),
             Some(("Via", via, ways.wish.via.is_some())),
         ];
         for (label, value, is_chosen) in sizes.into_iter().flatten() {
@@ -928,6 +1038,18 @@ impl App {
                 let place = row.cut_left(w).inset(2.0, 0.0);
                 if self.ui.button(label, place, label, ways.pairs == both) && ways.pairs != both {
                     self.use_pairs(both);
+                }
+            }
+        }
+        if alike > 1 && !self.laying().is_some_and(|t| t.only_pairs) {
+            self.ui.text(caption(&mut rest), Side::Left, "Beside it, to the same part", quiet);
+            let mut row = rest.cut_top(theme::BUTTON).inset(theme::PADDING - 2.0, 0.0);
+            let w = row.w / 2.0;
+            let is_all = kind == Kind::Several;
+            for (all, label) in [(true, format!("Lay all {alike}")), (false, "Lay only one".to_owned())] {
+                let place = row.cut_left(w).inset(2.0, 0.0);
+                if self.ui.button(&label, place, &label, is_all == all) && is_all != all {
+                    self.take_alike(all);
                 }
             }
         }
