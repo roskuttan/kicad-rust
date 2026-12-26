@@ -27,6 +27,8 @@ const ON_LINE: f64 = 20.0;
 /// Under another part it cannot be read, and beside it, it seems to be that part's name.
 const ON_PART: f64 = 6.0;
 const OFF_BOARD: f64 = 60.0;
+/// Where people take it for the name of another part.
+const MISTAKEN: f64 = 8.0;
 /// What only touching costs, as if so many square millimetres lay on each other: a check finds that too.
 const TOUCH: f64 = 0.1;
 
@@ -40,6 +42,54 @@ pub struct Label {
     pub turn: Angle,
 }
 
+/// The letters of a reference such as `C5` or `U3A`, or nothing if a text is not one.
+pub fn letters(text: &str) -> Option<&str> {
+    let (letters, number) = text.split_at(text.find(|c: char| c.is_ascii_digit())?);
+    let digits = number.trim_end_matches(|c: char| c.is_ascii_uppercase());
+    let is_name = (1..=4).contains(&letters.len()) && letters.bytes().all(|b| b.is_ascii_uppercase());
+    (is_name && number.len() <= digits.len() + 1 && digits.bytes().all(|b| b.is_ascii_digit())).then_some(letters)
+}
+
+/// How far apart two boxes are, in millimetres. Nothing if they touch.
+pub fn gap(a: &Rect, b: &Rect) -> f64 {
+    let out = |lies: i32| f64::from(lies.max(0)) / f64::from(MM);
+    let x = out(a.min.x - b.max.x).max(out(b.min.x - a.max.x));
+    let y = out(a.min.y - b.max.y).max(out(b.min.y - a.max.y));
+    x.hypot(y)
+}
+
+/// The pads of a part and what is drawn of its body, on the front and on the back.
+pub fn body(f: &Footprint) -> [Rect; 2] {
+    let mut out = [Rect::EMPTY; 2];
+    for p in &f.pads {
+        for (side, layer) in [Layer::F_CU, Layer::B_CU].into_iter().enumerate() {
+            if p.layers.contains(layer) {
+                let copper = pad_copper(p, p.stack.on(layer), MAX_ERROR);
+                out[side] = copper.iter().fold(out[side], |a, s| a.union(s.bounds()));
+            }
+        }
+    }
+    let side = usize::from(f.side == Layer::B_CU);
+    for s in f.shapes.iter().filter(|s| [Layer::F_FAB, Layer::B_FAB].iter().any(|&l| s.layers.contains(l))) {
+        out[side] = drawing(&s.geometry, 0, false, MAX_ERROR).iter().fold(out[side], |a, s| a.union(s.bounds()));
+    }
+    out
+}
+
+/// A name this near to its part belongs to it in any case.
+const NEAR: f64 = 0.8;
+/// And one this near to another part seems to belong to that one, if its own is so many times as far.
+const BESIDE: f64 = 0.6;
+const TIMES: f64 = 2.5;
+
+/// Whether people take a name for that of another part than its own. That can only be one whose name has
+/// the same letters: nobody takes a "C5" for the name of a chip.
+pub fn seems_of(name: &Rect, own: &Rect, other: &Rect) -> bool {
+    let far = if own.is_empty() { f64::INFINITY } else { gap(name, own) };
+    let near = gap(name, other);
+    far > NEAR && near <= BESIDE && far >= TIMES * near.max(0.1)
+}
+
 struct Name {
     text: NodeId,
     from: Pt,
@@ -49,6 +99,9 @@ struct Name {
     boxes: [Rect; 2],
     /// The room of its own part.
     own: Rect,
+    /// The pads and body of its part alone, and those of parts near it whose names look alike.
+    body: Rect,
+    alike: Vec<Rect>,
     /// What it should keep off, and what that costs.
     near: Vec<(Rect, f64)>,
     place: (Pt, usize),
@@ -139,9 +192,10 @@ pub fn labels(board: &Board, of: &HashSet<NodeId>) -> Vec<Label> {
         }
     }
 
+    let bodies: Vec<(Option<&str>, [Rect; 2])> = board.footprints.iter().map(|f| (letters(f.reference()), body(f))).collect();
     let mut names: Vec<Name> = Vec::new();
-    let movable = board.footprints.iter().zip(rooms).filter(|(f, r)| of.contains(&f.node) && !r.is_empty());
-    for (f, own, t) in movable.flat_map(|(f, r)| names_of(f).map(move |t| (f, r, t))) {
+    let movable = board.footprints.iter().zip(rooms).enumerate().filter(|(_, (f, r))| of.contains(&f.node) && !r.is_empty());
+    for (i, f, own, t) in movable.flat_map(|(i, (f, r))| names_of(f).map(move |t| (i, f, r, t))) {
         let is_back = t.layer == Layer::B_SILK;
         let box_at = |angle: f64| {
             let t = Text { position: pt(0, 0), angle: Angle(angle), ..t.clone() };
@@ -156,9 +210,13 @@ pub fn labels(board: &Board, of: &HashSet<NodeId>) -> Vec<Label> {
         let near = things[usize::from(is_back)].iter().filter(|t| t.1.touches(&reach));
         // Over the body of its own part is not nice, but better than nowhere.
         let near = near.map(|&(node, r, cost)| (r, if node == f.node && cost == ON_PART { 1.5 } else { cost })).collect();
+        let (like, side) = (bodies[i].0, usize::from(is_back));
+        let others = bodies.iter().enumerate().filter(|(j, b)| *j != i && like.is_some() && b.0 == like);
+        let alike = others.map(|(_, b)| b.1[side]).filter(|b| !b.is_empty() && b.touches(&reach)).collect();
+        let body = bodies[i].1[side];
         // As it stands now, straightened.
         let turned = usize::from((t.angle.0.rem_euclid(180.0) - 90.0).abs() < 45.0);
-        names.push(Name { text: t.node, from: t.position, angle: t.angle.0, is_back, boxes, own, near, place: (t.position, turned) });
+        names.push(Name { text: t.node, from: t.position, angle: t.angle.0, is_back, boxes, own, body, alike, near, place: (t.position, turned) });
     }
 
     let on_board = |r: &Rect| !edge.is_good || corners(r).iter().all(|&c| edge.area.contains(c));
@@ -182,7 +240,8 @@ pub fn labels(board: &Board, of: &HashSet<NodeId>) -> Vec<Label> {
                 let things: f64 = me.near.iter().map(|(t, cost)| cost * clash(&r, t)).sum();
                 let names: f64 = others.iter().map(|o| ON_NAME * clash(&r, o)).sum();
                 let off = if on_board(&r.grown(GAP)) { 0.0 } else { OFF_BOARD * square(r) };
-                things + names + off + extra
+                let mistaken = me.alike.iter().any(|b| seems_of(&r, &me.body, b));
+                things + names + off + extra + if mistaken { MISTAKEN } else { 0.0 }
             };
             let mut best = (f64::INFINITY, me.place);
             for (at, turned, extra) in places(me) {
