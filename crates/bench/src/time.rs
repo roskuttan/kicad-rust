@@ -49,6 +49,10 @@ const MADE_FOR: (f64, f64) = (1e-6, 1e-4);
 /// Below this part of its speed a regulator makes up for all of an error.
 const SLOW: f64 = 4.0;
 
+/// What stands across a coil or cable for fast changes, in ohms for each henry: with 1 µH it is the
+/// 100 ohms of a cable. Without it, cutting a coil off would make millions of volts.
+const COIL: f64 = 1e8;
+
 /// What a cable resists and how much coil it is: ohms and henries for there and back.
 struct Cable {
     ohms: f64,
@@ -95,6 +99,8 @@ pub struct Story {
     pub plugged: Vec<Plugged>,
     /// From when until when all chips take their most.
     pub burst: [f64; 2],
+    /// What its regulators seem to wait for.
+    pub(crate) waits: Waits,
 }
 
 /// Capacitors of one kind between the same two nodes.
@@ -117,9 +123,18 @@ struct Pace {
     most: f64,
 }
 
+/// What the circuit over time is made for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Made<'a> {
+    /// To come up for so many seconds, and then to have all chips take their most.
+    Story(f64),
+    /// To run on and on. What some elements do is written in `text` instead.
+    Live { text: &'a str, without: &'a HashSet<usize>, moved: &'a HashSet<NetId> },
+}
+
 /// What a regulator waits for, besides its input.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Waits {
+pub(crate) enum Waits {
     /// For the pin that turns it on, and for the chip that drives this pin.
     Chips,
     /// Only for a pin that parts without a program pull up.
@@ -154,7 +169,7 @@ impl Bench<'_> {
 
     /// The same as text that any SPICE simulator reads.
     pub fn story_as_spice(&self, rest: &State, most: &State) -> String {
-        self.over_time(rest, most, Waits::Chips, TRIES[0])
+        self.over_time(rest, most, Waits::Chips, Made::Story(TRIES[0]))
     }
 
     fn story_of(
@@ -164,7 +179,7 @@ impl Bench<'_> {
         waits: Waits,
         until: f64,
     ) -> Result<Story, String> {
-        let text = self.over_time(rest, most, waits, until);
+        let text = self.over_time(rest, most, waits, Made::Story(until));
         let netlist = Netlist::parse(&text, Dialect::LTSPICE_PSPICE).map_err(|e| e.to_string())?;
         let mut simulation = Simulation::new(&netlist).map_err(|e| e.to_string())?;
         simulation.options_mut().method = Method::Gear;
@@ -234,7 +249,7 @@ impl Bench<'_> {
             Plugged { input, net: self.inputs[input].net, amps, peak }
         });
         let plugged = plugged.collect();
-        Ok(Story { times, courses, plugged, burst })
+        Ok(Story { times, courses, plugged, burst, waits })
     }
 
     /// The cable, wires or cells that bring power. None if it comes up slowly, as from another board
@@ -311,9 +326,8 @@ impl Bench<'_> {
         self.cable(element, ohms).map_or((ohms, 1e-7), |c| (c.ohms, c.henries))
     }
 
-    /// What has to be there before a regulator starts, besides its input: a net and the voltage that
-    /// it needs.
-    fn turned_on_by(&self, e: &Element, rest: &State, waits: Waits) -> Option<(NetId, f64)> {
+    /// The nets at the pins that turn a regulator on.
+    fn enables(&self, e: &Element) -> Vec<NetId> {
         let view = self.view();
         let input = e.ends[0].net(&view);
         let mut nets: Vec<NetId> = Vec::new();
@@ -329,8 +343,25 @@ impl Bench<'_> {
                 nets.push(net);
             }
         }
+        nets
+    }
+
+    /// What has to be there before a regulator starts, besides its input: a net and the voltage that
+    /// it needs.
+    /// `moved` are nets that pins of chips move.
+    fn turned_on_by(
+        &self,
+        e: &Element,
+        rest: &State,
+        waits: Waits,
+        moved: &HashSet<NetId>,
+    ) -> Option<(NetId, f64)> {
+        let nets = self.enables(e);
         // With several it isn't clear which one belongs to this output.
         let &[net] = &nets[..] else { return None };
+        if waits == Waits::Chips && moved.contains(&net) {
+            return Some((net, ON));
+        }
         let volts = rest.volts[net.0 as usize];
         if volts > 0.6 {
             return Some((net, ON.min(0.8 * volts))).filter(|_| waits != Waits::Nothing);
@@ -338,7 +369,25 @@ impl Bench<'_> {
         if waits != Waits::Chips {
             return None;
         }
-        // A chip turns it on, as soon as it runs itself.
+        self.driver_of(e, net, rest).map(|(_, net, volts)| (net, volts))
+    }
+
+    /// The pins of chips that turn regulators on, as far as anything tells.
+    pub(crate) fn wakers(&self, rest: &State) -> Vec<PadRef> {
+        let is_regulator =
+            |e: &&Element| matches!(e.does, Does::Linear { .. } | Does::Switching { .. });
+        let found = self.elements.iter().filter(is_regulator).filter_map(|e| {
+            let by =
+                |net| self.driver_of(e, net, rest).filter(|_| rest.volts[net.0 as usize] <= 0.6);
+            self.enables(e).into_iter().find_map(by)
+        });
+        found.map(|f| f.0).collect()
+    }
+
+    /// The pin of a chip that turns a regulator on by this net, with the supply of the chip and the
+    /// voltage from which on it runs.
+    fn driver_of(&self, e: &Element, net: NetId, rest: &State) -> Option<(PadRef, NetId, f64)> {
+        let view = self.view();
         let is_able = |r: &PadRef| {
             use PinKind::{Bidirectional, OpenCollector, Output, TriState};
             let pin = view.roles.pad(*r).pin;
@@ -355,10 +404,11 @@ impl Bench<'_> {
                 e.ends[3].net(&view).is_some_and(|n| self.rails.of(n) == self.rails.of(net));
             (volts > 0.9 && !is_own).then_some((net, UP * volts))
         };
-        view.on(net).iter().filter(|r| is_able(r)).find_map(supply)
+        let mut able = view.on(net).iter().filter(|r| is_able(r));
+        able.find_map(|r| supply(r).map(|(net, volts)| (*r, net, volts)))
     }
 
-    fn over_time(&self, rest: &State, most: &State, waits: Waits, until: f64) -> String {
+    pub(crate) fn over_time(&self, rest: &State, most: &State, waits: Waits, made: Made) -> String {
         let view = self.view();
         let none = HashMap::new();
         let node = |end: End| end.node(&view, &none);
@@ -367,8 +417,22 @@ impl Bench<'_> {
         for (i, net) in self.board.nets.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
             let _ = writeln!(out, "* n{i} is {}", net.replace(['\n', '\r'], " "));
         }
-        let burst = PLUG + until;
-        let _ = writeln!(out, "Vburst burst 0 PULSE(0 1 {burst:e} 1u 1u {BURST:e} 1000)");
+        let (is_live, stays) = match made {
+            Made::Story(until) => {
+                let burst = PLUG + until;
+                let _ = writeln!(out, "Vburst burst 0 PULSE(0 1 {burst:e} 1u 1u {BURST:e} 1000)");
+                (false, "1000 2000")
+            }
+            Made::Live { text, .. } => {
+                out.push_str(text);
+                (true, "1e12 2e12")
+            }
+        };
+        let nothing = HashSet::new();
+        let moved = match made {
+            Made::Live { moved, .. } => moved,
+            Made::Story(_) => &nothing,
+        };
         // The coils of regulators count with them.
         let mut coils: HashSet<(String, String)> = HashSet::new();
         for e in &self.elements {
@@ -380,6 +444,9 @@ impl Bench<'_> {
         }
         let mut banks: BTreeMap<(String, String, String), Bank> = BTreeMap::new();
         for (i, e) in self.elements.iter().enumerate() {
+            if matches!(made, Made::Live { without, .. } if without.contains(&i)) {
+                continue;
+            }
             let n: Vec<String> = e.ends.iter().map(|&end| node(end)).collect();
             match e.does {
                 Does::Capacitor { farads } => {
@@ -400,6 +467,16 @@ impl Bench<'_> {
                     bank.count += 1.0;
                 }
                 Does::Coil { .. } if coils.contains(&(n[0].clone(), n[1].clone())) => {}
+                Does::Coil { henries, .. } if is_live => {
+                    e.write(i, false, false, &n, &mut out);
+                    let _ = writeln!(out, "Rp{i} {} x{i} {:e}", n[0], henries * COIL);
+                }
+                Does::Load { .. } if is_live => {
+                    e.write(i, false, false, &n, &mut out);
+                }
+                Does::Amplifier if is_live => {
+                    crate::live::amplifier(i, &view.names(e.part), &n, &mut out);
+                }
                 Does::Load { normal, most, volts } => {
                     let _ = writeln!(
                         out,
@@ -410,7 +487,7 @@ impl Bench<'_> {
                     );
                 }
                 Does::Linear { .. } | Does::Switching { .. } => {
-                    self.regulator_over_time(i, e, &n, (rest, most), waits, &mut out);
+                    self.regulator_over_time(i, e, &n, (rest, most), waits, moved, &mut out);
                 }
                 Does::Amplifier => {
                     let [_, _, output, high, low] = &n[..] else { continue };
@@ -437,16 +514,19 @@ impl Bench<'_> {
                     let Some(Cable { ohms, henries }) = self.cable(i, ohms) else {
                         let _ = writeln!(
                             out,
-                            "V{i} x{i} {b} PULSE(0 {volts:e} {PLUG:e} 1m 1m 1000 2000)\n\
+                            "V{i} x{i} {b} PULSE(0 {volts:e} {PLUG:e} 1m 1m {stays})\n\
                              R{i} {a} x{i} {ohms}"
                         );
                         continue;
                     };
                     let _ = writeln!(
                         out,
-                        "V{i} x{i} {b} PULSE(0 {volts:e} {PLUG:e} {CONTACT:e} {CONTACT:e} 1000 2000)\n\
+                        "V{i} x{i} {b} PULSE(0 {volts:e} {PLUG:e} {CONTACT:e} {CONTACT:e} {stays})\n\
                          L{i} x{i} y{i} {henries:e}\nR{i} {a} y{i} {ohms}"
                     );
+                    if is_live {
+                        let _ = writeln!(out, "Rp{i} x{i} y{i} {:e}", henries * COIL);
+                    }
                 }
                 // Chips that switch a supply on do so slowly.
                 Does::Switch { ohms } if self.is_slow(e) => {
@@ -478,7 +558,10 @@ impl Bench<'_> {
                 let _ = writeln!(out, "Bz{i} {a} {b} I=max(0,v({a},{b})-{volts})/{ohms:e}");
             }
         }
-        let end = burst + BURST + 0.5e-3;
+        let end = match made {
+            Made::Story(until) => PLUG + until + BURST + 0.5e-3,
+            Made::Live { .. } => 1.0,
+        };
         let _ = writeln!(
             out,
             ".options rshunt=1e10 method=gear\n.tran {:e} {end:e} 0 {:e} uic\n.end",
@@ -505,6 +588,7 @@ impl Bench<'_> {
         n: &[String],
         (rest, most): (&State, &State),
         waits: Waits,
+        moved: &HashSet<NetId>,
         out: &mut String,
     ) {
         let [input, _, g, sense] = n else { return };
@@ -527,7 +611,7 @@ impl Bench<'_> {
             _ => (0.7 * at_input).min(4.0),
         };
         let mut is_on = format!("(0.5+0.5*tanh(20*({over}-{wakes:.3})))");
-        if let Some((net, from)) = self.turned_on_by(e, rest, waits) {
+        if let Some((net, from)) = self.turned_on_by(e, rest, waits, moved) {
             let net = End::Net(net).node(&self.view(), &HashMap::new());
             let _ = write!(is_on, "*(0.5+0.5*tanh(20*(v({net})-{from:.3})))");
         }

@@ -51,7 +51,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Rules, copper fills, design checks | [design-rules](docs/notes/design-rules.md), [design-checks](docs/notes/design-checks.md) |
 | Placing and routing | [part-placement](docs/notes/part-placement.md), [whole-boards](docs/notes/whole-boards.md), [autorouter](docs/notes/autorouter.md), [autorouter-tests](docs/notes/autorouter-tests.md), [router](docs/notes/router.md), [length-tuning](docs/notes/length-tuning.md) |
 | Signals, power, EMC | [signal-guide](docs/notes/signal-guide.md) |
-| Simulation | [simulation](docs/notes/simulation.md), [board-simulation](docs/notes/board-simulation.md) |
+| Simulation | The running board in the window (in work), then processors that run their program; interference (tolerances next, then crosstalk), lost voltage in colours, digital parts of SPICE |
 | Libraries | [part-library](docs/notes/part-library.md) |
 | Files of other programs and old KiCad | [importers](docs/notes/importers.md), [allegro-format](docs/notes/allegro-format.md), [pads-format](docs/notes/pads-format.md), [easyeda-import](docs/notes/easyeda-import.md), [easyeda-pro-format](docs/notes/easyeda-pro-format.md), [old-kicad-files](docs/notes/old-kicad-files.md) |
 | Factory files, PDF | [schematic-to-factory](docs/notes/schematic-to-factory.md), [fabrication-output](docs/notes/fabrication-output.md) |
@@ -66,7 +66,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Autorouter | No fast tracks over gaps in the ground and a faster search (both in work), 12-layer boards, graphics card, blind vias, numbers against other routers |
 | Placement | Smaller new boards, capacitors on the back under large chips (both in work) |
 | Router | Several tracks side by side, parts that push tracks aside, BGA fanout |
-| Simulation | Interference (tolerances next, then crosstalk), lost voltage in colours, digital parts |
+| Simulation | The running board in the window (in work), then processors that run their program; interference (tolerances next, then crosstalk), lost voltage in colours, digital parts of SPICE |
 | Importers | The rest of PADS (its own files, schematics, libraries), then others by use; DXF in, STEP out |
 | Factory files | IPC-2581, ODB++, searchable text on boards |
 | Window | Kept blocks in the part chooser, fewer clicks |

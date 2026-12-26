@@ -1,6 +1,7 @@
 //! Runs analyses and collects their results.
 
 use crate::engine::Engine;
+use crate::live::Live;
 use crate::matrix::Complex;
 use crate::state::{Goal, Options, Sim, ZERO_CELSIUS};
 use crate::{Error, Failure};
@@ -116,6 +117,13 @@ impl<'a> Simulation<'a> {
         }
         let circuit = self.netlist.circuit(celsius)?;
         Engine::new(&circuit, self.options.clone(), celsius + ZERO_CELSIUS)
+    }
+
+    /// Starts the circuit with everything at zero volts, to run for as long as one likes with steps
+    /// of at most `longest` seconds.
+    pub fn live(self, longest: f64) -> Result<Live, Error> {
+        let engine = self.engine(self.netlist.temperature())?;
+        Live::new(engine, self.circuit, longest)
     }
 
     /// Runs an analysis and records the probes.

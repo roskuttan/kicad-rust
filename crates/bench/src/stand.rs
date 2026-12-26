@@ -8,7 +8,7 @@ use ecad_board::NetId;
 use ecad_roles::value::{farads, number};
 use ecad_roles::{Kind, NetKind, PadRef};
 
-fn has(text: &str, words: &[&str]) -> bool {
+pub(crate) fn has(text: &str, words: &[&str]) -> bool {
     words.iter().any(|w| text.contains(w))
 }
 
@@ -128,7 +128,7 @@ fn has_warmth(text: &str) -> bool {
 }
 
 /// The voltage at 10 mA of a light of this colour, and whether the colour is known.
-fn light(text: &str) -> (f64, bool) {
+pub(crate) fn light(text: &str) -> (f64, bool) {
     let by = |words: &[&str]| {
         text.split(|c: char| !c.is_ascii_alphabetic()).any(|w| words.contains(&w))
             || words.iter().any(|w| w.len() > 3 && text.contains(w))
@@ -193,7 +193,7 @@ fn usual_pins(about: &str, count: usize) -> &'static [(&'static str, &'static st
 pub(crate) const RESISTORS: [&str; 4] =
     ["R_ARRAY", "R_NETWORK", "RESISTOR NETWORK", "RESISTOR ARRAY"];
 
-const PUSHED: [&str; 14] = [
+pub(crate) const PUSHED: [&str; 14] = [
     "PUSH", "TACT", "KEY", "BUTTON", "BTN", "RESET", "RST", "BOOT", "KMR", "SKRK", "EVQ", "PTS",
     "B3F", "B3U",
 ];
