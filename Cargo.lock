@@ -812,6 +812,7 @@ dependencies = [
  "ecad-heat",
  "ecad-helper",
  "ecad-intent",
+ "ecad-isolation",
  "ecad-library",
  "ecad-mend",
  "ecad-migrate",
@@ -1050,6 +1051,7 @@ dependencies = [
  "ecad-heat",
  "ecad-helper",
  "ecad-intent",
+ "ecad-isolation",
  "ecad-library",
  "ecad-mend",
  "ecad-migrate",
@@ -1351,6 +1353,7 @@ dependencies = [
  "ecad-connect",
  "ecad-geom",
  "ecad-poly",
+ "ecad-roles",
  "ecad-schematic",
  "ecad-sexpr",
  "ecad-shape",
@@ -1422,17 +1425,22 @@ dependencies = [
 name = "ecad-isolation"
 version = "0.1.0"
 dependencies = [
+ "ecad-advice",
  "ecad-bench",
  "ecad-board",
  "ecad-classes",
+ "ecad-connect",
+ "ecad-copper",
  "ecad-drc",
  "ecad-geom",
  "ecad-intent",
+ "ecad-poly",
  "ecad-project",
  "ecad-roles",
  "ecad-rules",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-signal",
  "serde_json",
 ]
 

@@ -11,6 +11,7 @@ use crate::theme::{self, Color};
 use crate::ui::{Area, Side, id, text};
 use ecad_scene::{Ink, Surface};
 use ecad_schematic::{natural_order, unescape};
+use std::path::PathBuf;
 
 const SEARCH: f32 = 560.0;
 const RESULT: f32 = 32.0;
@@ -25,6 +26,12 @@ pub struct Palette {
     chosen: usize,
     found: Vec<Entry>,
     names: Names,
+    /// The file and how much is in it, to notice when something else is shown.
+    about: Option<(PathBuf, usize)>,
+}
+
+fn about(doc: Option<&Document>) -> Option<(PathBuf, usize)> {
+    doc.map(|d| (d.path.clone(), d.scene.items.len()))
 }
 
 impl Palette {
@@ -34,7 +41,17 @@ impl Palette {
 
     pub fn new(doc: Option<&Document>, names: Names) -> Palette {
         let found = search::find(doc, &names, "");
-        Palette { query: Line::default(), chosen: 0, found, names }
+        Palette { query: Line::default(), chosen: 0, found, names, about: about(doc) }
+    }
+
+    /// Files are read in the background, so another one may be shown than when this was found.
+    fn keep_up(&mut self, doc: Option<&Document>) {
+        let about = about(doc);
+        if self.about != about {
+            self.found = search::find(doc, &self.names, self.query.text());
+            self.chosen = 0;
+            self.about = about;
+        }
     }
 
     fn edit(&mut self, doc: Option<&Document>, change: impl FnOnce(&mut Line)) {
@@ -683,6 +700,7 @@ impl App {
         self.ui.covered = true;
         self.ui.fill(window, 0.0, Color::hex(0).fade(0.35));
         let doc = self.doc.as_ref();
+        palette.keep_up(doc);
         let typed = std::mem::take(&mut self.ui.input.text);
         if !typed.is_empty() {
             palette.edit(doc, |q| q.insert(&typed));

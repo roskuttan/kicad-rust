@@ -220,3 +220,22 @@ fn no_files_without_a_word_about_the_mains() {
     assert_eq!(doubts[0].about, About::Isolation);
     assert!(doubts[0].text.contains("(mains)"), "{}", doubts[0].text);
 }
+
+/// A new board keeps what carries the mains 5 mm away from all else by itself, and says so in its rules.
+#[test]
+fn a_new_board_keeps_the_mains_apart() {
+    let folder = Folder::new("mains");
+    let symbols = symbol("R1", 1, 50, "Parts:Small") + &symbol("R2", 2, 100, "Parts:Small");
+    let page = schematic(&symbols).replacen("\"A\" (at 44.92", "\"AC_L\" (at 44.92", 1).replacen("\"B\" (at 55.08", "\"AC_N\" (at 55.08", 1);
+    let built = folder.build_page(&page, Board::parse(BLANK).unwrap());
+    let pads = |name: &str| {
+        let f = built.board.footprints.iter().find(|f| f.reference() == name).unwrap();
+        f.pads.iter().map(|p| p.position).collect::<Vec<_>>()
+    };
+    let (mains, others) = (pads("R1"), pads("R2"));
+    let least = mains.iter().flat_map(|a| others.iter().map(|b| a.distance(*b))).fold(f64::MAX, f64::min);
+    // Each pad reaches half a millimetre from its middle.
+    assert!(least >= 6e6, "{least}");
+    assert!(built.doubts.iter().all(|d| d.about != About::Isolation), "{:?}", built.doubts);
+    assert!(built.board.beside.rules.as_ref().is_some_and(|r| r.contains("isolation mains to others")));
+}

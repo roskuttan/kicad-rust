@@ -315,6 +315,7 @@ fn parts(design: &Design, components: &[Component], board: Option<&Board>) -> St
     let missing: Vec<usize> = (0..components.len()).filter(is_missing).collect();
     step.done = step.total - missing.len();
     step.tips = without_footprint(design, missing.iter().map(|&i| &components[i]));
+    step.tips.extend(crate::room::tips(design, components));
     let ready: Vec<&Component> =
         missing.iter().map(|&i| &components[i]).filter(|c| !c.footprint.is_empty()).collect();
     let says = "Updating the board puts them beside it, with their connections. It also takes \

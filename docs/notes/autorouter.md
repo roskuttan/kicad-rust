@@ -56,6 +56,7 @@ How it is measured, and the numbers: `autorouter-tests.md`.
 - KiCad lets creepage be not even a nanometre short, unlike clearance, so it gets `SLACK` on top.
 - No gap is ever made smaller: what cannot be laid with it stays open with `Why::Apart(gap)`. To know that the gap is the reason, the open nets are tried alone without the wide gaps (`find_reasons`).
 - KiCad's clearance only holds on the same layer, so a mains track could lie 0.2 mm above one that people touch. From 4 mm on (`wishes::THROUGH`, with the reason there) gaps hold through all layers: things get a copy on the other layers (`Gap::NONE` for the classes that are near anyway), and `Task::is_apart` does the same for tracks. Fills do not know that; they need areas without copper.
+- Nets with such gaps often have no way on a layout, and a search then looks at the whole board. `route_soon` stops after 60 ways in vain there (it helps after up to 285, so full time is still worth it for the best layouts, `take_time` in `trial.rs`). `near_slots` in `grid.rs` remembers what lines near slots are in the way of. A relay board took over 4 minutes without both and takes under 1 now.
 - `tests/mains.rs` measures the least gap over all layers. KiCad 11 was asked about the same boards. Mains: nothing with 6.5 mm, 13 violations when the rule is changed to 12 mm. Slot: nothing, 4 violations when the slot is taken out. So it does look.
 
 ## Every connection

@@ -253,7 +253,7 @@ impl Document {
         // the finer rules of a smaller one.
         if self.board.beside.settings.is_some() {
             ecad_finish::keep_sizes(&self.board, &path)?;
-            ecad_classes::keep(Arc::make_mut(&mut self.board), &path)?;
+            ecad_finish::keep(Arc::make_mut(&mut self.board), &path)?;
         }
         self.versions.stamp = Stamp::of(&path);
         self.versions.saved = Saved::At(self.versions.now);

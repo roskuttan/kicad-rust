@@ -1,6 +1,7 @@
 //! What the search works on: parts as boxes and pins, the room they have, and what they should be
 //! near to. Everything is worked out once for each way a part can lie.
 
+use crate::apart::Apart;
 use crate::Options;
 use crate::alike::Alike;
 use crate::cover::cover;
@@ -147,6 +148,8 @@ pub struct Problem {
     pub covers_of: Vec<Vec<u32>>,
     /// For each net, its pins. Empty for nets that a plane feeds.
     pub pins_of: Vec<Vec<u32>>,
+    /// What needs a wider gap than all other copper, if anything does.
+    pub apart: Option<Apart>,
     /// Channels that repeat, and parts that should stand in rows.
     pub alike: Alike,
     pub roles: Roles,
@@ -735,9 +738,10 @@ impl Problem {
             }
         }
 
+        let apart = Apart::new(board, &rules, &parts, clearance);
         let mut new_outline = None;
         let area = if has_no_outline {
-            let (outline, is_new) = frame(board, &parts, options);
+            let (outline, is_new) = frame(board, &parts, options, apart.as_ref().map_or(0.0, |a| a.room(&parts)));
             new_outline = is_new.then_some(outline);
             outline.polygon()
         } else {
@@ -793,6 +797,7 @@ impl Problem {
             roles,
             buses,
             staying: 0.0,
+            apart,
             has_no_outline,
             new_outline,
             // A board that is to stay cool keeps its room.

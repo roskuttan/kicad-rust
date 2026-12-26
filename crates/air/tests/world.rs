@@ -161,7 +161,7 @@ fn a_browser_opens_the_page_of_a_board() {
     let port = room.net.homes[0].page.unwrap();
     let browser = std::thread::spawn(move || {
         let mut line = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-        write!(line, "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
+        write!(line, "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nSec-Fetch-Mode: navigate\r\n\r\n").unwrap();
         let mut page = String::new();
         line.read_to_string(&mut page).unwrap();
         page
@@ -194,6 +194,7 @@ fn a_browser_opens_the_page_of_a_board() {
     }
     let page = browser.join().unwrap();
     assert!(asked.contains(&format!("Host: {OWN}\r\n")), "{asked}");
+    assert!(!asked.contains("Sec-"), "{asked}");
     assert!(page.contains(&format!("Location: http://127.0.0.1:{port}/setup\r\n")), "{page}");
 }
 

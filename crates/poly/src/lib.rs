@@ -104,6 +104,35 @@ impl PolySet {
         self.polygons.iter().map(Polygon::area).sum()
     }
 
+    /// The smallest outline without notches around everything.
+    pub fn hull(&self) -> PolySet {
+        let mut points: Vec<Pt> = self.polygons.iter().flat_map(|p| p.outline.iter().copied()).collect();
+        points.sort_by_key(|p| (p.x, p.y));
+        let turns_right = |a: Pt, b: Pt, c: Pt| {
+            let d = |v: i32, w: i32| v as i64 - w as i64;
+            d(b.x, a.x) * d(c.y, a.y) - d(b.y, a.y) * d(c.x, a.x) <= 0
+        };
+        let mut out: Vec<Pt> = Vec::new();
+        let mut add = |p: Pt, least: usize| {
+            while out.len() >= least && turns_right(out[out.len() - 2], out[out.len() - 1], p) {
+                out.pop();
+            }
+            out.push(p);
+            out.len()
+        };
+        let mut count = 0;
+        for &p in &points {
+            count = add(p, 2);
+        }
+        for &p in points.iter().rev().skip(1) {
+            add(p, count + 1);
+        }
+        if out.len() > 1 && out.first() == out.last() {
+            out.pop();
+        }
+        out.into()
+    }
+
     pub fn bounds(&self) -> Rect {
         Rect::of(self.polygons.iter().flat_map(|p| &p.outline).copied())
     }

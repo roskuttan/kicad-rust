@@ -4,6 +4,7 @@
 //! Two nets are in one circuit if current can flow from one to the other. Parts that isolate join only the
 //! pins of each side, so what is left apart in the end is what has to stay apart on the board.
 
+use crate::{Kind, Need};
 use ecad_board::{Board, Footprint, Layer, NetId};
 use ecad_geom::{MM, Nm, Pt};
 use ecad_intent::Intent;
@@ -62,8 +63,9 @@ pub struct Circuits {
     pub barriers: Vec<Barrier>,
     /// Those that do not keep anything apart, as both sides are joined elsewhere.
     pub bridged: Vec<Barrier>,
-    /// The wires of the mains, from where they come in to the first part that changes them.
-    pub lines: BTreeSet<NetId>,
+    /// The wires of the mains, from where they come in to the first part that changes them: all nets of one
+    /// wire together, as a fuse or a switch only opens it.
+    pub wires: Vec<BTreeSet<NetId>>,
     /// The voltage between isolated circuits that are not on the mains. `None` if it is harmless.
     pub between: Option<f64>,
     /// Whether the project says it.
@@ -87,6 +89,35 @@ impl Circuits {
     /// The circuits on both sides of a part.
     pub fn ends(&self, b: &Barrier) -> [Option<usize>; 2] {
         b.nets.map(|n| self.index(n))
+    }
+
+    /// What two nets need between them, if that is more than usual. The same as the rules of [`crate::gaps`].
+    pub fn need(&self, a: NetId, b: NetId) -> Option<Need> {
+        if a == b {
+            return None;
+        }
+        let volts = self.mains().unwrap_or(USUAL);
+        let wire = |n: NetId| self.wires.iter().position(|w| w.contains(&n));
+        let is_earth = |n: NetId| self.of(n).is_some_and(|c| c.carries == Carries::Earth);
+        let need = |kind: Kind, volts: f64| Some(Need::new(kind, volts));
+        match (self.is_mains(a), self.is_mains(b)) {
+            (true, true) if wire(a).is_some() && wire(b).is_some() && wire(a) != wire(b) => need(Kind::Lines, volts),
+            (true, false) | (false, true) if is_earth(a) || is_earth(b) => need(Kind::Basic, volts),
+            (true, false) | (false, true) => need(Kind::Reinforced, volts),
+            _ => {
+                let (a, b) = (self.index(a)?, self.index(b)?);
+                let is_apart = a != b && self.apart().is_superset(&[a, b].into());
+                let kind = if self.is_told { Kind::Told } else { Kind::Unknown };
+                self.between.filter(|_| is_apart).and_then(|volts| need(kind, volts))
+            }
+        }
+    }
+
+    /// The circuits at the parts that isolate, and all on the mains.
+    pub(crate) fn apart(&self) -> BTreeSet<usize> {
+        let mut out: BTreeSet<usize> = self.barriers.iter().flat_map(|b| self.ends(b)).flatten().collect();
+        out.extend((0..self.all.len()).filter(|&i| matches!(self.all[i].carries, Carries::Mains { .. })));
+        out
     }
 
     /// The voltage of the mains, if there are any.
@@ -233,15 +264,15 @@ fn sides(board: &Board, roles: &Roles, intent: &Intent, i: usize) -> Option<(&'s
     (what != "transformer" || apart(f, &sides) >= SIGNAL).then_some((what, sides))
 }
 
+/// The copper of a pad.
+pub(crate) fn pad_shapes(f: &Footprint, i: u32) -> Vec<Shape> {
+    let p = &f.pads[i as usize];
+    ecad_shape::item::pad_copper(p, p.stack.on(Layer::F_CU), 5_000)
+}
+
 /// How far the copper of the pads of two sides is apart.
 pub(crate) fn apart(f: &Footprint, [a, b]: &[Vec<u32>; 2]) -> Nm {
-    let shapes = |side: &[u32]| -> Vec<Shape> {
-        let of = |&i: &u32| {
-            let p = &f.pads[i as usize];
-            ecad_shape::item::pad_copper(p, p.stack.on(Layer::F_CU), 5_000)
-        };
-        side.iter().flat_map(of).collect()
-    };
+    let shapes = |side: &[u32]| -> Vec<Shape> { side.iter().flat_map(|&i| pad_shapes(f, i)).collect() };
     let (a, b) = (shapes(a), shapes(b));
     let is_near = |by: Nm| a.iter().any(|a| b.iter().any(|b| a.touches(b, by)));
     // Shapes only tell whether they are nearer than something.
@@ -396,7 +427,7 @@ pub fn circuits(board: &Board, roles: &Roles) -> Circuits {
     let between = told(ISOLATION_VOLTS);
     out.is_told = between.is_some();
     out.between = Some(between.unwrap_or(USUAL)).filter(|v| *v > HARMLESS);
-    out.lines = lines(board, roles, &out);
+    out.wires = wires(board, roles, &out);
     out
 }
 
@@ -493,7 +524,7 @@ fn beside_mains(board: &Board, roles: &Roles, all: &mut [Circuit], volts: f64) {
 
 /// The wires of the mains themselves: from plugs on through fuses, chokes, switches and contacts, up to
 /// what turns them into something else.
-fn lines(board: &Board, roles: &Roles, circuits: &Circuits) -> BTreeSet<NetId> {
+fn wires(board: &Board, roles: &Roles, circuits: &Circuits) -> Vec<BTreeSet<NetId>> {
     use PartKind::{Connector, Ferrite, Fuse, Inductor, Jumper, NetTie, Relay, Switch, Transformer};
     let mut out: BTreeSet<NetId> = BTreeSet::new();
     let nets = |i: usize| board.footprints[i].pads.iter().map(|p| p.net).filter(|n| circuits.is_mains(*n));
@@ -503,20 +534,45 @@ fn lines(board: &Board, roles: &Roles, circuits: &Circuits) -> BTreeSet<NetId> {
             out.extend(nets(i));
         }
     }
+    let hands_on = |i: usize| {
+        let p = &roles.parts[i];
+        matches!(p.kind, Ferrite | Fuse | Inductor | Jumper | NetTie | Relay | Switch)
+                || p.kind == Transformer && !circuits.barriers.iter().any(|b| b.part as usize == i)
+                || p.kind == PartKind::Resistor && p.value.is_some_and(|v| v < 100.0)
+    };
     loop {
         let before = out.len();
-        for (i, p) in roles.parts.iter().enumerate() {
-            let hands_on = matches!(p.kind, Ferrite | Fuse | Inductor | Jumper | NetTie | Relay | Switch)
-                || p.kind == Transformer && !circuits.barriers.iter().any(|b| b.part as usize == i)
-                || p.kind == PartKind::Resistor && p.value.is_some_and(|v| v < 100.0);
-            if hands_on && nets(i).any(|n| out.contains(&n)) {
+        for i in 0..roles.parts.len() {
+            if hands_on(i) && nets(i).any(|n| out.contains(&n)) {
                 out.extend(nets(i));
             }
         }
         if out.len() == before {
-            return out;
+            break;
         }
     }
+    // What only opens a wire has the same one on both ends. The two halves of a choke are two wires.
+    let mut joined = Joined((0..board.nets.len().max(1) as u32).collect());
+    for (i, p) in roles.parts.iter().enumerate() {
+        // With two poles, one part switches both wires. So does one that joins something to either of them.
+        let own: BTreeSet<NetId> = nets(i).filter(|n| out.contains(n)).collect();
+        let is_plug = |f: &Footprint| {
+            let on: BTreeSet<NetId> = f.pads.iter().map(|p| p.net).filter(|n| circuits.is_mains(*n)).collect();
+            on.len() == 2 && on.is_subset(&own)
+        };
+        let joins_both = roles.parts.iter().zip(&board.footprints).any(|(p, f)| p.kind == Connector && is_plug(f));
+        let is_triac = has(&names(&board.footprints[i]), &["TRIAC", "THYRISTOR"]);
+        let only_opens = matches!(p.kind, Fuse | Jumper | NetTie | Relay | Switch) && own.len() <= 3;
+        let is_one = only_opens || is_triac || p.kind != Connector && own.len() == 2 && hands_on(i);
+        if is_one && !joins_both {
+            joined.join(own);
+        }
+    }
+    let mut wires: BTreeMap<u32, BTreeSet<NetId>> = BTreeMap::new();
+    for n in out {
+        wires.entry(joined.root(n.0)).or_default().insert(n);
+    }
+    wires.into_values().collect()
 }
 
 #[cfg(test)]

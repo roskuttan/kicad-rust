@@ -120,14 +120,20 @@ pub struct Effort {
     /// The most that a router needed without rescues.
     usual: AtomicU64,
     in_rescues: AtomicU64,
+    /// Whether to stop soon where something finds no way.
+    pub is_short: bool,
 }
 
 impl Effort {
+    pub fn new(is_short: bool) -> Effort {
+        Effort { is_short, ..Effort::default() }
+    }
+
     /// Whether what is still open is not worth more time.
     pub fn is_over(&self) -> bool {
         /// So many times more than usual, but not more than this, which takes some minutes.
         const IN_ALL: (u64, u64) = (40, 1_500_000_000);
-        self.in_rescues.load(Relaxed) > IN_ALL.1.min(IN_ALL.0 * self.usual.load(Relaxed))
+        self.is_short || self.in_rescues.load(Relaxed) > IN_ALL.1.min(IN_ALL.0 * self.usual.load(Relaxed))
     }
 }
 
@@ -497,6 +503,8 @@ impl<'a> Router<'a> {
         const PRICES: [f32; 4] = [20.0, 60.0, 10.0, 120.0];
         /// So many ways in vain are enough, or this many for all that is missing.
         const IN_VAIN: (usize, usize) = (300, 1000);
+        /// The same if it is to stop soon.
+        const SOON: usize = 60;
         let lacking = |r: &Self| r.missing() + 3 * links.iter().map(|&n| r.missing_of(n)).sum::<u32>();
         self.is_stuck = false;
         self.round = 1;
@@ -513,7 +521,7 @@ impl<'a> Router<'a> {
             let mut queue: VecDeque<u32> = nets.iter().copied().filter(|&n| self.is_open(n)).collect();
             let mut in_vain = 0;
             while let Some(net) = queue.pop_front() {
-                let enough = if self.has_tried_enough() { IN_VAIN.0 } else { IN_VAIN.0.max(IN_VAIN.1 / best.0.max(1) as usize) };
+                let enough = if self.effort.is_short { SOON } else if self.has_tried_enough() { IN_VAIN.0 } else { IN_VAIN.0.max(IN_VAIN.1 / best.0.max(1) as usize) };
                 if in_vain > enough || self.watch.is_stopped() {
                     break;
                 }

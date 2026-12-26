@@ -4,12 +4,13 @@ use crate::doubts::{About, Doubt, count, doubts};
 use crate::ready::{marked, ready};
 use crate::smaller::{Heat, Swap, shrink};
 use ecad_arrange::{Form, Options, Trial, fit, place_and_route_with, place_art, smallest};
-use ecad_autoroute::{ground_vias, route};
+use ecad_autoroute::wishes::Wishes;
+use ecad_autoroute::{ground_vias, route_as_wished};
 use ecad_board::{Board, EditError};
 use ecad_classes::Plan;
 use ecad_compute::{Compute, Watch};
 use ecad_library::Libraries;
-use ecad_roles::Drawn;
+use ecad_roles::{Drawn, Roles};
 use ecad_rules::Rules;
 use ecad_schematic::{Audience, Design, Nets};
 use ecad_sexpr::NodeId;
@@ -29,6 +30,8 @@ pub struct Built {
     /// How wide the tracks of its fast signals are and why, and which of them are equally long. The
     /// board goes by it already; [`ecad_classes::keep`] writes it to the project once it is saved.
     pub signals: Plan,
+    /// What was done for the mains or an isolation, such as slots between pins, and what would be good besides.
+    pub notes: Vec<String>,
     /// Parts that got a smaller package than the schematic says.
     pub swaps: Vec<Swap>,
 }
@@ -114,7 +117,7 @@ pub fn build_with(
     let variants = design.variants();
     let update = ecad_update::apply(&mut board, &components, &variants, libraries, wish.update)?;
 
-    let (mut layers, mut tight, mut signals) = (None, None, Plan::default());
+    let (mut layers, mut tight, mut signals, mut notes) = (None, None, Plan::default(), Vec::new());
     let nodes = board.footprints.iter().map(|f| f.node);
     let new: HashSet<NodeId> = nodes.filter(|n| !there.contains(n)).collect();
     let mut printed = new.clone();
@@ -141,7 +144,7 @@ pub fn build_with(
         if found.is_empty() && wish.how.small {
             let text = "No smaller board got a place for everything and all connections".to_owned();
             let doubts = vec![Doubt { about: About::Outline, text, nodes: Vec::new() }];
-            return Ok(Built { board: ready.board, update, doubts, layers: ready.layers, signals: ready.signals, swaps });
+            return Ok(Built { board: ready.board, update, doubts, layers: ready.layers, signals: ready.signals, notes: ready.rooms, swaps });
         }
         board = match found.first() {
             Some(best) => best.finished()?,
@@ -149,6 +152,7 @@ pub fn build_with(
         };
         layers = ready.layers.clone();
         signals = ready.signals.clone();
+        notes = ready.rooms.clone();
         if found.first().is_some_and(|f| !f.proposal.no_room.is_empty()) {
             watch.begin("finding out what would fit");
             let look = || fit(&ready.board, &ready.roles, &options, &|_| !watch.is_stopped());
@@ -158,8 +162,26 @@ pub fn build_with(
     }
     if board.footprints.iter().any(|f| !f.pads.is_empty()) {
         watch.begin("laying what is still open");
+        let has_areas = board.zones.iter().any(|z| z.keepout.is_none());
+        // Tracks of the mains need room on the other layers, too. That takes copper of areas away that other
+        // pads hang on, which get tracks then.
+        const ROUNDS: usize = 3;
+        for _ in 0..ROUNDS {
+            let is_isolated = has_areas && ecad_isolation::free_areas(&mut board)?;
+            let rules = Rules::load(&board, &Places::new(&board));
+            // Vias between ground areas come at the end, where these are for good.
+            let wishes = Wishes { no_ground_vias: true, ..Wishes::of(&board).0 };
+            let copper = route_as_wished(&board, &rules, &wishes, compute, watch).copper;
+            let is_done = copper.tracks.is_empty() && copper.vias.is_empty();
+            copper.add_to(&mut board)?;
+            if is_done || !is_isolated {
+                break;
+            }
+        }
+        if has_areas {
+            ecad_isolation::free_areas(&mut board)?;
+        }
         let rules = Rules::load(&board, &Places::new(&board));
-        route(&board, &rules, compute, watch).copper.add_to(&mut board)?;
         ground_vias(&board, &rules, compute, watch).add_to(&mut board)?;
     }
     watch.begin("filling the copper areas");
@@ -188,7 +210,8 @@ pub fn build_with(
         all.push(Doubt { about: About::Outline, text, nodes: homeless });
     }
     all.extend(doubts(&board, false));
-    Ok(Built { board, update, doubts: all, layers, signals, swaps })
+    notes.extend(ecad_isolation::hints(&board, &Roles::of(&board)));
+    Ok(Built { board, update, doubts: all, layers, signals, notes, swaps })
 }
 
 /// Parts for which there was no footprint.
