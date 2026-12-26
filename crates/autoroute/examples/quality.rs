@@ -133,6 +133,7 @@ fn pairs(board: &Board, rules: &Rules) -> (f64, f64, Vec<(f64, String)>) {
             continue;
         }
         out.0 += long(p);
+        let before = out.1;
         for t in of(p) {
             let count = (t.start.distance(t.end) / 50_000.0).ceil().max(1.0);
             for i in 0..count as usize {
@@ -143,6 +144,9 @@ fn pairs(board: &Board, rules: &Rules) -> (f64, f64, Vec<(f64, String)>) {
                 });
                 out.1 += if is_near { t.start.distance(t.end) / 1e6 / count } else { 0.0 };
             }
+        }
+        if std::env::var("PAIRS").is_ok() {
+            println!("    {:40} {:7.2} {:7.2} mm, {:3.0} % side by side", board.nets[p.0 as usize], long(p), long(n), 100.0 * (out.1 - before) / long(p));
         }
         out.2.push(((long(p) - long(n)).abs(), board.nets[p.0 as usize].clone()));
     }

@@ -77,21 +77,21 @@ const ROUGH: f64 = 1.3;
 
 const LIGHT: f64 = 2.997_924_58e11;
 
-fn mm(v: Nm) -> f64 {
+pub(crate) fn mm(v: Nm) -> f64 {
     f64::from(v) / f64::from(MM)
 }
 
-fn nm(v: f64) -> Nm {
+pub(crate) fn nm(v: f64) -> Nm {
     (v * f64::from(MM)).round() as Nm
 }
 
-fn areas(set: &PolySet) -> Vec<Area> {
+pub(crate) fn areas(set: &PolySet) -> Vec<Area> {
     let ring = |r: &Vec<Pt>| r.iter().map(|p| [mm(p.x), mm(p.y)]).collect();
     let one = |p: &Polygon| Area { outline: ring(&p.outline), holes: p.holes.iter().map(ring).collect() };
     set.polygons.iter().map(one).collect()
 }
 
-fn rectangle(r: Rect) -> PolySet {
+pub(crate) fn rectangle(r: Rect) -> PolySet {
     Polygon::new(vec![r.min, pt(r.max.x, r.min.y), r.max, pt(r.min.x, r.max.y)]).into()
 }
 

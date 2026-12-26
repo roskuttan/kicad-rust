@@ -128,8 +128,8 @@ impl Fit {
             a[s.at][s.at] += y;
             if let Some(to) = s.to {
                 a[to][to] += y;
-                a[s.at][to] = a[s.at][to] - y;
-                a[to][s.at] = a[to][s.at] - y;
+                a[s.at][to] -= y;
+                a[to][s.at] -= y;
             }
         }
         for k in 0..n {
@@ -140,7 +140,7 @@ impl Fit {
                 let by = a[r][k] * pivot;
                 if by != ZERO {
                     for c in k + 1..=n {
-                        a[r][c] = a[r][c] - by * a[k][c];
+                        a[r][c] -= by * a[k][c];
                     }
                 }
             }

@@ -115,8 +115,8 @@ fn settings_and_fields_are_compared() {
     let attribute = |name| format!("Footprint attributes don't match symbol: '{name}' settings differ");
     assert_eq!(changed("(attr smd)", "(attr smd dnp)"), [attribute("Do not populate")]);
     let out = "(attr smd exclude_from_bom exclude_from_pos_files)";
-    let both = ["Exclude from bill of materials", "Exclude from position files"].map(attribute);
-    assert_eq!(changed("(attr smd)", out), both);
+    // KiCad 11 says nothing of the position files.
+    assert_eq!(changed("(attr smd)", out), [attribute("Exclude from bill of materials")]);
     let field = "Field 'Maker' differs (PCB: 'Other', Schematic: 'Any')";
     assert_eq!(changed("Any", "Other"), [field]);
     assert_eq!(changed(r#""Maker""#, r#""Seller""#), ["Missing symbol field 'Maker' in footprint"]);

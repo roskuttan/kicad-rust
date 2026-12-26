@@ -228,7 +228,7 @@ impl Task {
     /// Adds nets for the pairs, and takes the nets of the pairs themselves out.
     pub fn join_pairs(&mut self) -> Vec<Link> {
         let mut links = Vec::new();
-        let mut classes: HashMap<(usize, u64, u64), usize> = HashMap::new();
+        let mut classes: HashMap<(usize, Vec<u64>, u64), usize> = HashMap::new();
         let mut plans: Vec<(usize, u32, Vec<Station>)> = Vec::new();
         for (i, pair) in self.pairs.clone().iter().enumerate() {
             let stations = self.stations(pair);
@@ -239,14 +239,17 @@ impl Task {
             // Layers where the lines would have to be much wider than on the outer ones are left out.
             let fat_on = |l: usize| CORNER * pair.pitch(l) + pair.width[l];
             let last = self.layers.len() - 1;
+            let is_wished = |l: usize| self.nets[pair.nets[0] as usize].dear.get(l).is_some_and(|d| *d <= 1.0);
             let limit = MUCH_WIDER * fat_on(0).min(fat_on(last));
-            let good: Vec<usize> = (0..=last).filter(|&l| l == 0 || l == last || fat_on(l) <= limit).collect();
-            let barred = (0..=last).filter(|l| !good.contains(l)).fold(0, |b, l| b | 1 << l);
-            let fat = good.iter().map(|&l| fat_on(l)).fold(0.0, f64::max);
+            let good: Vec<usize> = (0..=last).filter(|&l| l == 0 || l == last || fat_on(l) <= limit || is_wished(l)).collect();
+            let own = &self.nets[pair.nets[0] as usize];
+            let (dear, no_vias) = (own.dear.clone(), own.no_vias);
+            let barred = (0..=last).filter(|l| !good.contains(l)).fold(own.barred, |b, l| b | 1 << l);
+            let fat: Vec<f64> = (0..=last).map(|l| if good.contains(&l) { fat_on(l) } else { fat_on(0) }).collect();
             let pitch = good.iter().map(|&l| pair.pitch(l)).fold(0.0, f64::max);
-            let class = *classes.entry((base, fat.to_bits(), pitch.to_bits())).or_insert_with(|| self.add_class(base, fat, pitch));
+            let class = *classes.entry((base, fat.iter().map(|f| f.to_bits()).collect(), pitch.to_bits())).or_insert_with(|| self.add_class(base, &fat, pitch));
             let net = self.nets.len() as u32;
-            self.nets.push(Net { class, width: fat, neck: fat, narrow: 1.5, barred, of_pair: Some(i), ..Default::default() });
+            self.nets.push(Net { class, width: fat.clone(), neck: fat, narrow: 1.5, barred, dear, no_vias, of_pair: Some(i), ..Default::default() });
             plans.push((i, net, stations));
         }
         let world = World::new(self);
@@ -303,7 +306,7 @@ impl Task {
         links
     }
 
-    fn add_class(&mut self, base: usize, fat: f64, pitch: f64) -> usize {
+    fn add_class(&mut self, base: usize, fat: &[f64], pitch: f64) -> usize {
         let mut class = self.classes[base].clone();
         let gap = self.between[base][base].via;
         // Both vias in a circle, whichever way they lie.
@@ -312,7 +315,7 @@ impl Task {
             ViaSize { width: v.width + apart, drill: v.drill + apart }
         };
         (class.via, class.small_via) = (both(class.via), class.small_via.map(both));
-        (class.width, class.thinnest) = (fat, fat);
+        (class.width, class.thinnest) = (fat.to_vec(), fat.to_vec());
         class.name += " pair";
         self.classes.push(class);
         self.between.iter_mut().for_each(|row| row.push(row[base]));
@@ -473,7 +476,7 @@ impl GateLook<'_> {
     /// The widths that lines may have at the pads, halved, the best first.
     fn halves(&self) -> Vec<f64> {
         let width = self.pair.width[self.layer];
-        let thinnest = self.task.classes[self.task.nets[self.pair.nets[0] as usize].class].thinnest;
+        let thinnest = self.task.classes[self.task.nets[self.pair.nets[0] as usize].class].thinnest[self.layer];
         let mut out = vec![width / 2.0, width.min(self.pins[0].width).min(self.pins[1].width).max(thinnest) / 2.0, thinnest / 2.0];
         out.dedup();
         out
@@ -483,7 +486,7 @@ impl GateLook<'_> {
     fn gate(&self, at: Vec2, way: Vec2, across: Vec2, fans: impl Fn() -> [Vec<Vec2>; 2]) -> Option<Gate> {
         let (layer, pair, world) = (self.layer, self.pair, self.world);
         let (layers, pitch) = (1 << layer, pair.pitch(layer));
-        let half = self.task.nets[self.net as usize].width / 2.0;
+        let half = self.task.nets[self.net as usize].width[layer] / 2.0;
         if !world.fits(&Piece { net: self.net, layers, a: at, b: at + way.scaled(GateLook::STEP), half, drill: 0.0 }) {
             return None;
         }
@@ -549,7 +552,7 @@ fn gate_pin(net: u32, s: &Station) -> Pin {
         (1 << l, Arc::new(Solid { parts, boxes, bounds }))
     });
     Pin {
-        net, node: None, copper: copper.collect(), center: s.middle, width: 2.0 * DOT, is_pad: false, middle: None,
+        net, node: None, copper: copper.collect(), center: s.middle, width: 2.0 * DOT, is_pad: false, takes_vias: false, middle: None,
         // No pad has these numbers.
         group: u32::MAX - s.pins[0], joints: Vec::new(), gates: s.gates.clone(),
     }
