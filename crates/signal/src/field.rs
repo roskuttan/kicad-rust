@@ -52,6 +52,24 @@ pub struct Section {
     pub strips: Vec<Strip>,
 }
 
+impl Section {
+    /// The same numbers for the same cut, to a picometre.
+    pub(crate) fn key(&self) -> Vec<i64> {
+        let whole = |v: f64| (v * 1e9).round() as i64;
+        let sheets = |s: &[Sheet]| s.iter().flat_map(|s| [whole(s.permittivity), whole(s.height)]).collect::<Vec<_>>();
+        let mut out = vec![self.below.len() as i64, i64::from(self.is_covered), whole(self.copper)];
+        out.extend(self.coat.iter().flat_map(|c| [whole(c.permittivity), whole(c.height)]));
+        // Tells the coat, the sheets and the strips apart.
+        for part in [sheets(&self.below), sheets(&self.above)] {
+            out.push(-1);
+            out.extend(part);
+        }
+        out.push(-1);
+        out.extend(self.strips.iter().flat_map(|s| [whole(s.left), whole(s.right), i64::from(s.is_ground)]));
+        out
+    }
+}
+
 /// What each metre of line has, for all tracks that are not ground: charge drawn by a voltage on
 /// each, and voltage made by a change of current in each.
 #[derive(Clone, PartialEq, Debug)]

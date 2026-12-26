@@ -1,5 +1,5 @@
 use ecad_board::{Board, NetId};
-use ecad_intent::{AmpsFrom, Bus, Intent, Source};
+use ecad_intent::{AmpsFrom, Bus, Intent, MemoryPin, Source};
 use ecad_roles::Roles;
 use ecad_rules::{NoShapes, Rules};
 use std::collections::BTreeMap;
@@ -29,6 +29,22 @@ pub fn run(board: &str) -> crate::Outcome {
     for (bus, nets) in by_bus {
         println!("{} ({}):", bus.needs().name, nets.len());
         nets.iter().for_each(|n| println!("  {n}"));
+    }
+    for m in &intent.memories {
+        println!("{} is {}:", roles.parts[m.part as usize].reference, m.kind.name());
+        let list = |pins: &mut dyn Iterator<Item = &MemoryPin>| {
+            let mut nets: Vec<&str> = pins.map(|p| name(p.net)).collect();
+            nets.sort_unstable();
+            nets.dedup();
+            format!("{} nets, {}", nets.len(), nets.join(" "))
+        };
+        for lane in m.lanes() {
+            println!("  {lane}: {}", list(&mut m.of_lane(lane)));
+        }
+        for channel in m.channels() {
+            let whose = channel.map(|c| format!(" of channel {c}")).unwrap_or_default();
+            println!("  commands{whose}: {}", list(&mut m.commands(channel)));
+        }
     }
     println!("supplies:");
     for (i, net) in intent.nets.iter().enumerate().filter(|(_, n)| n.kind == ecad_roles::NetKind::Supply || n.amps.is_some()) {

@@ -3,7 +3,7 @@
 use crate::fields::{Field, fields};
 use ecad_board::{Board, Layer};
 use ecad_geom::MM;
-use ecad_intent::{Bus, Intent};
+use ecad_intent::{Bus, Intent, MemoryKind};
 use ecad_roles::{NetKind, Roles};
 use ecad_rules::Rules;
 use ecad_shape::Places;
@@ -66,8 +66,9 @@ impl Needs {
 
         let mut all = Vec::new();
         let mut need = |layers, tracks, why| all.push(Need { layers, tracks, why });
-        if buses.contains(&Bus::Ddr) {
-            let name = Bus::Ddr.needs().name;
+        let memory = buses.iter().find(|b| is_ddr(b));
+        if let Some(memory) = memory {
+            let name = memory.needs().name;
             need(6, 3, format!("{name} needs ground beside its tracks and a layer between two planes"));
         }
         let is_quick = |b: &&Bus| {
@@ -75,7 +76,7 @@ impl Needs {
             needs.edge <= FAST_PAIR && paired.contains(b)
                 || needs.edge <= FAST_LINE && needs.single.is_some()
         };
-        if let Some(bus) = buses.iter().find(|b| **b != Bus::Ddr && is_quick(b)) {
+        if let Some(bus) = buses.iter().find(|b| !is_ddr(b) && is_quick(b)) {
             need(4, 2, format!("{} needs ground right beside its tracks", bus.needs().name));
         }
         let fields = fields(board, roles);
@@ -112,7 +113,7 @@ impl Needs {
     pub fn has_ohms(&self) -> bool {
         let needs = self.buses.iter().map(|b| b.needs());
         let mut fast = needs.filter(|n| n.edge <= FAST_LINE);
-        fast.any(|n| n.pair.is_some() || n.single.is_some()) || self.buses.contains(&Bus::Ddr)
+        fast.any(|n| n.pair.is_some() || n.single.is_some()) || self.buses.iter().any(is_ddr)
     }
 
     /// How many of `layers` get tracks.
@@ -120,6 +121,11 @@ impl Needs {
         let wanted = self.all.iter().map(|n| n.tracks).max().unwrap_or(2);
         if layers < 4 { layers } else { wanted.min(layers * 2 / 3).max(layers / 2) }
     }
+}
+
+/// Memory that sends twice in each clock. The older ones get along with less.
+fn is_ddr(bus: &Bus) -> bool {
+    matches!(bus, Bus::Memory(kind) if !matches!(kind, MemoryKind::Sdram | MemoryKind::Octal))
 }
 
 /// Between the pins of signals. Ground and supplies have layers or poured areas.

@@ -14,6 +14,8 @@ use std::sync::{Arc, PoisonError, RwLock};
 pub struct Lines {
     pub stack: Stack,
     known: RwLock<HashMap<Key, Option<Arc<PerMetre>>>>,
+    /// The same by the cut itself, as most boards look the same from the front and from the back.
+    cuts: RwLock<HashMap<Vec<i64>, Option<Arc<PerMetre>>>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -69,7 +71,7 @@ const PER_MILLIMETRE: f64 = 1e9;
 
 impl Lines {
     pub fn new(stack: Stack) -> Lines {
-        Lines { stack, known: RwLock::default() }
+        Lines { stack, known: RwLock::default(), cuts: RwLock::default() }
     }
 
     /// Capacitance and inductance of tracks beside each other. `sizes` has the widths of the
@@ -90,7 +92,15 @@ impl Lines {
         }
         let good = sizes.iter().all(|&s| s > 0);
         let section = if good { self.stack.section(place, &tracks) } else { None };
-        let new = section.and_then(|s| s.solve()).map(Arc::new);
+        let new = section.and_then(|s| {
+            let cut = s.key();
+            if let Some(known) = self.cuts.read().unwrap_or_else(PoisonError::into_inner).get(&cut) {
+                return known.clone();
+            }
+            let new = s.solve().map(Arc::new);
+            self.cuts.write().unwrap_or_else(PoisonError::into_inner).insert(cut, new.clone());
+            new
+        });
         let mut known = self.known.write().unwrap_or_else(PoisonError::into_inner);
         known.entry(key).or_insert(new).clone()
     }

@@ -18,6 +18,7 @@ ecad-autoroute.workspace = true
 ecad-bench.workspace = true
 ecad-board.workspace = true
 ecad-casing.workspace = true
+ecad-classes.workspace = true
 ecad-compute.workspace = true
 ecad-connect.workspace = true
 ecad-drc.workspace = true

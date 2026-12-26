@@ -29,6 +29,7 @@ mod script;
 mod serve;
 mod bench;
 mod live;
+mod signals;
 mod simulate;
 mod tidy;
 mod trace;
@@ -147,6 +148,10 @@ ecad: tools for KiCad boards and schematics
   ecad layers SCHEMATIC [NUMBER]
                                 which copper layers the board should have, why, how a maker builds
                                 them, and what gets worse with fewer; also of a BOARD
+  ecad signals BOARD            how wide the tracks of fast signals have to be on each layer and why,
+                                and which lines have to be equally long
+      --set                     write it as net classes, tuning profiles and rules
+      --all                     also signals that somebody chose a net class for
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
       --write                   also change the board, or make it if there is none
       --delete-extra  --by-reference  --keep-footprints  --locked-too
@@ -245,6 +250,7 @@ fn main() -> ExitCode {
         ["print", file, out, options @ ..] => print::run(file, out, options),
         ["make", schematic, options @ ..] => make::run(schematic, options),
         ["layers", path, options @ ..] => layers::run(path, options),
+        ["signals", board, options @ ..] => signals::run(board, options),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),
         ["drc", board, options @ ..] => drc::run(board, options),
