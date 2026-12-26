@@ -337,12 +337,14 @@ impl<'a> Router<'a> {
             }
         }
         carry.join(&mut self.world, &all, patience);
-        missing + carry.open()
+        missing + carry.open().len()
     }
 
-    /// How many tracks have no way to where their pad is now. They are not joined any more.
-    pub fn open_ends(&self) -> usize {
-        if let Action::Carry(carry) = &self.action { carry.open() } else { 0 }
+    /// What has no way to the rest of its net where the parts are now, and is not joined any more.
+    pub fn open_ends(&self) -> Vec<(NetId, Pt)> {
+        let Action::Carry(carry) = &self.action else { return Vec::new() };
+        let net = |net: Net| NetId(net.code().unwrap_or(0));
+        carry.open().iter().map(|&(n, at)| (net(n), at)).collect()
     }
 
     /// Follows the pointer. False if there is no way: a dragged thing then stays where it could
@@ -589,7 +591,7 @@ impl<'a> Router<'a> {
             Action::Route(p) => p.is_ok(),
             Action::Drag(d) => d.is_ok(),
             Action::Tune(t) => t.is_enough(),
-            Action::Carry(c) => c.open() == 0 && c.clashes().is_empty(),
+            Action::Carry(c) => c.open().is_empty() && c.clashes().is_empty(),
         }
     }
 

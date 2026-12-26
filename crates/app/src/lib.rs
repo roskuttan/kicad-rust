@@ -4,6 +4,7 @@
 mod add_parts;
 mod advice;
 pub mod app;
+mod aside;
 mod around;
 mod arrival;
 mod asked;

@@ -186,7 +186,7 @@ fn parts_take_their_tracks_along() {
             router.carry_to(&pose, patience);
             let time = clock.elapsed();
             times.push(time);
-            let open = router.open_ends();
+            let open = router.open_ends().len();
             let clashes = router.clashes().len();
             let changes = router.changes();
             router.cancel();

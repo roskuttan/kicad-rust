@@ -2,6 +2,7 @@
 //! thread of its own looks for that, so the pointer never waits for it.
 
 use crate::app::App;
+use crate::aside::Aside;
 use crate::document::Document;
 use crate::follow::{Followers, Way};
 use crate::moving::Step;
@@ -10,6 +11,7 @@ use crate::ui::Area;
 use ecad_board::{Board, EditError, Layer, NetId};
 use ecad_drc::{Finding, Kind, Live, Severity};
 use ecad_geom::{Pt, pt};
+use ecad_route::Place;
 use ecad_sexpr::NodeId;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -51,6 +53,10 @@ pub(crate) struct Clashes {
     is_open: bool,
     /// What moves. The other side of a clash is what one wants to hear of.
     own: HashSet<NodeId>,
+    /// The last answer.
+    found: Option<(Stand, Found)>,
+    /// It has been shown, and whether the router was done with that place.
+    told: Option<bool>,
     /// Where something is wrong, and whether it is an error.
     marks: Vec<(Pt, bool)>,
     /// The worst of it.
@@ -77,7 +83,7 @@ impl Clashes {
             }
         });
         let (asked, marks) = (Stand::default(), Vec::new());
-        Clashes { asks, news, asked, is_open: false, own, marks, words: None }
+        Clashes { asks, news, asked, is_open: false, own, found: None, told: None, marks, words: None }
     }
 }
 
@@ -127,24 +133,27 @@ impl App {
                 // Nothing is new where they came from.
                 c.is_open = !stand.is_start();
                 if stand.is_start() {
-                    (c.marks, c.words) = (Vec::new(), None);
+                    (c.found, c.marks, c.words) = (None, Vec::new(), None);
                 } else {
                     let _ = c.asks.send(stand);
                 }
             }
         }
-        let heard = m.clashes.as_mut().is_some_and(|c| self.hear_clashes(c));
+        let heard = match &mut m.clashes {
+            Some(c) => self.hear_clashes(c, m.aside.as_ref()),
+            None => false,
+        };
         self.moving = Some(m);
         if heard {
             self.pass(0.0);
         }
     }
 
-    fn hear_clashes(&mut self, c: &mut Clashes) -> bool {
-        let mut last = None;
+    /// `aside` moves tracks out of the way, so those don't count.
+    fn hear_clashes(&mut self, c: &mut Clashes, aside: Option<&Aside>) -> bool {
         loop {
             match c.news.try_recv() {
-                Ok(news) => last = Some(news),
+                Ok(news) => (c.found, c.told) = (Some(news), None),
                 Err(TryRecvError::Empty) => break,
                 // Nobody should take silence for a good sign.
                 Err(TryRecvError::Disconnected) if c.words.is_none() => {
@@ -156,12 +165,36 @@ impl App {
                 Err(TryRecvError::Disconnected) => break,
             }
         }
-        let Some((stand, found)) = last.filter(|_| !c.asked.is_start()) else { return false };
-        c.is_open = stand != c.asked;
+        // Only once both have looked at the same place.
+        let Some((stand, found)) = &c.found else { return false };
+        let answer = aside.and_then(|a| a.at(stand));
+        let is_final = match (aside, answer) {
+            (None, _) => true,
+            (Some(_), None) => return false,
+            (Some(_), Some(answer)) => answer.is_final,
+        };
+        if c.told == Some(is_final) {
+            return false;
+        }
+        c.told = Some(is_final);
+        c.is_open = *stand != c.asked || !is_final;
         match found {
             Ok(found) => {
+                let mut found: Vec<&Finding<Kind>> = found.iter().collect();
+                if let (Some(answer), Some(doc)) = (answer, &self.doc) {
+                    let node = |p: Place| p.on(&doc.board).node();
+                    let gone: HashSet<NodeId> =
+                        answer.changes().hidden().filter_map(node).collect();
+                    found.retain(|f| !f.items.iter().any(|i| gone.contains(&i.node)));
+                }
                 c.marks = found.iter().map(|f| (f.at, f.severity == Severity::Error)).collect();
                 c.words = self.clash_words(&found, &c.own);
+                if let Some(answer) = answer {
+                    c.marks.extend(answer.open.iter().map(|o| (o.1, true)));
+                    let words = [c.words.take(), self.open_words(answer)];
+                    let words: Vec<String> = words.into_iter().flatten().collect();
+                    c.words = (!words.is_empty()).then(|| words.join(". "));
+                }
             }
             Err(e) => {
                 (c.marks, c.words) = (Vec::new(), Some(format!("This cannot be put here: {e}")))
@@ -171,7 +204,7 @@ impl App {
     }
 
     /// The worst thing that would be wrong, in a few words.
-    fn clash_words(&self, found: &[Finding<Kind>], own: &HashSet<NodeId>) -> Option<String> {
+    fn clash_words(&self, found: &[&Finding<Kind>], own: &HashSet<NodeId>) -> Option<String> {
         let first = found.first()?;
         let doc = self.doc.as_ref()?;
         let mut names = first.items.iter().filter_map(|i| name_of(doc, i.node));

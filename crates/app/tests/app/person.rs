@@ -22,6 +22,11 @@ impl Person {
     pub fn does(&mut self, e: Event) {
         self.now += 0.01;
         self.app.update([e], self.now);
+        // The router may need a moment for the tracks of a part that was put down.
+        while self.app.is_landing() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            self.wait(0.01);
+        }
     }
 
     pub fn wait(&mut self, seconds: f64) {

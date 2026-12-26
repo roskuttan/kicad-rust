@@ -141,7 +141,8 @@ pub struct Carry {
     last: Option<NodeId>,
     moved: Vec<Moved>,
     /// How many of the strands have no way.
-    open: usize,
+    /// Things that are not joined any more, and where they are.
+    open: Vec<(Net, Pt)>,
     /// Tracks and vias that could not make way.
     clashes: Vec<ItemId>,
 }
@@ -489,7 +490,7 @@ impl Carry {
             base,
             last: None,
             moved: Vec::new(),
-            open: 0,
+            open: Vec::new(),
             clashes: Vec::new(),
             settings,
         }
@@ -499,7 +500,8 @@ impl Carry {
     pub fn go_to(&mut self, world: &mut World, pose: &Pose, patience: Duration) {
         let until = Instant::now() + patience;
         world.kill_children(self.base);
-        (self.last, self.open) = (None, 0);
+        self.last = None;
+        self.open.clear();
         self.clashes.clear();
         self.moved.clear();
         if pose.is_start() {
@@ -643,14 +645,14 @@ impl Carry {
     }
 
     /// Makes sure that all pads are joined as they were at the start, and joins what is not. Gives
-    /// how many could not be joined.
+    /// what could not be joined.
     fn join_lost(
         &mut self,
         world: &mut World,
         shove: &mut Shove,
         mend: &mut Mend,
         unlaid: &HashSet<Net>,
-    ) -> usize {
+    ) -> Vec<(Net, Pt)> {
         let (gone, new) = world.changes(shove.current());
         let nets = gone.iter().chain(&new).map(|id| world.item(*id).net).filter(|n| n.is_some());
         let nets: BTreeSet<Net> = nets.collect();
@@ -658,7 +660,7 @@ impl Carry {
             let all = world.in_net(node, net, Kinds::ANY).into_iter();
             all.filter(|&id| !id.is_hole() && is_fixed(world.item(id))).collect::<Vec<ItemId>>()
         };
-        let mut open = 0;
+        let mut open = Vec::new();
         for net in nets {
             let groups = self.groups.entry(net).or_insert_with(|| {
                 let mut left = pads(world, ROOT, net);
@@ -696,7 +698,7 @@ impl Carry {
                         continue;
                     }
                     // The rest is looked at from there.
-                    open += 1;
+                    open.push((net, near));
                 }
             }
             self.clear_rests(world, shove.current(), mend, net);
@@ -713,12 +715,14 @@ impl Carry {
         let joints = std::mem::take(&mut self.joints);
         let mut mend = Mend::new(joints, self.settings.corners, until);
         mend.may_take = self.settings.mode == Mode::Shove;
-        self.open = 0;
+        self.open.clear();
         for &(net, near, ends) in gaps {
             let is_joined = shove.try_out(world, |shove, world| {
                 mend.join(world, shove.current(), net, near, ends)
             });
-            self.open += usize::from(!is_joined);
+            if !is_joined {
+                self.open.push((net, near));
+            }
         }
         self.trim(world, shove.current(), &mend);
         self.last = Some(shove.current());
@@ -980,9 +984,10 @@ impl Carry {
         origin.is_some_and(|o| self.given.contains(&o))
     }
 
-    /// How many tracks have no way to where their pad is now.
-    pub fn open(&self) -> usize {
-        self.open
+    /// Pads and other things that are not joined to the rest of their net any more, as there is
+    /// no way.
+    pub fn open(&self) -> &[(Net, Pt)] {
+        &self.open
     }
 
     /// The tracks and vias that are in the way of what moved and could not make way.
