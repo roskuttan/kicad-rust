@@ -107,4 +107,13 @@ fn net_ties_join_nets_on_purpose() {
     let part = |ties: &str| footprint(&(ties.to_owned() + &pads.concat() + line));
     assert_eq!(messages(&part("")), [clearance("0.0000"), clearance("0.0000")]);
     assert!(messages(&part(r#"(net_tie_pad_groups "1,2")"#)).is_empty());
+    // A keyword did the same in boards of KiCad 6.
+    let old = |version: u32| {
+        let items = part(r#"(tags "net tie")"#).replace(r#"(net "A")"#, r#"(net 1 "A")"#).replace(r#"(net "B")"#, r#"(net 2 "B")"#);
+        let nets = r#"(net 0 "") (net 1 "A") (net 2 "B")"#;
+        let text = format!(r#"(kicad_pcb (version {version}) (layers (0 "F.Cu" signal) (31 "B.Cu" signal)) {nets} {items})"#);
+        let found = ecad_drc::check(ecad_board::Board::parse(text).unwrap(), true).findings;
+        found.iter().filter(|f| f.kind == Kind::Clearance).count()
+    };
+    assert_eq!((old(20211014), old(20221018)), (0, 2));
 }

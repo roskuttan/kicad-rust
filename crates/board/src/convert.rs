@@ -165,6 +165,26 @@ pub(crate) fn convert(doc: &mut Doc, n: NodeId, from: u32, to: u32) {
     }
 }
 
+/// The groups of pads that a footprint joins on purpose, each as text such as `1, 2`. `version` is
+/// that of the file it is in.
+pub fn net_tie_groups(doc: &Doc, footprint: NodeId, version: u32) -> Vec<String> {
+    let groups = doc.find(footprint, "net_tie_pad_groups").into_iter().flat_map(|t| doc.args(t));
+    let mut groups: Vec<String> = groups.map(|t| doc.text(t).into_owned()).collect();
+    groups.extend(tie_by_keyword(doc, footprint, version));
+    groups
+}
+
+/// All pads, if the footprint is from the time when a keyword made it a net tie.
+fn tie_by_keyword(doc: &Doc, footprint: NodeId, version: u32) -> Option<String> {
+    let tags = doc.find(footprint, "tags").and_then(|t| doc.arg(t, 0))?;
+    if version > LAST_NET_TIES_BY_KEYWORD || !doc.text(tags).to_lowercase().starts_with("net tie") {
+        return None;
+    }
+    let pads = doc.find_all(footprint, "pad").filter_map(|p| doc.arg(p, 0));
+    let numbers: Vec<_> = pads.map(|p| doc.text(p)).filter(|n| !n.is_empty()).collect();
+    (!numbers.is_empty()).then(|| numbers.join(", "))
+}
+
 fn old_attributes(doc: &mut Doc, n: NodeId, from: u32, to: u32) {
     if let Some(attr) = doc.find(n, "attr") {
         let head = doc.children(attr).next();
@@ -174,12 +194,9 @@ fn old_attributes(doc: &mut Doc, n: NodeId, from: u32, to: u32) {
         let list = doc.new_list(&[head, word]);
         doc.append(n, list);
     }
-    let tie = doc.find(n, "tags").and_then(|t| doc.arg(t, 0));
-    let is_tie = tie.is_some_and(|t| doc.text(t).to_lowercase().starts_with("net tie"));
-    if is_tie && from <= LAST_NET_TIES_BY_KEYWORD && to > LAST_NET_TIES_BY_KEYWORD {
-        let numbers =
-            doc.find_all(n, "pad").filter_map(|p| Some(doc.text(doc.arg(p, 0)?).into_owned()));
-        let group = numbers.collect::<Vec<_>>().join(", ");
+    if to > LAST_NET_TIES_BY_KEYWORD
+        && let Some(group) = tie_by_keyword(doc, n, from)
+    {
         let (head, group) = (doc.new_atom("net_tie_pad_groups"), doc.new_str(&group));
         let list = doc.new_list(&[head, group]);
         doc.append(n, list);
