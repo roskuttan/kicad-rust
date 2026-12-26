@@ -9,7 +9,7 @@ Goal: the running board (F11, `ecad live`) runs the real, compiled program of it
 - `chip.rs`: `Chip::of(name)` finds either, with its pins, `Facts` (resistances, thresholds) and `start(&firmware, quartz)`, which gives a `Core`. All times of a `Core` are in seconds, as an STM32 changes its clock while it runs. A new family is added there, and the board needs nothing new.
 - `crates/bench/src/live/brain.rs` joins it to the circuit. `Live::processors()`, `.load(part, &firmware)`, `.said(part)`, `.say(part, bytes)`.
 - Command: `ecad live BOARD [--program [U1=]FILE] say "text\n" ...`. Examples `avr` and `arm` of `ecad-mcu` run a program without a board.
-- Window (`crates/app/src/live/programs.rs`): the newest `.hex`, `.elf` or `.bin` in the folder of the project is taken by itself (`programs_near`), any other is dropped on the window or chosen. The file is looked at each second, so a new build starts by itself. The list shows what the processor says and has a field to type to it.
+- Window (`crates/app/src/live/programs.rs`): the newest `.hex`, `.elf`, `.bin` or `main.py` in the folder of the project is taken by itself (`programs_near`), any other is dropped on the window or chosen. The file is looked at each second, so a new build starts by itself. The list shows what the processor says and has a field to type to it.
 
 ## How it works
 - `Avr::run(until)` stops when a pin that is joined to something changes, or when it has to know a voltage (`Stop::Sample`, answered by `give`). So it runs ahead of the circuit, which then steps up to that moment. If an input crosses its threshold before that, the processor goes back to a copy of itself (3 KB, an STM32 about 25) and comes again up to the crossing.

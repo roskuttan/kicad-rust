@@ -562,6 +562,19 @@ fn module() -> Table {
 }
 
 #[test]
+fn an_esp32_sleeps_deeply_and_wakes() {
+    let mut t = module();
+    let part = t.live.processors()[0].part;
+    let program = flash::flash_with(&flash::SLEEPER);
+    t.live.load(part, &read_firmware(&program).unwrap()).unwrap();
+    t.run(0.09);
+    assert_eq!(t.does(), Doing::Sleeps);
+    t.run(0.09);
+    let said = String::from_utf8(t.live.said(part)).unwrap();
+    assert!(t.does() == Doing::Runs && said.contains("slept") && said.contains("woke"), "{said}");
+}
+
+#[test]
 fn an_esp32_runs_its_program() {
     let mut t = module();
     let part = t.live.processors()[0].part;

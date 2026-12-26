@@ -62,7 +62,9 @@ impl Program {
             Some(firmware) => firmware,
             None => {
                 let python = Python::of(chip).ok_or_else(|| {
-                    Lack::Other(format!("This program needs MicroPython for {chip}. Put its file beside it."))
+                    Lack::Other(format!(
+                        "This program needs MicroPython for {chip}. Put its file beside it."
+                    ))
                 })?;
                 read(&python.kept().ok_or(Lack::Python(python))?).map_err(other)?
             }
@@ -84,7 +86,8 @@ pub fn changed(path: &Path) -> Option<SystemTime> {
 
 /// Files that a program may read, by the end of their names.
 const DATA: [&str; 14] = [
-    "json", "html", "htm", "css", "js", "txt", "csv", "ini", "cfg", "toml", "pbm", "bmp", "bin", "raw",
+    "json", "html", "htm", "css", "js", "txt", "csv", "ini", "cfg", "toml", "pbm", "bmp", "bin",
+    "raw",
 ];
 /// So many folders deep, and no more files than this are looked at.
 const DEEP: usize = 4;
@@ -110,7 +113,9 @@ fn scripts(main: &Path) -> Vec<Script> {
         for (name, path) in &all {
             let own = name.strip_prefix("lib/").unwrap_or(name);
             let is_wanted = match own.rsplit_once('.') {
-                Some((module, "py" | "mpy")) => wants.contains(module.split('/').next().unwrap_or(module)),
+                Some((module, "py" | "mpy")) => {
+                    wants.contains(module.split('/').next().unwrap_or(module))
+                }
                 _ => is_named(&text, name),
             };
             let is_itself = folder.join(name) == main || name == "main.py";
@@ -179,7 +184,8 @@ fn files(folder: &Path) -> BTreeMap<String, PathBuf> {
                 folders.push((path, format!("{before}{name}/"), deep + 1));
             } else if !is_folder {
                 let end = name.rsplit_once('.').map(|e| e.1.to_ascii_lowercase());
-                let is_it = end.is_some_and(|e| e == "py" || e == "mpy" || DATA.contains(&e.as_str()));
+                let is_it =
+                    end.is_some_and(|e| e == "py" || e == "mpy" || DATA.contains(&e.as_str()));
                 if is_it {
                     out.insert(format!("{before}{name}"), path);
                 }
@@ -237,7 +243,8 @@ impl Teacher {
 
     fn steps(scripts: &[Script]) -> VecDeque<(Vec<u8>, &'static [u8])> {
         // First it only waits until the processor is ready.
-        let mut out = VecDeque::from([(Vec::new(), &b">>> "[..]), (RAW.to_vec(), &b"exit\r\n>"[..])]);
+        let mut out =
+            VecDeque::from([(Vec::new(), &b">>> "[..]), (RAW.to_vec(), &b"exit\r\n>"[..])]);
         let mut tell = |text: String| {
             let mut bytes = text.into_bytes();
             bytes.push(DO);
@@ -276,7 +283,9 @@ impl Teacher {
         if is_held {
             self.since = now;
         }
-        let end = |all: &[u8], end: &[u8]| all.windows(end.len()).position(|w| w == end).map(|k| k + end.len());
+        let end = |all: &[u8], end: &[u8]| {
+            all.windows(end.len()).position(|w| w == end).map(|k| k + end.len())
+        };
         let Some((_, wanted)) = self.steps.front() else { return (Vec::new(), Some(Vec::new())) };
         // A command that failed says why between two marks.
         if let Some(k) = end(&self.heard, wanted) {
@@ -359,7 +368,10 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("ecad-python-{}", std::process::id()));
         std::fs::create_dir_all(folder.join("lib/net")).unwrap();
         let write = |name: &str, text: &str| std::fs::write(folder.join(name), text).unwrap();
-        write("lamp.py", "import time, ssd1306\nfrom net.web import serve  # and other\nopen('/page.html')\n");
+        write(
+            "lamp.py",
+            "import time, ssd1306\nfrom net.web import serve  # and other\nopen('/page.html')\n",
+        );
         write("lib/ssd1306.py", "import framebuf\n");
         write("lib/net/web.py", "import helper\n");
         write("lib/net/__init__.py", "");
@@ -367,10 +379,17 @@ mod tests {
         write("other.py", "");
         write("page.html", "<p>");
         write("bill.csv", "");
-        let names: Vec<String> = scripts(&folder.join("lamp.py")).into_iter().map(|s| s.0).collect();
+        let names: Vec<String> =
+            scripts(&folder.join("lamp.py")).into_iter().map(|s| s.0).collect();
         std::fs::remove_dir_all(&folder).unwrap();
-        let wanted =
-            ["helper.py", "lib/net/__init__.py", "lib/net/web.py", "lib/ssd1306.py", "page.html", "main.py"];
+        let wanted = [
+            "helper.py",
+            "lib/net/__init__.py",
+            "lib/net/web.py",
+            "lib/ssd1306.py",
+            "page.html",
+            "main.py",
+        ];
         assert_eq!(names, wanted);
     }
 
