@@ -15,6 +15,7 @@ pub mod part;
 pub mod pinout;
 pub mod pins;
 pub mod sold;
+mod power;
 pub mod standard;
 pub mod table;
 pub mod truth;

@@ -1,6 +1,7 @@
 //! From the dimensions that a footprint is made of to the body that stands on it.
 
-use crate::{Balls, Casing, Chip, ChipKind, Dual, FIELD, GullWing, Header, NoLead, Pins};
+use crate::{Back, Balls, Casing, Chip, ChipKind, Dual, FIELD, GullWing, Header, NoLead, Pins};
+use crate::{Tab, Upright};
 use ecad_package::{Density, Form, Made, Mistake, Package, Size};
 
 /// What a footprint does not need to know, but the eye sees. All in millimetres.
@@ -121,6 +122,46 @@ impl Casing {
                 };
                 let (length, width, contact) = (one(length), one(width), one(contact));
                 Casing::Chip(Chip { kind, length, width, height, contact })
+            }
+            Package::Tab { body, span, out, lead_length, lead_width, pitch, pins, tab, .. } => {
+                let thick = more.thick.unwrap_or(if height < 1.8 { 0.4 } else { 0.5 });
+                Casing::Tab(Tab {
+                    body: two(body),
+                    span: one(span),
+                    out: one(out),
+                    height,
+                    standoff: more.gap.unwrap_or(0.05).min(0.2 * height),
+                    lead: [one(lead_width), one(lead_length), thick.min(0.3 * height)],
+                    pitch: *pitch as f32,
+                    rows: pins.rows,
+                    cut: pins.gaps.clone(),
+                    tab: two(tab),
+                })
+            }
+            Package::Upright { name, body, lead, pitch, rows, behind } => {
+                let body = two(body);
+                let name = name.to_uppercase();
+                let has = |all: &[&str]| all.iter().any(|n| name.contains(n));
+                let back = match () {
+                    _ if body[0] < 6.0 => Back::Round,
+                    _ if has(&["TO-220F", "TO-220CF", "FULL", "TO-3PF", "TO-247F"]) => {
+                        Back::Plastic
+                    }
+                    _ if body[0] > 14.0 => Back::Plate,
+                    _ => Back::Tab,
+                };
+                let thick = more.thick.unwrap_or(if body[0] > 14.0 { 0.6 } else { 0.5 });
+                let diagonal = *lead as f32;
+                let wide = (diagonal * diagonal - thick * thick).max(0.0).sqrt().max(0.3);
+                Casing::Upright(Upright {
+                    back,
+                    body,
+                    height,
+                    lead: [wide, thick],
+                    pitch: *pitch as f32,
+                    rows: *rows,
+                    behind: *behind as f32,
+                })
             }
             Package::Through { body, lead, pitch, rows, between, in_pairs, .. } => {
                 let (lead, pitch) = (*lead as f32, *pitch as f32);

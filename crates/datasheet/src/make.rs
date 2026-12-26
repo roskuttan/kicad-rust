@@ -5,6 +5,7 @@ use crate::facts;
 use crate::outline::{self, Outline};
 use crate::page::Page;
 use crate::part::{self, Part, Sure};
+use crate::power;
 use crate::sold::{self, Sold};
 use crate::standard;
 use ecad_package::{Density, Form, Inside, Kind, Made, MadeSymbol, Pin, Symbol, match_pads};
@@ -119,7 +120,8 @@ fn names_of_title(pages: &[Page]) -> Vec<String> {
 
 /// Whether two names of packages can mean the same.
 fn is_family(one: &str, other: &str) -> bool {
-    const SAME: [&[&str]; 7] = [
+    const SAME: [&[&str]; 8] = [
+        &["TO-220", "TO-220F"],
         &["SOIC", "SOP", "HSOP"],
         &["QSOP", "SSOP"],
         &["MSOP", "VSSOP", "HVSSOP"],
@@ -219,7 +221,8 @@ fn doubts(part: &Part) -> Vec<String> {
     if let Some(p) = part.pins.iter().map(|(p, _)| p).find(is_odd) {
         out.push(format!("{} is an odd name for pin {}", p.name, p.number));
     }
-    if let Some((a, b)) = twice {
+    // Of a transistor the metal is a pin of its own.
+    if let Some((a, b)) = twice.filter(|_| part.inside.is_none()) {
         out.push(format!("pins {} and {} have the same name {}", a.number, b.number, a.name));
     }
     out
@@ -263,7 +266,10 @@ fn ready(
     let mut footprint = None;
     let mut pages = part.pages.clone();
     if let Some(o) = sizes {
-        package = format!("{}-{}", o.family, o.pins);
+        package = match o.pins {
+            2 => o.family.clone(),
+            n => format!("{}-{n}", o.family),
+        };
         pages.extend((o.page > 0).then_some(o.page));
         open.extend(o.doubts.iter().map(|d| format!("{package}: {d}")));
         // Parts with leads seldom have a metal area below, but their names say it.
@@ -302,6 +308,13 @@ fn ready(
                 }
                 if !o.sizes.contains_key("pad") {
                     pins.retain(|p| p.number != "EP");
+                }
+                if has_tab(o) {
+                    // The metal is the same as one of the leads, and is often not counted.
+                    let is_pad = |p: &Pin| made.pads.iter().any(|q| q.0 == p.number);
+                    let own: Vec<String> =
+                        pins.iter().filter(|p| is_pad(p)).map(|p| p.name.clone()).collect();
+                    pins.retain(|p| is_pad(p) || !own.contains(&p.name));
                 }
                 let lone = match_pads(&mut pins, &made);
                 if !lone.pads.is_empty() || !lone.pins.is_empty() {
@@ -343,6 +356,29 @@ fn ready(
     })
 }
 
+fn has_tab(o: &Outline) -> bool {
+    matches!(o.form, Form::Tab | Form::Upright)
+}
+
+/// The last pin of a transistor can be its metal, which is joined to one of the others.
+fn is_metal_last(part: &Part) -> bool {
+    let names: Vec<&str> = part.pins.iter().map(|(p, _)| p.name.as_str()).collect();
+    names.split_last().is_some_and(|(last, rest)| rest.contains(last))
+}
+
+/// The packages that the text beside the pins of a transistor names, or else the whole sheet.
+fn named_nearby(pages: &[Page], part: &Part, rest: &[Page]) -> String {
+    let near = part.pages.iter().filter_map(|p| pages.get(p - 1));
+    let kinds = |p: &Page| -> Vec<&str> {
+        let mut all: Vec<&str> =
+            p.words.iter().flat_map(|w| families(&w.text)).map(|f| f.0).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    };
+    near.chain(rest).map(kinds).find(|k| !k.is_empty()).unwrap_or_default().join(" ")
+}
+
 /// All parts in a data sheet, in each of their packages.
 pub fn parts(pages: &[Page], density: Density) -> Vec<Ready> {
     parts_sold(pages, density, &[])
@@ -361,10 +397,22 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
     codes.sort_unstable();
     codes.dedup();
     let is_new = |c: &&str| !sizes.iter().any(|o| o.code == *c && !o.lacks_metal());
-    let mut more: Vec<Outline> = codes.into_iter().filter(is_new).filter_map(book::find).collect();
+    let mut more: Vec<Outline> = codes
+        .into_iter()
+        .filter(is_new)
+        .filter_map(|c| book::find(c).or_else(|| power::find(c, pages)))
+        .collect();
     // Old codes name the same packages once more.
     more.sort_by(|a, b| a.code.cmp(&b.code));
     more.dedup_by(|a, b| a.code == b.code);
+    // The name and the code of one drawing.
+    let mut own: Vec<Outline> = Vec::new();
+    for m in more {
+        if !own.iter().any(|o| o.family == m.family && o.sizes == m.sizes) {
+            own.push(m);
+        }
+    }
+    let mut more = own;
     more.retain(|m| !sizes.iter().any(|o| o.code == m.code && !o.lacks_metal()));
     sizes.retain(|o| !more.iter().any(|m| m.code == o.code));
     sizes.extend(more);
@@ -382,7 +430,7 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
             && others().all(|q| count(q) == count(p) && q.package != p.package)
     });
     let has_one = is_alike || read.len() == 1 && has_one_pinout(pages);
-    for part in read {
+    for mut part in read {
         let is_for_all = has_one && part.sides.is_some();
         let mut mine: Vec<String> = names_in(&part.title);
         // `ISL6622ACBZ` in a title is one of the parts in the heading, `VDD33` is none.
@@ -392,9 +440,23 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
             mine.clone_from(&names);
         }
         let count = part.pins.iter().filter(|(p, _)| p.number != "EP").count();
+        let has_metal = is_metal_last(&part);
+        let is_count =
+            |o: &Outline| o.pins as usize + usize::from(has_metal && has_tab(o)) == count;
+        let is_count = |o: &Outline| o.pins as usize == count || is_count(o);
+        let mut beside = String::new();
+        if part.inside.is_some() && part.package.is_empty() {
+            if sizes.iter().any(is_count) {
+                beside = named_nearby(pages, &part, &[]);
+            } else {
+                part.package = named_nearby(pages, &part, pages);
+            }
+        }
+        let part = &part;
+        let beside = families(&beside);
         let families = families(&part.package);
         let fits = |o: &&Outline| {
-            o.pins as usize == count
+            is_count(o)
                 && (families.is_empty() || families.iter().any(|f| is_family(f.0, &o.family)))
                 && part.sides.is_none_or(|s| {
                     let four = matches!(o.form, Form::FourSides | Form::NoLeadFour);
@@ -406,8 +468,16 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
         let mut fitting: Vec<&Outline> = sizes.iter().filter(fits).collect();
         let usual: Vec<Outline> = families
             .iter()
+            .chain(&beside)
             .filter(|f| !fitting.iter().any(|o| is_family(f.0, &o.family)))
-            .filter_map(|f| standard::find(f.0, count as u32))
+            .filter_map(|f| {
+                let known = standard::find(f.0, count as u32);
+                known.or_else(|| {
+                    (count.saturating_sub(1) as u32..=count as u32)
+                        .find_map(|n| power::usual(f.0, n))
+                })
+            })
+            .filter(is_count)
             .collect();
         fitting.extend(&usual);
         for name in &mine {
@@ -453,7 +523,7 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
                     }
                 }
                 let own = figures.get(name).map_or("", String::as_str);
-                let Some(mut r) = ready(name, &symbol, &part, o, density, own) else { return };
+                let Some(mut r) = ready(name, &symbol, part, o, density, own) else { return };
                 if !is_named && names.len() > 1 && sold.is_empty() && !is_for_all {
                     r.open.push(format!(
                         "the drawing does not say which of {} it is",
