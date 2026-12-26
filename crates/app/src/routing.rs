@@ -6,6 +6,7 @@ use crate::beside::News;
 use crate::camera::Point;
 use crate::document::{Document, Target};
 use crate::drawing::Drawing;
+use crate::fanout::Fanout;
 use crate::guide_view::color_of;
 use crate::icons::Icon;
 use crate::input::Key;
@@ -32,7 +33,7 @@ const WAIT: Duration = Duration::from_millis(4);
 /// How long a command waits for a track to be put on the board.
 const PATIENCE: Duration = Duration::from_secs(2);
 /// Widths that are often used.
-const WIDTHS: [Nm; 13] = [
+pub(crate) const WIDTHS: [Nm; 13] = [
     100_000, 150_000, 200_000, 250_000, 300_000, 400_000, 500_000, 600_000, 800_000, 1_000_000,
     1_500_000, 2_000_000, 3_000_000,
 ];
@@ -40,7 +41,7 @@ const WIDTHS: [Nm; 13] = [
 const GAPS: [Nm; 10] =
     [100_000, 125_000, 150_000, 175_000, 200_000, 250_000, 300_000, 400_000, 500_000, 1_000_000];
 /// Vias that are often used: diameter and drill.
-const VIAS: [(Nm, Nm); 7] = [
+pub(crate) const VIAS: [(Nm, Nm); 7] = [
     (450_000, 200_000),
     (500_000, 250_000),
     (600_000, 300_000),
@@ -220,7 +221,8 @@ impl App {
 
     /// Whether the router still works on what was asked for.
     pub fn is_routing(&self) -> bool {
-        self.laying().is_some_and(Laying::is_due) || self.is_matching()
+        let fans = self.fanout().is_some_and(Fanout::is_due);
+        self.laying().is_some_and(Laying::is_due) || self.is_matching() || fans
     }
 
     /// What is being laid, dragged or made longer, other copper that moves aside, and the items
@@ -239,7 +241,7 @@ impl App {
             let (head, pushed) = (laid.map(|l| &l.head), laid.map(|l| &l.pushed));
             return Some(Ghost { head, pushed, hidden: &t.hidden, is_ok, is_on: t.is_on });
         }
-        d.matching.as_ref().map(Matching::ghost)
+        d.matching.as_ref().map(Matching::ghost).or(d.fanout.as_ref().map(Fanout::ghost))
     }
 
     /// Takes up the tool. If it is in use already, it starts a track where the pointer is, or

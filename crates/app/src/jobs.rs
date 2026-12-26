@@ -121,6 +121,11 @@ const ROUTE: &[Entry] = &[
         "Match the lengths of tracks",
         "For signals that have to arrive together",
     ),
+    run(
+        Command::Fanout,
+        "Lead all pads of a chip out",
+        "For chips with rows of pads below them. Then the rest is easy to route",
+    ),
     run(Command::Zone, "Fill an area with copper", "Mostly for ground"),
     run(Command::Fill, "Fill all copper areas again", "After tracks or parts have moved"),
     run(Command::NextLoose, "Go to the next open connection", "What is not joined yet"),
