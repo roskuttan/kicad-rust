@@ -67,7 +67,7 @@ fn another_shape_keeps_the_holes_that_fit() {
     };
     board.edit("", |e| e.add(&hole(95)).and_then(|_| e.add(&hole(125)))).unwrap();
     let old = find(&board).unwrap();
-    assert_eq!((old.form, old.edge.len()), ("60x40".parse().ok(), 4));
+    assert_eq!((old.form, old.edge.len()), ("60x40".parse().ok(), 1));
     let form: Form = "circle 40".parse().unwrap();
     let (new, lost) =
         board.edit("", |e| put(e, Some(&old), &form.paths(old.center()))).unwrap();

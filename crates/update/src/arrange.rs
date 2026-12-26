@@ -88,7 +88,8 @@ impl Yard {
 /// given them a place yet.
 pub fn wait(board: &Board) -> bool {
     let parts: Vec<Rect> = board.footprints.iter().filter(|f| !f.locked).map(extent).collect();
-    if parts.is_empty() {
+    // One alone is not a row.
+    if parts.len() < 2 {
         return false;
     }
     let is_near = |a: i64, b: i64| (a - b).abs() <= 2 * i64::from(GRID);

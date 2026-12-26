@@ -2,7 +2,7 @@
 //! before it is taken. A board that we made is made again in its new shape.
 
 use crate::app::{App, Command};
-use crate::document::Document;
+use crate::document::{Document, Target};
 use crate::facts::Unit;
 use crate::icons::Icon;
 use crate::input::Key;
@@ -12,10 +12,11 @@ use crate::measure;
 use crate::sketch::Sketch;
 use crate::theme;
 use crate::ui::{Area, Side, TextStyle, id, text};
-use ecad_board::{Board, Edit, EditError};
+use ecad_board::{Board, Edit, EditError, Layer};
 use ecad_geom::{MM, Nm, Pt, Rect, pt};
 use ecad_outline::{Form, Found, Kind, Path, find, put, room};
 use ecad_sexpr::NodeId;
+use ecad_scene::Source;
 use ecad_shape::closed::board_area;
 use std::sync::{Arc, Weak};
 
@@ -26,7 +27,7 @@ const USUAL: f64 = 2000.0;
 /// Between a new board and the parts that wait below it.
 const ABOVE: Nm = 10 * MM;
 const CURVES: Nm = 10_000;
-const FIELD: f32 = 118.0;
+const FIELD: f32 = 86.0;
 const BODY: TextStyle = text(theme::BODY, theme::TEXT);
 const QUIET: TextStyle = text(theme::BODY, theme::QUIET);
 
@@ -38,6 +39,8 @@ pub(crate) struct Shaping {
     /// `None` while the board keeps a shape of its own.
     form: Option<Form>,
     center: Pt,
+    /// A new board ends here, as its parts wait below.
+    bottom: Option<Nm>,
     /// How many square millimetres the board has now, and its parts need.
     has: f64,
     needs: f64,
@@ -62,6 +65,17 @@ fn icon(kind: Kind) -> Icon {
         Kind::Circle => Icon::Circle,
         Kind::Ring => Icon::Ring,
         Kind::Ell => Icon::Ell,
+    }
+}
+
+/// The sizes of a shape by the rows they stand in: across and down in one.
+fn rows(kind: Kind) -> &'static [(&'static str, &'static [usize])] {
+    match kind {
+        Kind::Rectangle => &[("Size", &[0, 1])],
+        Kind::Rounded => &[("Size", &[0, 1]), ("Corner radius", &[2])],
+        Kind::Circle => &[("Diameter", &[0])],
+        Kind::Ring => &[("Diameter", &[0]), ("Hole", &[1])],
+        Kind::Ell => &[("Size", &[0, 1]), ("Cut out", &[2, 3]), ("Corner radius", &[4])],
     }
 }
 
@@ -100,6 +114,7 @@ impl Shaping {
             found,
             form,
             center: center.unwrap_or_default(),
+            bottom: None,
             has,
             needs,
             typing: None,
@@ -121,14 +136,18 @@ impl Shaping {
         if parts.is_empty() {
             return;
         }
-        let height = self.form.map_or(0, |f| f.extent().1);
         if ecad_update::wait(&doc.board) {
-            self.center.y = round(parts.min.y - ABOVE - height / 2);
+            self.bottom = Some(round(parts.min.y - ABOVE));
         } else if let Some(form) = self.form {
             let (w, h) = (parts.size().0 as Nm + 4 * MM, parts.size().1 as Nm + 4 * MM);
             let (own_w, own_h) = form.extent();
             self.form = Some(form.pulled(round(w).max(own_w), round(h).max(own_h)));
         }
+    }
+
+    fn center_of(&self, form: &Form) -> Pt {
+        let y = self.bottom.map_or(self.center.y, |b| b - form.extent().1 / 2);
+        pt(self.center.x, y)
     }
 
     /// Whether the board has this shape already.
@@ -159,7 +178,7 @@ impl Sketch {
     fn next_shape(&self) -> Option<(Form, Pt)> {
         let shape = self.shape.as_ref()?;
         match self.all()[..] {
-            [] => shape.form.map(|f| (f, shape.center)),
+            [] => shape.form.map(|f| (f, shape.center_of(&f))),
             [a, b, ..] => shape.pulled(a, b),
             [_] => None,
         }
@@ -226,7 +245,40 @@ impl App {
             s.choose(kind);
             s.typing = None;
         }
+        self.try_shape();
+    }
+
+    /// Shows the shape, all of it.
+    fn try_shape(&mut self) {
         self.try_sketch();
+        let next = self.drawing.as_ref().and_then(|d| d.sketch.as_ref()?.next_shape());
+        let (Some((form, c)), Some(doc)) = (next, &self.doc) else { return };
+        let (w, h) = form.extent();
+        let half = pt(w / 2, h / 2);
+        let edge = Rect { min: c - half, max: c + half };
+        let [left, top, right, bottom] = self.insets();
+        let [w, h] = self.camera.size();
+        let is_seen = |p: Pt| {
+            let [x, y] = self.camera.to_screen([p.x as f64, p.y as f64]);
+            (left..w - right).contains(&x) && (top..h - bottom).contains(&y)
+        };
+        if !(is_seen(edge.min) && is_seen(edge.max)) {
+            let all = edge.union(doc.outline());
+            self.camera.fly(all, self.insets(), 1.0);
+        }
+    }
+
+    /// Whether what is selected is the edge of the board, or some of it.
+    pub(crate) fn has_edge(&self) -> bool {
+        let Some(doc) = self.doc.as_ref().filter(|d| !d.is_schematic()) else { return false };
+        let is_edge = |t: &Target| match *t {
+            Target::Item(i) => match doc.scene.items[i as usize].source {
+                Source::Shape(s) => doc.board.shapes[s as usize].layers.contains(Layer::EDGE),
+                _ => false,
+            },
+            _ => false,
+        };
+        !doc.selection.is_empty() && doc.selection.iter().all(is_edge)
     }
 
     /// Lets one type a size.
@@ -261,7 +313,8 @@ impl App {
                 Key::Enter => drop(self.settle_size()),
                 Key::Tab => {
                     if self.settle_size() {
-                        let count = self.board_shape().map_or(1, |f| f.sizes().len());
+                        let kind = self.board_shape().map_or(Kind::Circle, |f| f.kind());
+                        let count: usize = rows(kind).iter().map(|r| r.1.len()).sum();
                         let next = if mods.shift { size + count - 1 } else { size + 1 };
                         self.type_size(next % count);
                     }
@@ -288,7 +341,7 @@ impl App {
         match new {
             Ok(form) => {
                 (s.form, s.typing) = (Some(form), None);
-                self.try_sketch();
+                self.try_shape();
                 true
             }
             Err(why) => {
@@ -368,7 +421,8 @@ impl App {
             pressed = Some(Pressed::Close);
         }
 
-        let mut row = rest.cut_top(38.0).inset(theme::PADDING, 2.0);
+        // The first picture stands in line with the words.
+        let mut row = rest.cut_top(38.0).inset(theme::PADDING - 11.0, 2.0);
         let now = s.form.map(|f| f.kind());
         let mut name = now.map_or("A shape of its own", Kind::name);
         for kind in Kind::ALL {
@@ -385,14 +439,22 @@ impl App {
         ui.text(title, Side::Left, name, text(theme::TITLE, theme::TEXT).semibold());
         rest.cut_top(6.0);
 
-        let kind = s.form.map(|f| f.kind());
-        for (i, (label, size)) in s.form.iter().flat_map(Form::sizes).enumerate() {
-            if kind == Some(Kind::Rectangle) && i == 2 {
-                continue;
-            }
+        let sizes = s.form.map_or(Vec::new(), |f| f.sizes());
+        let shown = s.form.map_or(&[][..], |f| rows(f.kind()));
+        let mut fields = Vec::new();
+        for (label, in_row) in shown {
             let mut row = rest.cut_top(theme::BUTTON + 2.0).inset(theme::PADDING, 1.0);
-            let field = row.cut_right(FIELD);
+            let first = fields.len();
+            for (n, i) in in_row.iter().enumerate().rev() {
+                fields.insert(first, (*i, row.cut_right(FIELD)));
+                if n > 0 {
+                    ui.text(row.cut_right(18.0), Side::Center, "×", QUIET);
+                }
+            }
             ui.text(row, Side::Left, label, QUIET);
+        }
+        for (i, field) in fields {
+            let size = sizes[i].1;
             let r = ui.sense(id(("board size", i)), field);
             let types = s.typing.as_mut().filter(|t| t.0 == i);
             let edge = if types.is_some() { ui.light } else { theme::CONTROL };
@@ -410,8 +472,8 @@ impl App {
         }
         if let Some(Form::Ell { corner, .. }) = s.form {
             let mut row = rest.cut_top(theme::BUTTON + 2.0).inset(theme::PADDING, 1.0);
-            let place = row.cut_right(FIELD);
-            ui.text(row, Side::Left, "Cut out", QUIET);
+            let place = row.cut_right(2.0 * FIELD + 18.0);
+            ui.text(row, Side::Left, "At the", QUIET);
             if ui.side_button("corner", place, corner.name()) {
                 pressed = Some(Pressed::Corner);
             }
@@ -478,7 +540,7 @@ impl App {
                 if let Some(s) = self.shaping_mut() {
                     s.form = s.form.map(|f| f.grown_to(s.needs));
                 }
-                self.try_sketch();
+                self.try_shape();
             }
             Some(Pressed::Take) => self.take_shape(),
         }

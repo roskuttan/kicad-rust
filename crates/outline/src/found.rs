@@ -193,7 +193,18 @@ pub fn find(board: &Board) -> Option<Found> {
     };
     let parts: Vec<&Shape> = on_edge(board).filter(is_part).collect();
     let edge = parts.iter().map(|s| s.node).collect();
+    let bounds = drawn(bounds, &parts);
     Some(Found { form: form.map(|f| exact(f, &parts)), bounds, edge })
+}
+
+/// The bounds as they are in the drawings, as those of a curve made of lines are a little off.
+fn drawn(r: Rect, parts: &[&Shape]) -> Rect {
+    let own = Rect::of(parts.iter().flat_map(|s| points(&s.geometry)));
+    let side = |own: Nm, r: Nm| if (own - r).abs() <= NEAR { own } else { r };
+    Rect {
+        min: pt(side(own.min.x, r.min.x), side(own.min.y, r.min.y)),
+        max: pt(side(own.max.x, r.max.x), side(own.max.y, r.max.y)),
+    }
 }
 
 /// Round sizes as they are in the drawings, as those from an area are a little off.

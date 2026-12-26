@@ -23,11 +23,16 @@ fn xy(p: Pt) -> String {
     format!("{} {}", format_mm(p.x), format_mm(p.y))
 }
 
+const EDGE: &str = "(layer \"Edge.Cuts\")";
+
+fn stroke() -> String {
+    format!("(stroke (width {}) (type solid))", format_mm(WIDTH))
+}
+
 impl Piece {
     /// As in a file, on the layer for the edge.
     fn item(&self) -> String {
-        let end = format!("(stroke (width {}) (type solid))", format_mm(WIDTH));
-        let on = "(layer \"Edge.Cuts\")";
+        let (end, on) = (stroke(), EDGE);
         match self {
             Piece::Line(a, b) => format!("(gr_line (start {}) (end {}) {end} {on})", xy(*a), xy(*b)),
             Piece::Arc(a) => {
@@ -125,7 +130,23 @@ impl Path {
     }
 
     /// The drawings that make it up, as in a file.
-    pub fn items(&self) -> impl Iterator<Item = String> + '_ {
-        self.0.iter().map(Piece::item)
+    pub fn items(&self) -> Vec<String> {
+        if let Some(r) = self.rectangle() {
+            let (a, b) = (xy(r.min), xy(r.max));
+            return vec![format!("(gr_rect (start {a}) (end {b}) {} (fill none) {EDGE})", stroke())];
+        }
+        self.0.iter().map(Piece::item).collect()
+    }
+
+    /// If it is one that is upright and has sharp corners.
+    fn rectangle(&self) -> Option<Rect> {
+        let [Piece::Line(a, _), Piece::Line(b, _), Piece::Line(c, _), Piece::Line(d, _)] = self.0[..]
+        else {
+            return None;
+        };
+        let r = Rect::of([a, c]);
+        let sides = |x: Pt, y: Pt| x.x == y.x && a.y == x.y && c.y == y.y;
+        let is_one = sides(a, d) && sides(b, c) || sides(a, b) && sides(d, c);
+        is_one.then_some(r)
     }
 }

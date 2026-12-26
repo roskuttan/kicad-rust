@@ -600,7 +600,7 @@ impl App {
             (Tool::Polygon, false) => "Filled shape   Click on the first corner",
             (Tool::Polygon | Tool::Zone, true) => "Click for a corner, double click ends",
             (Tool::Outline, false) => {
-                "Board edge   Type its size at the side, or pull it open here"
+                "Board edge   Type its size, or pull it open"
             }
             (Tool::Rectangle | Tool::Outline, true) => {
                 "Click on the corner across, Shift for a square"
