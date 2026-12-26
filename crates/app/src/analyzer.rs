@@ -255,8 +255,9 @@ impl Known {
                 _ => None,
             },
         );
-        let is_its =
-            |a: &&Antenna| part.is_some() && a.part == part || net != NetId::NONE && a.nets.contains(&net);
+        let is_its = |a: &&Antenna| {
+            part.is_some() && a.part == part || net != NetId::NONE && a.nets.contains(&net)
+        };
         let own = self.antennas.iter().find(is_its).map(|a| Place::Antenna(a.name.clone()));
         own.or_else(|| Some(Place::Way(*pads.first()?, None)))
     }
@@ -279,9 +280,7 @@ impl Known {
             Place::Antenna(name) => {
                 let a = self.antenna(name).ok_or("it is not on the board any more")?;
                 match &a.what {
-                    What::Radio(found) => {
-                        self.radiates(found, maker, band.or(a.band), stop)
-                    }
+                    What::Radio(found) => self.radiates(found, maker, band.or(a.band), stop),
                     What::Coil(c) => Ok(self.rings(c, chip)),
                 }
             }
