@@ -1,33 +1,42 @@
 //! What a board needs before its parts get their places.
 
 use crate::ground::add_ground;
-use crate::layers::{wanted, with_layers, with_planes};
+use crate::layers::{told, with_planes};
 use ecad_board::{Board, EditError, Layer};
 use ecad_roles::{Drawn, Roles};
+use ecad_stackup::{offer, with_layers};
 
 /// A board that is ready for placing: with all its layers, and with ground if it has an outline.
 pub struct Ready {
     pub board: Board,
     pub roles: Roles,
-    /// How many copper layers it got and why, if it got more than usual.
+    /// How many copper layers it got and why, if that was open.
     pub layers: Option<String>,
     /// Nobody drew tracks on it.
     is_bare: bool,
 }
 
-/// Prepares a board. If `is_new`, all parts get a new place, so that the number of layers is open too
-/// as long as there is no outline.
-pub fn ready(mut board: Board, drawn: &Drawn, is_new: bool) -> Result<Ready, EditError> {
+/// Prepares a board. If `is_new`, all parts get a new place, so that the layers are open too as long
+/// as there is no outline. `wish` is the number of copper layers that a person wants, whatever we
+/// think of it.
+pub fn ready(
+    mut board: Board,
+    drawn: &Drawn,
+    is_new: bool,
+    wish: Option<usize>,
+) -> Result<Ready, EditError> {
     let mut roles = Roles::with_hints(&board, drawn);
     let mut layers = None;
     let is_simple = board.layers.iter().filter(|l| l.layer.is_copper()).count() == 2;
-    if is_new && is_simple && !has_outline(&board) {
-        let (count, why) = wanted(&board, &roles);
-        if count > 2 {
-            board = with_layers(&board, count);
+    if is_new && is_simple && (wish.is_some() || !has_outline(&board)) {
+        let offer = offer(&board, &roles);
+        let taken = wish.map_or_else(|| offer.best().clone(), |n| offer.with(n));
+        layers = Some(told(&offer, &taken));
+        // A board of two layers may have come with what the person wants it to be made of.
+        if taken.layers() > 2 || !has_stack(&board) {
+            board = with_layers(&board, &taken);
             roles = Roles::with_hints(&board, drawn);
         }
-        layers = why.map(|why| format!("{count} copper layers, because {why}"));
     }
     let is_bare = board.tracks.is_empty() && board.vias.is_empty();
     let mut ready = Ready { board, roles, layers, is_bare };
@@ -57,4 +66,9 @@ pub fn marked(board: Board) -> Board {
 
 fn has_outline(board: &Board) -> bool {
     board.shapes.iter().any(|s| s.layers.contains(Layer::EDGE))
+}
+
+fn has_stack(board: &Board) -> bool {
+    let doc = &board.doc;
+    doc.find(doc.root(), "setup").is_some_and(|s| doc.find(s, "stackup").is_some())
 }

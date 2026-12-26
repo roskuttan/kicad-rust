@@ -29,6 +29,7 @@ ecad-poly = { path = "crates/poly" }
 ecad-fill = { path = "crates/fill" }
 ecad-finish = { path = "crates/finish" }
 ecad-shape = { path = "crates/shape" }
+ecad-casing = { path = "crates/casing" }
 ecad-solid = { path = "crates/solid" }
 ecad-models = { path = "crates/models" }
 ecad-space = { path = "crates/space" }
@@ -42,6 +43,7 @@ ecad-connect = { path = "crates/connect" }
 ecad-congest = { path = "crates/congest" }
 ecad-autoroute = { path = "crates/autoroute" }
 ecad-spice = { path = "crates/spice" }
+ecad-stackup = { path = "crates/stackup" }
 ecad-finding = { path = "crates/finding" }
 ecad-drc = { path = "crates/drc" }
 ecad-legacy = { path = "crates/legacy" }

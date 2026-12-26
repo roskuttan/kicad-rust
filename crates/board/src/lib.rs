@@ -17,6 +17,7 @@ mod model;
 mod motion;
 mod place;
 mod read;
+mod stackup;
 mod variants;
 
 pub use clip::Pasted;
@@ -26,4 +27,5 @@ pub use layer::{Layer, LayerSet};
 pub use model::*;
 pub use ecad_project::{Setting, Variant, Vary};
 pub use read::{BLANK, ReadError};
+pub use stackup::set_stackup;
 pub use variants::{Difference, differences};

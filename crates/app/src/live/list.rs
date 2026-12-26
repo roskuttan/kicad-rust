@@ -406,7 +406,6 @@ impl Live {
         }
         self.rest(ui, at, y, List::Lights, lights.len());
     }
-
 }
 
 /// What a probe saw.

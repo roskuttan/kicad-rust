@@ -543,6 +543,7 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "ecad-signal",
+ "ecad-stackup",
  "rayon",
 ]
 
@@ -572,6 +573,7 @@ dependencies = [
  "ecad-bench",
  "ecad-blocks",
  "ecad-board",
+ "ecad-casing",
  "ecad-compute",
  "ecad-connect",
  "ecad-drc",
@@ -732,6 +734,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-casing"
+version = "0.1.0"
+dependencies = [
+ "earcut",
+ "ecad-geom",
+ "ecad-package",
+ "ecad-solid",
+ "ecad-text",
+]
+
+[[package]]
 name = "ecad-chips"
 version = "0.1.0"
 
@@ -745,6 +758,7 @@ dependencies = [
  "ecad-bench",
  "ecad-blocks",
  "ecad-board",
+ "ecad-casing",
  "ecad-compute",
  "ecad-connect",
  "ecad-drc",
@@ -776,6 +790,7 @@ dependencies = [
  "ecad-signal",
  "ecad-sim",
  "ecad-simulate",
+ "ecad-stackup",
  "ecad-trace",
  "ecad-tune",
  "ecad-update",
@@ -992,6 +1007,7 @@ dependencies = [
  "ecad-schematic",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-stackup",
  "ecad-update",
  "rayon",
 ]
@@ -1406,10 +1422,12 @@ dependencies = [
  "bytemuck",
  "earcut",
  "ecad-board",
+ "ecad-casing",
  "ecad-compute",
  "ecad-geom",
  "ecad-library",
  "ecad-models",
+ "ecad-package",
  "ecad-poly",
  "ecad-project",
  "ecad-sexpr",
@@ -1421,6 +1439,20 @@ dependencies = [
 [[package]]
 name = "ecad-spice"
 version = "0.1.0"
+
+[[package]]
+name = "ecad-stackup"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-signal",
+]
 
 [[package]]
 name = "ecad-teardrop"
