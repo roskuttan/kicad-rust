@@ -16,6 +16,7 @@ ecad-drc.workspace = true
 ecad-fab.workspace = true
 ecad-fill.workspace = true
 ecad-geom.workspace = true
+ecad-intent.workspace = true
 ecad-paper.workspace = true
 ecad-poly.workspace = true
 ecad-library.workspace = true
@@ -26,6 +27,10 @@ ecad-sexpr.workspace = true
 ecad-shape.workspace = true
 ecad-update.workspace = true
 rayon.workspace = true
+
+[dev-dependencies]
+ecad-advice.workspace = true
+ecad-guide.workspace = true
 
 [lints]
 workspace = true

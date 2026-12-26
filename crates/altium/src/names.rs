@@ -1,40 +1,6 @@
 //! Names and texts in KiCad's way of writing them.
 
-/// Altium puts a backslash behind each letter that has a bar over it.
-pub fn overbars(s: &str) -> String {
-    let mut out = String::new();
-    let mut barred = String::new();
-    let mut letters = s.chars().peekable();
-    while let Some(c) = letters.next() {
-        if c == '\\' {
-            continue;
-        }
-        if letters.peek() == Some(&'\\') {
-            barred.push(c);
-            continue;
-        }
-        if !barred.is_empty() {
-            out += &format!("~{{{barred}}}");
-            barred.clear();
-        }
-        out.push(c);
-    }
-    if !barred.is_empty() {
-        out += &format!("~{{{barred}}}");
-    }
-    out
-}
-
-/// The name of a net. A slash would start a new sheet in KiCad's names.
-pub fn net(s: &str) -> String {
-    let name = if s.contains('\\') { overbars(s) } else { s.to_owned() };
-    name.trim().replace('/', "{slash}")
-}
-
-/// Text that must not be taken for one with variables.
-pub fn plain(s: &str) -> String {
-    s.replace("${", "\\${").replace("@{", "\\@{")
-}
+pub use ecad_import::letters::{net, overbars, pin, plain};
 
 /// The last part of a path from Windows.
 pub fn file_of(path: &str) -> &str {
@@ -117,14 +83,6 @@ pub fn expression(s: &str, mut value: impl FnMut(&str) -> String) -> Option<Stri
             Some(p) => rest = &rest[p + 1..],
             None => return Some(out + &plain(&letters)),
         }
-    }
-}
-
-/// The name of a pin. A single backslash in front puts a bar over all of it.
-pub fn pin(s: &str) -> String {
-    match s.strip_prefix('\\') {
-        Some(name) if !name.is_empty() && !name.contains('\\') => format!("~{{{name}}}"),
-        _ => overbars(s),
     }
 }
 

@@ -1,6 +1,7 @@
 use crate::board::{Board, Copper, Pad, PadKind, Stack};
 use ecad_board::{Layer, LayerSet};
 use ecad_geom::Nm;
+use std::collections::HashMap;
 
 /// What a design demands of its board.
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -174,6 +175,38 @@ pub fn is_pair(a: &str, b: &str) -> bool {
     twin(a).is_some_and(|t| t == b)
 }
 
+impl Rules {
+    /// Follows nets that have other names now, from the old ones to the new ones.
+    pub fn rename_nets(&mut self, new: &HashMap<String, String>) {
+        let quoted = |name: &str| name.replace('\\', "\\\\").replace('\'', "\\'");
+        for name in self.classes.iter_mut().flat_map(|c| &mut c.nets) {
+            if let Some(new) = new.get(name) {
+                name.clone_from(new);
+            }
+        }
+        const NET: &str = ".NetName == '";
+        let new: HashMap<String, String> =
+            new.iter().map(|(old, new)| (quoted(old), quoted(new))).collect();
+        for rule in self.custom.iter_mut().filter(|r| r.condition.contains(NET)) {
+            let mut parts = rule.condition.split(NET);
+            let mut out = parts.next().unwrap_or_default().to_owned();
+            for part in parts {
+                let mut escaped = false;
+                let end = part.find(|c| {
+                    let is_end = c == '\'' && !escaped;
+                    escaped = c == '\\' && !escaped;
+                    is_end
+                });
+                let (name, rest) = part.split_at(end.unwrap_or(part.len()));
+                out += NET;
+                out += new.get(name).map_or(name, String::as_str);
+                out += rest;
+            }
+            rule.condition = out;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,5 +216,18 @@ mod tests {
         assert!(is_pair("USB_DP", "USB_DN") && is_pair("/D+", "/D-") && is_pair("CK_P0", "CK_N0"));
         assert!(!is_pair("USB_DP", "USB_DM") && !is_pair("AP", "BN") && !is_pair("", "P"));
         assert!(!is_pair("CLK", "CLKB"));
+    }
+
+    #[test]
+    fn rules_follow_their_nets() {
+        let class = NetClass { nets: vec!["A".into(), "B".into()], ..NetClass::default() };
+        let condition = r"A.NetName == 'A' && B.NetName == 'it\'s' || A.NetClass == 'A'";
+        let rule = Rule { condition: condition.into(), ..Rule::default() };
+        let mut rules = Rules { classes: vec![class], custom: vec![rule], ..Rules::default() };
+        let new = [("A", "/A"), ("it's", "/it's")].map(|(a, b)| (a.to_owned(), b.to_owned()));
+        rules.rename_nets(&new.into());
+        assert_eq!(rules.classes[0].nets, ["/A", "B"]);
+        let wanted = r"A.NetName == '/A' && B.NetName == '/it\'s' || A.NetClass == 'A'";
+        assert_eq!(rules.custom[0].condition, wanted);
     }
 }

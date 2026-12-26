@@ -67,7 +67,7 @@ fn common(a: &Rect, b: &Rect) -> f64 {
 }
 
 /// The reference of a part and other fields, if they are printed on the board.
-fn names_of(f: &Footprint) -> impl Iterator<Item = &Text> {
+pub(crate) fn names_of(f: &Footprint) -> impl Iterator<Item = &Text> {
     let printed = LayerSet::of(&[Layer::F_SILK, Layer::B_SILK]);
     f.texts.iter().filter(move |t| t.field.is_some() && t.visible && !t.knockout && printed.contains(t.layer))
 }

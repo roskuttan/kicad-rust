@@ -8,7 +8,7 @@ use ecad_geom::{Nm, Pt, Rect, pt};
 
 /// Boxes as four lists of numbers, to be compared with one box all at once.
 #[derive(Clone, Debug)]
-struct Bounds {
+pub(crate) struct Bounds {
     min_x: Vec<Nm>,
     min_y: Vec<Nm>,
     max_x: Vec<Nm>,
@@ -16,7 +16,7 @@ struct Bounds {
 }
 
 impl Bounds {
-    fn new(count: usize) -> Bounds {
+    pub fn new(count: usize) -> Bounds {
         let empty = Rect::EMPTY;
         Bounds {
             min_x: vec![empty.min.x; count],
@@ -26,12 +26,12 @@ impl Bounds {
         }
     }
 
-    fn set(&mut self, i: usize, r: Rect) {
+    pub fn set(&mut self, i: usize, r: Rect) {
         (self.min_x[i], self.min_y[i], self.max_x[i], self.max_y[i]) = (r.min.x, r.min.y, r.max.x, r.max.y);
     }
 
     /// Collects the boxes that share area with one.
-    fn find(&self, r: &Rect, out: &mut Vec<u32>) {
+    pub fn find(&self, r: &Rect, out: &mut Vec<u32>) {
         const STEP: usize = 32;
         let mut start = 0;
         while start < self.min_x.len() {
@@ -96,6 +96,9 @@ pub struct State<'a> {
 }
 
 const MM: f64 = 1e6;
+/// What it costs a part to be on the other side than before, in millimetres of track. Parts there are
+/// harder to reach and to see, so it has to be worth it.
+const FLIPPED: f64 = 4.0;
 
 /// Parts may overlap by this much, as numbers in files are rounded.
 pub const SLACK: Nm = 1_000;
@@ -316,7 +319,8 @@ impl<'a> State<'a> {
     /// What a place costs a part by itself, wherever the others are.
     fn alone(&self, i: usize, place: Place) -> f64 {
         let edge = self.problem.parts[i].edge.as_ref().map_or(0.0, |e| e.cost(&self.problem.region, place));
-        edge + if self.problem.staying > 0.0 { self.away(i, place) } else { 0.0 }
+        let flipped = if (place.pose ^ self.problem.parts[i].start.pose) & 4 != 0 { FLIPPED } else { 0.0 };
+        edge + flipped + if self.problem.staying > 0.0 { self.away(i, place) } else { 0.0 }
     }
 
     /// What it costs a part to leave its first place.
@@ -353,7 +357,8 @@ impl<'a> State<'a> {
         }
         for k in self.old_places.len() - new.len()..self.old_places.len() {
             let (part, old) = self.old_places[k];
-            if self.problem.staying > 0.0 || self.problem.parts[part as usize].edge.is_some() {
+            let new = self.places[part as usize];
+            if self.problem.staying > 0.0 || (new.pose ^ old.pose) & 4 != 0 || self.problem.parts[part as usize].edge.is_some() {
                 self.cost.pulls += self.alone(part as usize, self.places[part as usize]) - self.alone(part as usize, old);
             }
         }

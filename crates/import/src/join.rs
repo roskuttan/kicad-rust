@@ -4,7 +4,7 @@
 use crate::Import;
 use crate::board::{Board, Field, Footprint, Net, Text};
 use crate::report::{Level, Report};
-use crate::schematic::Schematic;
+use crate::schematic::{Power, Schematic};
 use crate::write::{self, file_name};
 use ecad_geom::Pt;
 use ecad_project::Project;
@@ -51,6 +51,12 @@ impl Import {
 }
 
 impl Circuit {
+    /// The net of a pin of the symbol with this path, `/id/id/id`.
+    pub fn net(&self, path: &str, number: &str) -> Option<&str> {
+        let part = &self.components[*self.by_id.get(path)?];
+        part.terminals.iter().find(|t| t.number == number).map(|t| t.net.as_str())
+    }
+
     fn find(&self, schematic: &Schematic, paths: &[String], place: Place) -> Option<usize> {
         let path = &paths[place.0];
         let page = &schematic.pages[schematic.page_at(path)?];
@@ -59,6 +65,26 @@ impl Circuit {
         // Units on other sheets belong to a part that was found on the first one.
         let other = || self.by_reference.get(&schematic.reference(part, path).to_uppercase());
         self.by_id.get(&id).or_else(other).copied()
+    }
+}
+
+impl Schematic {
+    /// The symbols of parts by their designators. `None` for those it does not have.
+    pub fn places<'a>(&self, references: impl Iterator<Item = &'a str>) -> Vec<Option<Place>> {
+        let mut exact: HashMap<&str, Place> = HashMap::new();
+        let mut any: HashMap<String, Place> = HashMap::new();
+        let uses = self.uses();
+        for (i, u) in uses.iter().enumerate() {
+            for (at, p) in self.pages[u.page].parts.iter().enumerate() {
+                if self.symbols[p.symbol].power == Power::No {
+                    let name = self.reference(p, &u.path);
+                    exact.entry(name).or_insert((i, at));
+                    any.entry(name.to_uppercase()).or_insert((i, at));
+                }
+            }
+        }
+        let find = |r: &str| exact.get(r).or_else(|| any.get(&r.to_uppercase())).copied();
+        references.map(find).collect()
     }
 }
 

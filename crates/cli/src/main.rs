@@ -44,8 +44,8 @@ ecad: tools for KiCad boards and schematics
   ecad roundtrip [-v] PATH...   read and write files, and check that nothing changes
   ecad info PATH...             what is on a board, or what we cannot read on many
   ecad import FILE [FOLDER]     make a project of a design from another program: Altium, Eagle,
-                                or EasyEDA (.epro, .epro2, or the .json files that EasyEDA Standard
-                                exports, or a zip of them)
+                                Allegro, OrCAD, or EasyEDA (.epro, .epro2, or the .json files that
+                                EasyEDA Standard exports, or a zip of them)
   ecad import OLD [FOLDER]      a folder or a zip: all designs in it and below become projects, and
                                 its libraries become your own, for every project
       --no-parts                only the designs
@@ -138,7 +138,7 @@ ecad: tools for KiCad boards and schematics
       --set PART FIELD=VALUE...  --same PART...  another value, or no difference any more
       --about TEXT  --like NAME  --rename NEW  --delete
       The commands draw, erc, drc, simulate and fab take --variant NAME.
-  ecad fill BOARD [-o FILE]     pour the copper of all zones anew
+  ecad fill BOARD [-o FILE]     pour the copper of all zones anew, and make the teardrops
   ecad drc BOARD                find what breaks the design rules, and what differs from the
                                 schematic next to it
       --errors  --no-schematic  leave out warnings, or the schematic

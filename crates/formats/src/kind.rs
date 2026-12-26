@@ -1,6 +1,6 @@
 //! Tells what a file is without turning it into anything.
 
-use crate::{find, read_library, twin};
+use crate::{find, orcad, read_library, twin};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -28,14 +28,12 @@ pub struct Files {
 
 /// The endings of parts libraries.
 const LIBRARIES: &[&str] =
-    &["schlib", "pcblib", "intlib", "lbr", "elibz", "elibz2", "esym", "efoo", "dra"];
+    &["schlib", "pcblib", "intlib", "lbr", "olb", "elibz", "elibz2", "esym", "efoo", "dra"];
 
 /// Endings that only one program has, or that say something else in the files we know.
 const OTHERS: &[(&str, &str)] = &[
     ("brd", "Allegro"),
     ("mcm", "Allegro"),
-    ("opj", "OrCAD"),
-    ("olb", "OrCAD"),
     ("max", "OrCAD Layout"),
     ("dip", "DipTrace"),
     ("dch", "DipTrace"),
@@ -87,7 +85,8 @@ pub fn kind(path: &Path) -> io::Result<Option<Kind>> {
             let head = head()?;
             let is_board = ending == "brd";
             if ecad_cadence::is_one(&head) {
-                Kind::Design(Files { with: Vec::new(), order: 1 })
+                let with = orcad::partner(path, &fs::read(path)?).map(|p| p.0);
+                Kind::Design(Files { with: with.into_iter().collect(), order: 2 })
             } else if ecad_eagle::is_one(&head) {
                 let twin = path.with_extension("sch");
                 let twin = twin.file_name().filter(|_| is_board).unwrap_or_default();
@@ -111,8 +110,23 @@ pub fn kind(path: &Path) -> io::Result<Option<Kind>> {
         }
         "zip" => return both(path),
         e if LIBRARIES.contains(&e) => Kind::Library,
-        // Our own program writes such files for routers.
-        "dsn" if head()?.starts_with(&[0xd0, 0xcf]) => Kind::Other("OrCAD"),
+        // Our own program writes such files for routers, and Proteus calls its schematics so.
+        "dsn" if head()?.starts_with(&[0xd0, 0xcf]) => {
+            let data = fs::read(path)?;
+            match orcad::parts_of(path, &data) {
+                Some(mut with) => {
+                    with.extend(orcad::partner(path, &data).map(|p| p.0));
+                    Kind::Design(Files { with, order: 1 })
+                }
+                None => Kind::Other("another program"),
+            }
+        }
+        "dsn" if head()?.starts_with(b"ISIS SCHEMATIC FILE") => Kind::Other("Proteus"),
+        "opj" => {
+            let data = fs::read(path)?;
+            let with = orcad::schematic_of(folder, &data).into_iter().collect();
+            Kind::Design(Files { with, order: 0 })
+        }
         "pcb" | "asc" | "txt" => match other(&ending, &head()?) {
             Some(program) => Kind::Other(program),
             None if ending == "pcb" => Kind::Other("another program"),

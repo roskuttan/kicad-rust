@@ -2,14 +2,12 @@
 
 use super::file::{SheetFile, kind};
 use super::harness::Harnesses;
-use super::page::{GRID, Job, Scope, frame_look, make, parameters, port_name, stem};
+use super::page::{Job, Scope, frame_look, make, parameters, port_name, stem};
 use super::repeat::Repeat;
 
 use crate::names;
-use ecad_geom::pt;
-use ecad_import::schematic::{Label, LabelKind, Page, Pen, Power, Schematic, Way, Wire};
+use ecad_import::schematic::{Label, LabelKind, Page, Power, Schematic, Wire};
 use ecad_import::{Level, Report, Symbols, labels};
-use ecad_project::bus;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -120,7 +118,7 @@ pub fn draw(
         labels::spread(&mut out.schematic.pages, &symbols.all);
     }
     for (i, name) in links.missing.iter().enumerate() {
-        let page = stand_in(name, sheets.len() + i, &out.schematic.pages);
+        let page = Page::stand_in(name, sheets.len() + i, &out.schematic.pages);
         out.schematic.pages.push(page);
         out.libraries.push(Vec::new());
     }
@@ -151,31 +149,6 @@ pub fn draw(
         out.variables.insert(name.to_uppercase(), String::new());
     }
     out
-}
-
-/// An empty page in place of one that is not there, with the names its boxes ask for.
-fn stand_in(name: &str, index: usize, pages: &[Page]) -> Page {
-    let mut page = Page { name: name.to_owned(), size: pages[0].size, ..Page::default() };
-    let boxes = pages.iter().flat_map(|p| &p.sheets).filter(|s| s.page == index);
-    for p in boxes.flat_map(|s| &s.pins) {
-        if page.labels.iter().any(|l| l.name == p.name) {
-            continue;
-        }
-        let n = page.labels.len() as i32;
-        let at = pt((20 + 40 * (n / 60)) * GRID, (10 + n % 60) * GRID);
-        page.labels.push(Label {
-            kind: LabelKind::Hierarchical,
-            name: p.name.clone(),
-            at,
-            way: Way::Right,
-            direction: p.direction,
-            style: p.style.clone(),
-        });
-        let from = at + Way::Left.point(2 * GRID);
-        page.wires.push(Wire { from, to: at, bus: bus::is_bus(&p.name), pen: Pen::default() });
-        page.no_connects.push(from);
-    }
-    page
 }
 
 /// Which page each box stands for.
