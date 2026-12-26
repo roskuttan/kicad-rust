@@ -21,6 +21,8 @@ pub(crate) struct Engine {
     charges: Vec<State>,
     /// How often the equations were solved so far.
     pub rounds: usize,
+    /// How much longer a step may be than the one before it.
+    pub growth: f64,
 }
 
 /// A node with a given voltage at the start.
@@ -84,6 +86,7 @@ impl Engine {
             held,
             charges,
             rounds: 0,
+            growth: 2.0,
         })
     }
 
@@ -402,7 +405,13 @@ impl Engine {
         for device in &self.devices {
             device.limit_step(&self.sim, &mut longest);
         }
-        longest.min(2.0 * step)
+        // The first order bears steps that get longer quickly, as long as they are far from the error
+        // that is allowed. This error goes with the square of the step.
+        let most = match self.sim.order {
+            1 => (0.1 * (longest * step).sqrt()).clamp(2.0 * step, self.growth * step),
+            _ => 2.0 * step,
+        };
+        longest.min(most)
     }
 
     /// Finds the state from which time starts.
@@ -498,6 +507,17 @@ impl Engine {
 
     /// Takes one step in time, a shorter one if need be.
     pub fn advance(&mut self, is_first: &mut bool, shortest: f64, limit: usize) -> Found {
+        self.advance_with(is_first, shortest, limit, false)
+    }
+
+    /// The same. If it is blind, the error is not looked at: after a jump nothing tells it.
+    pub fn advance_with(
+        &mut self,
+        is_first: &mut bool,
+        shortest: f64,
+        limit: usize,
+        is_blind: bool,
+    ) -> Found {
         let accepted = self.sim.x.clone();
         loop {
             let tried = self.sim.delta;
@@ -525,9 +545,14 @@ impl Engine {
                     *is_first = false;
                     return Ok(());
                 }
+                if is_blind {
+                    self.sim.delta = self.growth * tried;
+                    return Ok(());
+                }
                 let mut next = self.longest_step(tried);
                 if next > 0.9 * tried {
-                    if self.sim.order == 1 && self.sim.options.max_order > 1 {
+                    if self.sim.order == 1 && self.sim.options.max_order > 1 && next <= 2.0 * tried
+                    {
                         self.sim.order = 2;
                         next = self.longest_step(tried);
                         if next <= 1.05 * tried {

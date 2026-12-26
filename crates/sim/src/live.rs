@@ -7,8 +7,10 @@ use ecad_spice::Circuit;
 
 /// The shortest step as a part of the longest.
 const SHORTEST: f64 = 1e-12;
-/// After a change, the first step is this part of the last one.
-const CAREFUL: f64 = 0.02;
+/// After a change, the first step has so many seconds. That is far less than anything on a board takes.
+const BLIND: f64 = 1e-11;
+/// How much longer a step may be than the one before it. The first ones after a change are very short.
+const GROWTH: f64 = 10.0;
 /// How often the moment is looked for in which something crosses.
 const LOOKS: usize = 4;
 /// It is found if no more than this part of a step is behind it, or no more than these seconds.
@@ -45,6 +47,7 @@ pub struct Live {
 impl Live {
     pub(crate) fn new(mut engine: Engine, circuit: Circuit, longest: f64) -> Result<Live, Error> {
         engine.sim.use_initial = true;
+        engine.growth = GROWTH;
         // What one changes by hand makes many jumps, and the errors behind them add up.
         engine.sim.options.trtol = engine.sim.options.trtol.min(TRUST);
         let shortest = SHORTEST * longest;
@@ -81,6 +84,11 @@ impl Live {
         self.engine.devices[element].current(&self.engine.sim, terminal)
     }
 
+    /// The voltages at all nodes, ground first, and what follows them.
+    pub fn all_volts(&self) -> &[f64] {
+        &self.engine.sim.x
+    }
+
     /// How often the equations were solved so far.
     pub fn rounds(&self) -> usize {
         self.engine.rounds
@@ -111,11 +119,11 @@ impl Live {
         Ok(())
     }
 
-    /// Takes one step. Gives whether something crossed.
-    fn step(
+    /// Takes one step, and not past a moment. Gives whether something crossed.
+    pub fn step(
         &mut self,
         until: f64,
-        crosses: &mut impl FnMut(&[f64], &[f64]) -> Option<f64>,
+        mut crosses: impl FnMut(&[f64], &[f64]) -> Option<f64>,
     ) -> Result<bool, Failure> {
         let engine = &mut self.engine;
         let limit = engine.sim.options.iterations[2];
@@ -126,14 +134,11 @@ impl Live {
         // Sources have bends of their own.
         let bend = sim.breaks.times[0];
         let is_at_bend = (bend - before).abs() <= sim.breaks.near.max(shortest);
-        if self.has_changed || is_at_bend {
-            // What was before tells nothing about what comes. As if all had stood still until now,
-            // for the estimate of the errors.
+        let is_blind = (self.has_changed || is_at_bend) && !self.is_first;
+        if is_blind {
+            // What was before tells nothing about what comes.
             sim.order = 1;
-            sim.delta *= CAREFUL;
-            sim.deltas.fill(shortest);
-            let (now, past) = sim.states.split_at_mut(1);
-            past.iter_mut().for_each(|p| p.clone_from(&now[0]));
+            sim.delta = BLIND;
         }
         if std::mem::take(&mut self.has_changed) {
             engine.forget();
@@ -154,7 +159,20 @@ impl Live {
         sim.states.rotate_right(1);
         self.before.clone_from(&engine.sim.x);
         debug_assert!(engine.sim.goal == Goal::Transient);
-        engine.advance(&mut self.is_first, shortest, limit)?;
+        engine.advance_with(&mut self.is_first, shortest, limit, is_blind)?;
+        if is_blind {
+            // As if all had moved like this for a while, for the estimate of the errors.
+            let sim = &mut engine.sim;
+            let taken = sim.deltas[0];
+            sim.deltas.fill(taken);
+            let (new, past) = sim.states.split_at_mut(2);
+            for (k, older) in (1..).zip(past) {
+                let k = f64::from(k);
+                for (i, o) in older.iter_mut().enumerate() {
+                    *o = new[1][i] - k * (new[0][i] - new[1][i]);
+                }
+            }
+        }
         let mut found = None;
         for _ in 0..LOOKS {
             let tried = engine.sim.time - before;

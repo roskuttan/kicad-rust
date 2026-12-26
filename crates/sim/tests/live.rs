@@ -60,6 +60,6 @@ fn a_crossing_is_found_in_time() {
     let turns = falls.len() - 1;
     let period = (falls[turns] - falls[0]) / turns as f64;
     assert!((period / wanted - 1.0).abs() < 2e-3, "{period} {wanted}");
-    // Some fifty rounds a turn are enough for that.
-    assert!(c.rounds() < 60 * turns, "{} for {turns}", c.rounds());
+    // Some seventy rounds a turn are enough for that.
+    assert!(c.rounds() < 70 * turns, "{} for {turns}", c.rounds());
 }
