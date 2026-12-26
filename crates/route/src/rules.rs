@@ -56,6 +56,7 @@ pub struct BoardRules<'a> {
 
 /// A piece of copper with its edges sorted into rows, so that points in it are found fast.
 struct Pour {
+    number: u32,
     area: Rect,
     rows: Vec<Vec<Segment>>,
 }
@@ -67,7 +68,7 @@ impl Pour {
             return None;
         }
         let count = (ring.len() / 4).clamp(1, 1024);
-        let mut pour = Pour { area, rows: vec![Vec::new(); count] };
+        let mut pour = Pour { number: 0, area, rows: vec![Vec::new(); count] };
         for (i, &a) in ring.iter().enumerate() {
             let b = ring[(i + 1) % ring.len()];
             for row in pour.row(a.y.min(b.y))..=pour.row(a.y.max(b.y)) {
@@ -108,6 +109,9 @@ fn pours_of(board: &Board, layers: &CopperLayers) -> FastMap<(NetId, Layer), Vec
                 own.extend(z.outline.iter().filter_map(|c| Pour::new(c.points())));
             }
         }
+    }
+    for (number, pour) in out.values_mut().flatten().enumerate() {
+        pour.number = number as u32;
     }
     out
 }
@@ -380,15 +384,22 @@ impl Rules for BoardRules<'_> {
         zones.any(|z| z.area.touches(shape, 0))
     }
 
-    fn is_poured(&self, net: Net, at: Pt, reach: Pt, layer: i16) -> bool {
-        let (Some(net), Some(layer)) = (net.code(), self.layers.layer(layer)) else { return false };
-        let sides = [-1, 0, 1];
-        let around = sides.into_iter().flat_map(|x| sides.into_iter().map(move |y| (x, y)));
-        let points = around.map(|(x, y)| pt(at.x + x * reach.x, at.y + y * reach.y));
-        let points: Vec<Pt> = if reach == pt(0, 0) { vec![at] } else { points.collect() };
+    fn islands(&self, net: Net, at: Pt, reach: Pt, layer: i16, out: &mut Vec<u32>) {
+        let (Some(net), Some(layer)) = (net.code(), self.layers.layer(layer)) else { return };
         let pours = self.pours.get_or_init(|| pours_of(self.checker.board, &self.layers));
-        let own = pours.get(&(NetId(net), layer));
-        own.is_some_and(|own| own.iter().any(|pour| points.iter().any(|&p| pour.contains(p))))
+        let Some(own) = pours.get(&(NetId(net), layer)) else { return };
+        let box_around = Rect { min: at - reach, max: at + reach };
+        let sides = [-1, 0, 1];
+        let is_on = |pour: &&Pour| {
+            pour.area.touches(&box_around)
+                && (pour.contains(at)
+                    || (reach != pt(0, 0)
+                        && sides.iter().any(|x| {
+                            let at = |y: &Nm| pt(at.x + x * reach.x, at.y + y * reach.y);
+                            sides.iter().any(|y| pour.contains(at(y)))
+                        })))
+        };
+        out.extend(own.iter().filter(is_on).map(|pour| pour.number));
     }
 
     fn is_plane(&self, net: Net, at: Pt, layer: i16) -> bool {

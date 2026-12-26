@@ -12,6 +12,7 @@ use crate::carry::taps;
 use crate::chain::Chain;
 use crate::dir::{CornerMode, Dir};
 use crate::item::{Item, Kinds, Layers, Net, Thing};
+use crate::joints::{Cluster, Island, Joints, here};
 use crate::line::Line;
 use crate::optimize::{Effort, Optimizer};
 use crate::seg::{between, box_of, distance, dot, seg};
@@ -20,7 +21,7 @@ use ecad_board::ViaKind;
 use ecad_geom::{Nm, Pt, Rect, pt};
 use ecad_poly::Segment;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::time::Instant;
 
 /// Something that a piece of a net has to stay joined to.
@@ -28,8 +29,8 @@ use std::time::Instant;
 pub enum Anchor {
     /// A pad, or something else that is not taken up.
     Thing(ItemId),
-    /// Any copper area of the net.
-    Plane,
+    /// A piece of poured copper.
+    Pour(Island),
 }
 
 /// Two parts of a net that have to be joined.
@@ -38,16 +39,10 @@ pub struct Demand {
     pub net: Net,
     pub width: Nm,
     pub ends: [Anchor; 2],
+    /// Where to start if both are poured copper.
+    pub near: Pt,
     /// Things that may be closer than the rules want, because they were so right from the start.
     pub too_close: Vec<u64>,
-}
-
-/// Things of one net that are joined.
-pub struct Cluster {
-    pub items: Vec<ItemId>,
-    /// The first pad that was found.
-    pad: Option<ItemId>,
-    pub is_on_plane: bool,
 }
 
 /// Where a way can start or end.
@@ -78,11 +73,13 @@ struct Group {
     net: Net,
     width: Nm,
     anchors: Vec<Anchor>,
+    near: Pt,
     too_close: Vec<u64>,
 }
 
 pub struct Mend {
-    pub layers: i16,
+    layers: i16,
+    pub joints: Joints,
     pub corners: CornerMode,
     /// Whether it may take up what belongs to other nets.
     pub may_take: bool,
@@ -111,9 +108,10 @@ const CLOSED: u32 = u32::MAX;
 const NOWHERE: u32 = u32::MAX;
 
 impl Mend {
-    pub fn new(layers: i16, corners: CornerMode, until: Instant) -> Mend {
+    pub fn new(joints: Joints, corners: CornerMode, until: Instant) -> Mend {
         Mend {
-            layers,
+            layers: joints.layers,
+            joints,
             corners,
             may_take: true,
             taken: HashMap::new(),
@@ -141,7 +139,17 @@ impl Mend {
     ) -> bool {
         self.start();
         self.put_back(world, node, &line, &too_close, [true, false]);
-        self.demands.push_back(Demand { net: line.net, width: line.width, ends, too_close });
+        let near = line.chain.last();
+        let (net, width) = (line.net, line.width);
+        self.demands.push_back(Demand { net, width, ends, near, too_close });
+        self.settle(world, node)
+    }
+
+    /// Joins two parts of a net. The branch is only good if this gives true.
+    pub fn join(&mut self, world: &mut World, node: NodeId, net: Net, near: Pt, ends: [Anchor; 2]) -> bool {
+        self.start();
+        let Some(width) = self.usual_width(world, net) else { return false };
+        self.demands.push_back(Demand { net, width, ends, near, too_close: Vec::new() });
         self.settle(world, node)
     }
 
@@ -172,40 +180,71 @@ impl Mend {
 
     /// Joins two parts of a net.
     fn meet(&mut self, world: &mut World, node: NodeId, demand: &Demand) -> bool {
-        let start = |anchor: Anchor| match anchor {
-            Anchor::Thing(id) => Some(cluster(world, node, self.layers, &[id], usize::MAX)),
-            Anchor::Plane => None,
+        let net = demand.net;
+        let start = |anchor: Anchor| {
+            let mut all = match anchor {
+                Anchor::Thing(id) => self.joints.cluster(world, node, &[id], usize::MAX),
+                Anchor::Pour(i) => Cluster { items: Vec::new(), pad: None, islands: vec![i] },
+            };
+            all.islands = self.joints.linked(world, node, net, &all.islands);
+            all
         };
-        let (from, to) = match (start(demand.ends[0]), start(demand.ends[1])) {
-            (Some(a), b) => (a, b),
-            (None, Some(b)) => (b, None),
-            (None, None) => return true,
+        let [mut from, mut to] = demand.ends.map(start);
+        let is_same = |a: &Cluster, b: &Cluster| {
+            a.items.iter().any(|id| b.items.contains(id))
+                || a.islands.iter().any(|i| b.islands.contains(i))
         };
-        let is_met = match demand.ends {
-            [Anchor::Thing(_), Anchor::Thing(b)] => {
-                from.items.contains(&b)
-                    || (from.is_on_plane && to.as_ref().is_some_and(|to| to.is_on_plane))
-            }
-            _ => from.is_on_plane,
-        };
-        if is_met {
+        if is_same(&from, &to) {
             return true;
         }
-        let to_plane = to.as_ref().is_none_or(|to| to.is_on_plane);
-        let (ports, goals) = (self.ports(world, &from), to.map(|to| self.ports(world, &to)));
+        // Tracks can join poured copper too, which takes longer to find out.
+        if !from.islands.is_empty() && !to.islands.is_empty() {
+            let all = self.joints.whole(world, node, net, &from.items, &from.islands);
+            if is_same(&all, &to) {
+                return true;
+            }
+            from.islands = all.islands;
+            to = self.joints.whole(world, node, net, &to.items, &to.islands);
+        }
+        // Poured copper is easy to hit.
+        if to.islands.is_empty() && !from.islands.is_empty() {
+            std::mem::swap(&mut from, &mut to);
+        }
+        let near = demand.near;
+        let ports = match from.items.is_empty() {
+            true => self.ports_on(world, net, &from.islands, near),
+            false => self.ports(world, &from, near),
+        };
+        let goals = Goals { ports: self.ports(world, &to, near), islands: to.islands };
         for wider in [1, 3] {
             let look = Look { mend: self, world, node, demand, wider };
-            let Some(way) = look.find(&ports, goals.as_deref().unwrap_or(&[]), to_plane) else {
-                continue;
-            };
+            let Some(way) = look.find(&ports, &goals) else { continue };
             return self.put(world, node, demand, way);
         }
         false
     }
 
-    /// All places where a track of a piece of a net can be joined.
-    fn ports(&self, world: &World, cluster: &Cluster) -> Vec<Port> {
+    /// Places on poured copper around a point.
+    fn ports_on(&self, world: &World, net: Net, islands: &[Island], near: Pt) -> Vec<Port> {
+        const RINGS: i32 = 12;
+        let step = self.via_size(world, net).map_or(300_000, |v| v.0 / 2);
+        let mut out = Vec::new();
+        for (x, y) in (-RINGS..=RINGS).flat_map(|x| (-RINGS..=RINGS).map(move |y| (x, y))) {
+            let at = near + pt(x * step, y * step);
+            for layer in 0..self.layers {
+                let here = self.joints.at_point(world, at, layer, net);
+                if here.iter().any(|i| islands.contains(i)) {
+                    out.push(Port { at, layer });
+                }
+            }
+        }
+        out
+    }
+
+    /// All places near a point where a track of a piece of a net can be joined.
+    fn ports(&self, world: &World, cluster: &Cluster, near: Pt) -> Vec<Port> {
         const APART: Nm = 200_000;
+        const MOST: usize = 4000;
         let mut out = Vec::new();
         for &id in &cluster.items {
             let item = world.item(id);
@@ -222,6 +261,10 @@ impl Mend {
                 let layers = item.layers.iter().filter(|&l| l < self.layers);
                 out.extend(layers.map(|layer| Port { at: item.pos, layer }));
             }
+        }
+        if out.len() > MOST {
+            out.sort_by_key(|p| distance(p.at, near));
+            out.truncate(MOST);
         }
         out
     }
@@ -327,18 +370,17 @@ impl Mend {
         let all = lines.iter().flat_map(|l| &l.links).chain(vias);
         let mut left: Vec<ItemId> = all.copied().collect();
         while let Some(&id) = left.first() {
-            let joined = cluster(world, node, self.layers, &[id], usize::MAX);
+            let joined = self.joints.cluster(world, node, &[id], usize::MAX);
             left.retain(|id| !joined.items.contains(id));
             let pads = joined.items.iter().filter(|&&id| world.item(id).kind == Kinds::SOLID);
             let mut anchors: Vec<Anchor> = pads.copied().map(Anchor::Thing).collect();
-            if joined.is_on_plane {
-                anchors.push(Anchor::Plane);
-            }
+            anchors.extend(joined.islands.iter().map(|&i| Anchor::Pour(i)));
             let item = world.item(id);
             *self.taken.entry(item.net).or_default() += 1;
             let width = joined.items.iter().map(|&id| world.item(id)).filter(|i| i.is_track());
-            let width = width.map(Item::width).min().unwrap_or(0);
-            out.groups.push(Group { net: item.net, width, anchors, too_close: Vec::new() });
+            let width = width.map(Item::width).min().or_else(|| self.usual_width(world, item.net));
+            let (width, near) = (width.unwrap_or(0), item.pos);
+            out.groups.push(Group { net: item.net, width, anchors, near, too_close: Vec::new() });
         }
         for mut line in lines {
             let close = close_to(world, node, &line);
@@ -383,32 +425,31 @@ impl Mend {
             if via.net.is_some()
                 && !via.layers.iter().any(is_joined)
                 && !taken.lines.iter().any(|(l, _)| l.net == via.net)
-                && !self.reseat(world, node, via)
             {
-                return false;
+                self.reseat(world, node, via);
             }
         }
         for group in taken.groups {
             let mut left = group.anchors;
-            let mut first = None;
+            let mut first: Option<(Anchor, Vec<Island>)> = None;
             while let Some(&anchor) = left.first() {
-                let is_same: Vec<Anchor> = match anchor {
-                    Anchor::Plane => vec![Anchor::Plane],
-                    Anchor::Thing(id) => {
-                        let found = cluster(world, node, self.layers, &[id], usize::MAX);
-                        let on_plane = found.is_on_plane.then_some(Anchor::Plane);
-                        found.items.into_iter().map(Anchor::Thing).chain(on_plane).collect()
-                    }
+                let mut found = match anchor {
+                    Anchor::Pour(i) => Cluster { items: Vec::new(), pad: None, islands: vec![i] },
+                    Anchor::Thing(id) => self.joints.cluster(world, node, &[id], usize::MAX),
                 };
-                let is_on_plane = is_same.contains(&Anchor::Plane);
-                left.retain(|a| !is_same.contains(a));
-                match first {
-                    None => first = Some((anchor, is_on_plane)),
-                    Some((_, true)) if is_on_plane => {}
+                found.islands = self.joints.linked(world, node, group.net, &found.islands);
+                left.retain(|a| match a {
+                    Anchor::Thing(id) => !found.items.contains(id),
+                    Anchor::Pour(i) => !found.islands.contains(i),
+                });
+                match &first {
+                    None => first = Some((anchor, found.islands)),
+                    Some((_, islands)) if islands.iter().any(|i| found.islands.contains(i)) => {}
                     Some((one, _)) => self.demands.push_back(Demand {
                         net: group.net,
                         width: group.width,
-                        ends: [one, anchor],
+                        ends: [*one, anchor],
+                        near: group.near,
                         too_close: group.too_close.clone(),
                     }),
                 }
@@ -498,12 +539,12 @@ impl Mend {
     ) -> Option<Anchor> {
         let start = here(world, node, p, layer, net);
         if start.is_empty() {
-            return touches_plane(world, p, layer, net).then_some(Anchor::Plane);
+            return self.joints.at_point(world, p, layer, net).first().map(|&i| Anchor::Pour(i));
         }
-        let found = cluster(world, node, self.layers, &start, 1);
+        let found = self.joints.cluster(world, node, &start, 1);
         match found.pad {
             Some(pad) => Some(Anchor::Thing(pad)),
-            None => found.is_on_plane.then_some(Anchor::Plane),
+            None => found.islands.first().map(|&i| Anchor::Pour(i)),
         }
     }
 
@@ -520,8 +561,7 @@ impl Mend {
                     let others = here(world, node, p, layer, net).into_iter().filter(|&o| o != via);
                     joined.extend(others.map(|o| (layer, o)));
                 }
-                let is_poured = |l: i16| l < self.layers && is_on_plane(world, world.item(via), l);
-                let is_on_plane = layers.iter().any(is_poured);
+                let is_on_plane = !self.joints.islands_at(world, world.item(via)).is_empty();
                 let is_useless = joined.iter().all(|j| j.0 == joined[0].0);
                 if is_useless && !is_on_plane && !world.item(via).is_locked() {
                     world.remove(node, via);
@@ -531,7 +571,7 @@ impl Mend {
             }
             let [id] = *all else { continue };
             let item = world.item(id);
-            if item.is_locked() || touches_plane(world, p, layer, net) {
+            if item.is_locked() || !self.joints.at_point(world, p, layer, net).is_empty() {
                 continue;
             }
             let Segment { a, b } = item.ends();
@@ -561,6 +601,11 @@ impl Mend {
     fn via_size(&self, world: &World, net: Net) -> Option<(Nm, Nm)> {
         world.rules.via_size(net)
     }
+
+    /// For what had no track before.
+    fn usual_width(&self, world: &World, net: Net) -> Option<Nm> {
+        self.via_size(world, net).map(|(diameter, _)| diameter / 2)
+    }
 }
 
 /// What was too close from the start may stay so, but must not touch.
@@ -587,97 +632,6 @@ fn close_to(world: &World, node: NodeId, line: &Line) -> Vec<u64> {
 fn part_way(a: Pt, b: Pt, part: i32, parts: i32) -> Pt {
     let along = |a: Nm, b: Nm| a + ((b - a) as i64 * part as i64 / parts as i64) as Nm;
     pt(along(a.x, b.x), along(a.y, b.y))
-}
-
-/// Whether an area of the net has copper at a point.
-fn touches_plane(world: &World, p: Pt, layer: i16, net: Net) -> bool {
-    world.rules.is_poured(net, p, pt(0, 0), layer)
-}
-
-/// Whether something is joined to an area of its net.
-fn is_on_plane(world: &World, item: &Item, layer: i16) -> bool {
-    let half = |a: Nm, b: Nm| (b - a) / 2;
-    let on = |p: Pt, reach: Pt| world.rules.is_poured(item.net, p, reach, layer);
-    if item.is_track() {
-        let half = item.width() / 2;
-        let ends = item.ends();
-        return on(ends.a, pt(half, half)) || on(ends.b, pt(half, half));
-    }
-    let r = item.shape_on(layer).bounds();
-    let middle = pt(r.min.x + half(r.min.x, r.max.x), r.min.y + half(r.min.y, r.max.y));
-    on(middle, pt(half(r.min.x, r.max.x), half(r.min.y, r.max.y)))
-}
-
-/// The things of a net that have copper at a point.
-fn here(world: &World, node: NodeId, p: Pt, layer: i16, net: Net) -> Vec<ItemId> {
-    let mut all: Vec<ItemId> = world.at_point(node, p).into_iter().map(ItemId::whole).collect();
-    all.sort_unstable();
-    all.dedup();
-    all.retain(|&id| {
-        let item = world.item(id);
-        let joins = item.kind != Kinds::SOLID || item.routable;
-        joins && item.net == net && item.layers.has(layer) && !item.traits.is_virtual
-    });
-    all
-}
-
-/// Everything that is joined to some things, or as far as the first so many pads.
-pub fn cluster(world: &World, node: NodeId, layers: i16, from: &[ItemId], pads: usize) -> Cluster {
-    const MOST: usize = 3000;
-    let mut out = Cluster { items: from.to_vec(), pad: None, is_on_plane: false };
-    let mut seen: HashSet<ItemId> = from.iter().copied().collect();
-    let mut found = 0;
-    let mut next = 0;
-    let touching = |_: &Thing, _: &Thing| Some(0);
-    while next < out.items.len() && next < MOST {
-        let id = out.items[next];
-        next += 1;
-        let item = world.item(id);
-        let is_pad = item.kind == Kinds::SOLID;
-        let mut on = item.layers.iter().filter(|&l| l < layers);
-        out.is_on_plane |= on.any(|l| is_on_plane(world, item, l));
-        if is_pad {
-            out.pad = out.pad.or(Some(id));
-            found += 1;
-        }
-        if found >= pads || (pads < usize::MAX && out.is_on_plane) {
-            return out;
-        }
-        let same = |other: ItemId, t: &Thing| {
-            let others = t.item;
-            let joins = others.kind != Kinds::SOLID || others.routable;
-            t.net() == item.net
-                && !other.is_hole()
-                && joins
-                && !others.traits.is_virtual
-                && !seen.contains(&other)
-        };
-        let search = Search {
-            other_nets_only: false,
-            override_exempt: true,
-            clearance: Some(&touching),
-            filter: Some(&same),
-            ..Search::default()
-        };
-        let hits = world.hits(node, &item.into(), &search);
-        let mut whole: Vec<ItemId> = hits.into_iter().map(|h| h.item.whole()).collect();
-        whole.dedup();
-        whole.retain(|id| !seen.contains(id));
-        let joined = whole.into_iter().filter(|&other| {
-            let other = world.item(other);
-            let shared = item.layers.shared(other.layers);
-            shared.iter().any(|l| is_joined(item, other, l) || is_joined(other, item, l))
-        });
-        let joined: Vec<ItemId> = joined.collect();
-        out.items.extend(joined.into_iter().filter(|&id| seen.insert(id)));
-    }
-    out
-}
-
-/// Whether an end of something is on the copper of another thing.
-fn is_joined(a: &Item, b: &Item, layer: i16) -> bool {
-    let ends = if a.is_track() { vec![a.ends().a, a.ends().b] } else { vec![a.pos] };
-    ends.into_iter().any(|p| b.shape_on(layer).contains(p))
 }
 
 /// Cuts a track in two where another one is joined to it.
@@ -715,6 +669,12 @@ fn link(a: Pt, b: Pt) -> Chain {
     let (from, to) = if is_turned { (b, a) } else { (a, b) };
     let chain = Dir::NONE.trace(from, to, true, CornerMode::Mitered45);
     if is_turned { chain.reversed() } else { chain }
+}
+
+/// Where a way may end.
+struct Goals {
+    ports: Vec<Port>,
+    islands: Vec<Island>,
 }
 
 /// One search for a way.
@@ -777,8 +737,10 @@ impl Grid {
 
 impl Look<'_, '_> {
     /// The best way from one of the ports to one of the goals, or to an area of the net.
-    fn find(&self, ports: &[Port], goals: &[Port], to_plane: bool) -> Option<Way> {
-        let grid = self.grid(ports, goals, to_plane)?;
+    fn find(&self, ports: &[Port], goals: &Goals) -> Option<Way> {
+        let (goals, islands) = (&goals.ports, &goals.islands);
+        let to_plane = !islands.is_empty();
+        let grid = self.grid(ports, goals)?;
         let count = grid.size();
         let layers = self.mend.layers as usize;
         let mut floors: Vec<Option<Floor>> = (0..layers).map(|_| None).collect();
@@ -861,7 +823,7 @@ impl Look<'_, '_> {
                 if via == CLOSED {
                     continue;
                 }
-                if to_plane && self.is_plane_below(here) {
+                if to_plane && (0..layers).any(|l| self.is_poured(here, l as i16, islands)) {
                     found = Some((state, None, true));
                     break;
                 }
@@ -885,6 +847,10 @@ impl Look<'_, '_> {
                 break;
             }
             let here = grid.place(cell);
+            if to_plane && self.is_poured(here, layer as i16, islands) {
+                found = Some((state, None, false));
+                break;
+            }
             // Where it came from, to go on without sharp turns.
             let came = match before[state] {
                 b if b < first && b as usize / count == layer => {
@@ -1016,18 +982,16 @@ impl Look<'_, '_> {
     }
 
     /// The grid around the nearest places of both sides.
-    fn grid(&self, ports: &[Port], goals: &[Port], to_plane: bool) -> Option<Grid> {
+    fn grid(&self, ports: &[Port], goals: &[Port]) -> Option<Grid> {
         let width = self.demand.width;
-        let first = ports.first()?.at;
+        let first = ports.iter().min_by_key(|p| distance(p.at, self.demand.near))?.at;
         let mut pair = (i64::MAX, first, first);
-        if !to_plane || !goals.is_empty() {
-            for a in ports {
-                for b in goals {
-                    let off = between(a.at, b.at);
-                    let off = dot(off, off);
-                    if off < pair.0 {
-                        pair = (off, a.at, b.at);
-                    }
+        for a in ports {
+            for b in goals {
+                let off = between(a.at, b.at);
+                let off = dot(off, off);
+                if off < pair.0 {
+                    pair = (off, a.at, b.at);
                 }
             }
         }
@@ -1156,7 +1120,8 @@ impl Look<'_, '_> {
         })
     }
 
-    fn is_plane_below(&self, p: Pt) -> bool {
-        (0..self.mend.layers).any(|l| touches_plane(self.world, p, l, self.demand.net))
+    fn is_poured(&self, p: Pt, layer: i16, islands: &[Island]) -> bool {
+        let here = self.mend.joints.at_point(self.world, p, layer, self.demand.net);
+        here.iter().any(|i| islands.contains(i))
     }
 }
