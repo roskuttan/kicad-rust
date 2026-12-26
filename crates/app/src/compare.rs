@@ -755,12 +755,14 @@ fn table(ui: &mut Ui, at: &mut Area, f: &Facts, own: Option<&Facts>, unit: crate
         let mut row = at.cut_top(22.0);
         // The size is too long to stand beside another one.
         let than = own.map(of).filter(|o| *o != of(f) && name != "Size");
-        let w = if than.is_some() { 52.0 } else { 0.0 };
+        let faint = text(theme::SMALL, theme::FAINT);
+        let than = than.map(|t| format!("not {t}"));
+        let w = than.as_ref().map_or(0.0, |t| ui.width(t, faint) + 8.0);
         let old = row.cut_right(w);
         ui.text(row, Side::Left, name, QUIET);
         ui.text(row, Side::Right, &of(f), BODY);
         if let Some(than) = than {
-            ui.text(old, Side::Right, &format!("not {than}"), text(theme::SMALL, theme::FAINT));
+            ui.text(old, Side::Right, &than, faint);
         }
     }
 }
@@ -795,8 +797,9 @@ fn said(ui: &mut Ui, at: &mut Area, one: &One, own: &One, notes: &[String], is_o
     if !lines.is_empty() {
         at.cut_top(10.0);
     }
+    let indent = if lines.iter().any(|l| l.0) { 18.0 } else { 0.0 };
     for (is_price, line) in lines {
-        let mut words = Area { x: at.x + 18.0, w: at.w - 18.0, ..*at };
+        let mut words = Area { x: at.x + indent, w: at.w - indent, ..*at };
         if is_price {
             let sign = Area { w: 14.0, h: STEP, ..*at };
             ui.text(sign, Side::Left, "!", text(theme::BODY, theme::WARNING).semibold());

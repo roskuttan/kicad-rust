@@ -493,7 +493,9 @@ impl App {
     pub(crate) fn measure_prompt(&mut self, window: Area) {
         if self.panels && self.guide.is_open() {
             let w = self.rooms(window).prompt.w;
-            self.guide.height = self.laid_out(w).height();
+            if w > 0.0 {
+                self.guide.height = self.laid_out(w).height();
+            }
         }
     }
 
