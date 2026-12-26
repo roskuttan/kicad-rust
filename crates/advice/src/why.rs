@@ -80,7 +80,7 @@ impl Laid<'_> {
     }
 }
 
-/// What is to be thought of all tracks and vias of a board.
+/// What is to be thought of all tracks, vias and parts of a board.
 #[derive(Clone, Debug, Default)]
 pub struct Judgement {
     /// So many have only good reasons, or none that speaks against them.
@@ -88,14 +88,16 @@ pub struct Judgement {
     pub flawed: usize,
     /// So many can't be judged from the board alone.
     pub open: usize,
-    /// Each flaw once, with a track or via that has it.
+    /// Each flaw once, with a track, via or part that has it. Those of parts come first.
     pub flaws: Vec<Flaw>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Flaw {
-    /// The first track or via that has it.
+    /// The first track or via that has it, or the part.
     pub node: NodeId,
+    /// Its place on the board, if it is one of a part.
+    pub part: Option<u32>,
     pub net: NetId,
     pub at: Pt,
     pub because: Because,
@@ -155,24 +157,24 @@ struct Cut {
     is_loose: bool,
 }
 
-fn fact(says: impl Into<String>) -> Because {
+pub(crate) fn fact(says: impl Into<String>) -> Because {
     Because { verdict: Verdict::Fact, says: says.into(), marks: Vec::new(), fix: None }
 }
 
-fn good(says: impl Into<String>) -> Because {
+pub(crate) fn good(says: impl Into<String>) -> Because {
     Because { verdict: Verdict::Good, ..fact(says) }
 }
 
-fn flaw(says: impl Into<String>) -> Because {
+pub(crate) fn flaw(says: impl Into<String>) -> Because {
     Because { verdict: Verdict::Flaw, ..fact(says) }
 }
 
-fn unknown(says: impl Into<String>) -> Because {
+pub(crate) fn unknown(says: impl Into<String>) -> Because {
     Because { verdict: Verdict::Unknown, ..fact(says) }
 }
 
 /// `R1, C2 and C3`, or `R1, C2, C3 and 4 more`.
-fn list(names: &[String]) -> String {
+pub(crate) fn list(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
@@ -256,7 +258,7 @@ impl Advisor {
     }
 
     /// `pin 5 of U4`, or only `R3` for parts with pins that are all the same.
-    fn pin(&self, r: PadRef) -> String {
+    pub(crate) fn pin(&self, r: PadRef) -> String {
         let (part, pad) = (self.roles.part(r), self.roles.pad(r));
         if part.kind.is_passive() || part.pads.len() < 3 || pad.number.is_empty() {
             return part.reference.clone();
@@ -271,7 +273,7 @@ impl Advisor {
         is_out || self.intent.net(pad.net).feeds.iter().any(|f| f.pads.contains(&r))
     }
 
-    fn pins(&self, all: &[PadRef]) -> String {
+    pub(crate) fn pins(&self, all: &[PadRef]) -> String {
         let mut names: Vec<String> = Vec::new();
         for name in all.iter().map(|&r| self.pin(r)) {
             if !names.contains(&name) {
@@ -282,7 +284,7 @@ impl Advisor {
     }
 
     /// A net as people would call it. Names made up from a pin say little.
-    fn called(&self, net: NetId) -> String {
+    pub(crate) fn called(&self, net: NetId) -> String {
         let name = self.name(net);
         let is_own = !name.starts_with("Net-(") && !name.starts_with("unconnected-(");
         let first = || self.roles.nets.get(net.0 as usize)?.pads.first();
@@ -341,33 +343,56 @@ impl Advisor {
         nets.into_par_iter().flat_map_iter(of_net).collect()
     }
 
-    /// Looks at all tracks and vias.
+    /// Looks at all tracks, vias and parts. `watts` is what each part turns into heat.
     pub fn judge(
         &self,
         board: &Board,
         currents: Option<&Currents>,
+        watts: Option<&[f64]>,
         name: &(dyn Fn(Layer) -> String + Sync),
     ) -> Judgement {
         let tracks = board.tracks.iter().map(Laid::Track);
         let every: Vec<Laid> = tracks.chain(board.vias.iter().map(Laid::Via)).collect();
         let mut out = Judgement::default();
+        let parts = self.parts(board, watts);
+        let of_parts = (0..board.footprints.len() as u32).into_par_iter();
+        let of_parts: Vec<(u32, Vec<Because>)> = of_parts.map(|i| (i, parts.why(i))).collect();
+        for (part, because) in of_parts.into_iter().filter(|p| !p.1.is_empty()) {
+            out.count(&because);
+            let f = &board.footprints[part as usize];
+            let (node, at) = (f.node, f.transform.translate);
+            for b in because.into_iter().filter(|b| b.verdict == Verdict::Flaw) {
+                // A chip and its capacitor tell of the same thing.
+                let is_same = |f: &Flaw| !b.marks.is_empty() && f.because.marks == b.marks;
+                if out.flaws.iter().any(is_same) {
+                    continue;
+                }
+                out.flaws.push(Flaw { node, part: Some(part), net: NetId::NONE, at, because: b });
+            }
+        }
         // The tracks of one way have the same flaws.
         let mut told = HashSet::new();
         for (piece, because) in self.reasons(board, currents, &every, name) {
-            let has = |v: Verdict| because.iter().any(|b| b.verdict == v);
-            match (has(Verdict::Flaw), has(Verdict::Unknown)) {
-                (true, _) => out.flawed += 1,
-                (_, true) => out.open += 1,
-                _ => out.fine += 1,
-            }
+            out.count(&because);
             for b in because.into_iter().filter(|b| b.verdict == Verdict::Flaw) {
                 if told.insert((piece.net(), b.says.clone())) {
                     let (node, net, at) = (piece.node(), piece.net(), piece.at());
-                    out.flaws.push(Flaw { node, net, at, because: b });
+                    out.flaws.push(Flaw { node, part: None, net, at, because: b });
                 }
             }
         }
         out
+    }
+}
+
+impl Judgement {
+    fn count(&mut self, because: &[Because]) {
+        let has = |v: Verdict| because.iter().any(|b| b.verdict == v);
+        match (has(Verdict::Flaw), has(Verdict::Unknown)) {
+            (true, _) => self.flawed += 1,
+            (_, true) => self.open += 1,
+            _ => self.fine += 1,
+        }
     }
 }
 

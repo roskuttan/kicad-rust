@@ -2,7 +2,7 @@
 
 use crate::app::{App, Command};
 use crate::document::Target;
-use crate::explain::Explained;
+use crate::explain::{CLOSE, Explained};
 use crate::guide::points;
 use crate::rooms::Rooms;
 use crate::theme;
@@ -35,7 +35,7 @@ const GAP: f32 = 18.0;
 pub(crate) struct Asked {
     what: Explained,
     at: Place,
-    /// Why it is as it is, for copper.
+    /// Why it is as it is, for copper and parts.
     pub why: Option<Why>,
 }
 
@@ -88,11 +88,16 @@ impl App {
     /// What something is, and the way to its reasons.
     fn explain(&self, target: Target) -> Option<(Explained, Option<Why>)> {
         let doc = self.doc.as_ref()?;
-        let what = doc.explain(target, self.unit)?;
+        let mut what = doc.explain(target, self.unit)?;
         let why = match target {
             Target::Item(i) => self.begin_why(About::Copper(doc.item(i).source)),
+            Target::Part(i) => self.begin_why(About::Part(i)),
             _ => None,
         };
+        if why.as_ref().is_some_and(|w| w.is_part) {
+            // The reasons say better what it is close to, and whether that is close enough.
+            what.says.retain(|s| !s.ends_with(CLOSE));
+        }
         Some((what, why))
     }
 
@@ -151,6 +156,7 @@ impl App {
         let title = text(theme::TITLE, theme::TEXT).semibold();
         let body = text(theme::BODY, theme::TEXT);
         let is_board = why.as_ref().is_some_and(|w| w.judged.is_some());
+        let is_part = why.as_ref().is_some_and(|w| w.is_part);
         let width = if is_board { WIDE } else { WIDTH };
         let w = width - 2.0 * PAD;
         let title_step = 22.0;
@@ -161,7 +167,9 @@ impl App {
         let judged = why.as_ref().and_then(|w| w.judged.as_ref());
         let says: Vec<String> = match (first, reasons.is_empty()) {
             _ if judged.is_some() => judged.map(crate::why::summary).into_iter().collect(),
-            (Some(first), false) => vec![format!("{}.", first.trim_end_matches('.'))],
+            (Some(first), false) if !is_part => {
+                vec![format!("{}.", first.trim_end_matches('.'))]
+            }
             _ => what.says.clone(),
         };
         let lines: Vec<f32> =
@@ -235,7 +243,7 @@ impl App {
             rest.cut_top(6.0);
         }
         let (mut goal, mut turns) = (None, false);
-        for Flaw { node, net, because, .. } in shown {
+        for Flaw { node, part, net, because, .. } in shown {
             let row = rest.cut_top(ROW);
             let row = Area { x: area.x + 4.0, w: area.w - 8.0, ..row };
             if self.ui.button(&format!("flaw {node:?} {}", because.says), row, "", false) {
@@ -244,7 +252,10 @@ impl App {
             let mut row = row.inset(PAD - 4.0, 0.0);
             let sign = Area { w: SIGN - 6.0, ..row.cut_left(SIGN) };
             crate::why::sign(&mut self.ui, sign, because.verdict);
-            let net = self.doc.as_ref().map_or(String::new(), |d| d.net_name(*net).to_owned());
+            let net = self.doc.as_ref().map_or(String::new(), |d| match part {
+                Some(i) => d.board.footprints[*i as usize].reference().to_owned(),
+                None => d.net_name(*net).to_owned(),
+            });
             let wide = self.ui.width(&net, quiet).min(row.w * 0.4);
             self.ui.text(row.cut_right(wide), Side::Right, &net, quiet);
             row.cut_right(10.0);

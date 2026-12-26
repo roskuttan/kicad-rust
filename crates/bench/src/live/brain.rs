@@ -70,6 +70,8 @@ pub(crate) struct Run {
     lost_power: bool,
     /// It runs what its maker put in, and not the program.
     is_other: bool,
+    /// What its pins did when it was asked last, by the joints.
+    did: Vec<Option<Pin>>,
 }
 
 impl Run {
@@ -110,6 +112,7 @@ impl Brain {
             waits,
             lost_power: true,
             is_other: false,
+            did: vec![None; self.joints.len()],
         });
         Ok(())
     }
@@ -189,6 +192,7 @@ impl Brain {
             run.waits = Some(if is_awake { now + wait } else { f64::INFINITY });
             run.lost_power |= !self.power.is_high;
             run.is_other = false;
+            run.did.fill(None);
             let off = |j: &Joint| j.does(Pin::Free);
             return self.joints.iter().flat_map(off).collect();
         }
@@ -247,7 +251,15 @@ impl Brain {
                 Vec::new()
             }
             Stop::Pins => {
-                self.joints.iter().flat_map(|j| j.does(run.core.pin(j.pin))).collect()
+                let mut out = Vec::new();
+                for (j, did) in self.joints.iter().zip(&mut run.did) {
+                    let new = Some(run.core.pin(j.pin));
+                    if new != *did {
+                        *did = new;
+                        out.extend(j.does(run.core.pin(j.pin)));
+                    }
+                }
+                out
             }
         }
     }

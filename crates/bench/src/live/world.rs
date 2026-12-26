@@ -6,7 +6,7 @@
 use super::brain::Brain;
 use super::ports::{Chip, Drive, Input, OFF, Output, Place, Scale, Sense};
 use super::web::{Far, Link, Web};
-use ecad_chips::{Act, Change};
+use ecad_chips::{Act, Change, Drive as Does};
 use ecad_sim::{Failure, Live as Circuit};
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -15,6 +15,11 @@ use std::sync::Arc;
 const AHEAD: f64 = 1.0 / 60.0;
 /// A supply that moves by this part of itself is told to the nets that hang on it.
 const MOVED: f64 = 0.01;
+/// Currents of chips are followed as nearly as this part of them and this many amperes, and so many
+/// seconds late, as many lamps in a row change one right after the other.
+const LOADS: f64 = 0.02;
+const LITTLE: f64 = 2e-4;
+const LATE: f64 = 2e-4;
 /// Moments that are this near are the same, in seconds.
 const NEAR: f64 = 1e-15;
 
@@ -46,6 +51,9 @@ pub(super) struct Device {
     pub part: u32,
     pub act: Box<dyn Act>,
     pub power: Option<Sense>,
+    /// The nodes of its supply and its ground.
+    pub supply: Option<usize>,
+    pub ground: Option<usize>,
     /// By the pins of the model. Not all have to be joined to something.
     pub pins: Vec<Option<Sense>>,
     pub outputs: Vec<Option<usize>>,
@@ -55,6 +63,55 @@ pub(super) struct Device {
     pub lacks: &'static str,
     /// A small board, which brings the resistors of its bus along.
     pub is_board: bool,
+    /// When it does something by itself.
+    pub due: f64,
+    /// The voltages that it gives, by the pins of the model.
+    pub sets: Vec<Option<Giver>>,
+    /// Its current, where that follows from what it does.
+    pub load: Option<Load>,
+}
+
+impl Device {
+    /// Whether it has to know voltages now.
+    fn wants_volts(&self, now: f64) -> bool {
+        self.due <= now && self.act.asks()
+    }
+}
+
+/// A pin that gives a voltage: a source, and what the pin resists.
+#[derive(Clone, Debug)]
+pub(super) struct Giver {
+    pub supply: usize,
+    pub ground: usize,
+    pub source: usize,
+    pub resistor: usize,
+    pub ohms: f64,
+    /// The part of the supply that it gives. None if it lets go.
+    pub share: Option<f64>,
+    /// What the circuit was told last.
+    pub told: (bool, f64),
+}
+
+/// The current of a chip, as a resistor from its supply to its ground.
+#[derive(Clone, Debug)]
+pub(super) struct Load {
+    pub supply: usize,
+    pub ground: usize,
+    pub element: usize,
+    /// What it takes, in amperes, and what the resistor is now.
+    pub amps: f64,
+    pub ohms: f64,
+    /// What it took when the circuit was told last.
+    pub told: f64,
+}
+
+impl Load {
+    /// What the resistor has to be if it is too far off.
+    fn new_ohms(&self, volts: f64) -> Option<f64> {
+        let ohms = if volts < 0.5 || self.amps < 1e-6 { OFF } else { volts / self.amps };
+        let (old, new) = (volts / self.ohms, volts / ohms);
+        ((old - new).abs() > (LOADS * old.abs().max(new.abs())).max(LITTLE)).then_some(ohms)
+    }
 }
 
 /// An output that will change.
@@ -104,6 +161,8 @@ pub(crate) struct World {
     stirred: Vec<usize>,
     /// For the circuit.
     changes: Vec<(usize, Drive)>,
+    /// When the circuit has to be told of a new voltage or current of a chip.
+    news: f64,
     /// Nets that a probe is on, and what it saw since both were together last.
     probed: Arc<Vec<usize>>,
     since: f64,
@@ -151,6 +210,7 @@ impl World {
             rails: Arc::default(),
             stirred: Vec::new(),
             changes: Vec::new(),
+            news: f64::INFINITY,
             probed: Arc::default(),
             since: 0.0,
             traced: Vec::new(),
@@ -280,7 +340,7 @@ impl World {
             let mut next = limit;
             next = next.min(self.events.last().map_or(f64::INFINITY, |e| e.at));
             next = self.watchers.iter().fold(next, |n, w| n.min(w.at));
-            next = self.devices.iter().fold(next, |n, d| n.min(d.act.due()));
+            next = self.devices.iter().fold(next, |n, d| n.min(d.due)).min(self.news);
             let now = self.time;
             for b in &mut self.brains {
                 next = next.min(b.next(now, next));
@@ -296,7 +356,7 @@ impl World {
             self.pass();
             self.see();
             self.settle();
-            if !self.changes.is_empty() {
+            if !self.changes.is_empty() || self.news <= self.time {
                 return Why::Changes;
             }
             if next >= limit {
@@ -305,9 +365,12 @@ impl World {
         }
     }
 
-    /// Processors that have got to this moment do what they were about to. False if one of them has
-    /// to know a voltage that isn't known yet.
+    /// Processors that have got to this moment do what they were about to. False if one of them, or
+    /// a chip, has to know a voltage that isn't known yet.
     fn meet(&mut self) -> bool {
+        if !self.is_fresh && self.devices.iter().any(|d| d.wants_volts(self.time)) {
+            return false;
+        }
         for i in 0..self.brains.len() {
             if self.brains[i].wants_volts(self.time) && !self.is_fresh {
                 return false;
@@ -338,11 +401,24 @@ impl World {
         }
         let mut out = Vec::new();
         for i in 0..self.devices.len() {
-            if self.devices[i].act.due() <= self.time {
+            if self.devices[i].due <= self.time {
+                if self.devices[i].act.asks() {
+                    let volts = self.at_pins(i);
+                    self.devices[i].act.hears(self.time, &volts);
+                }
                 self.devices[i].act.wake(self.time, &mut out);
                 self.answer(i, &mut out);
             }
         }
+    }
+
+    /// The voltages at the pins of a chip and that of its supply, above its ground.
+    fn at_pins(&self, device: usize) -> Vec<f64> {
+        let own = &self.devices[device];
+        let ground = own.ground.map_or(0.0, |n| self.volts(n));
+        let at = |node: Option<usize>| node.map_or(0.0, |n| self.volts(n) - ground);
+        let pins = own.pins.iter().map(|p| at(p.map(|s| s.node)));
+        pins.chain([at(own.supply)]).collect()
     }
 
     /// Those who look at nets between digital pins see what has changed there.
@@ -384,13 +460,33 @@ impl World {
 
     /// The pins of a chip at a bus do what it says.
     fn answer(&mut self, device: usize, out: &mut Vec<Change>) {
+        let now = self.time;
+        let own = &mut self.devices[device];
+        own.due = own.act.due();
+        if let Some(load) = &mut own.load {
+            let amps = own.act.amps(now);
+            load.amps = amps;
+            if (amps - load.told).abs() > (LOADS * amps).max(LITTLE) {
+                self.news = self.news.min(now + LATE);
+            }
+        }
         for c in out.drain(..) {
-            let own = &self.devices[device];
+            let own = &mut self.devices[device];
+            if let Some(giver) = &mut own.sets[c.pin] {
+                giver.share = match c.to {
+                    Does::Share(part) => Some(f64::from(part) / 65535.0),
+                    Does::High => Some(1.0),
+                    Does::Low => Some(0.0),
+                    Does::Weak | Does::Off => None,
+                };
+                self.news = now;
+                continue;
+            }
             let (drive, pull) = match c.to {
-                ecad_chips::Drive::High => (Drive::High, Drive::Off),
-                ecad_chips::Drive::Low => (Drive::Low, Drive::Off),
-                ecad_chips::Drive::Weak => (Drive::Off, Drive::High),
-                ecad_chips::Drive::Off => (Drive::Off, Drive::Off),
+                Does::High => (Drive::High, Drive::Off),
+                Does::Low => (Drive::Low, Drive::Off),
+                Does::Weak => (Drive::Off, Drive::High),
+                Does::Off | Does::Share(_) => (Drive::Off, Drive::Off),
             };
             for (output, to) in [(own.outputs[c.pin], drive), (own.pulls[c.pin], pull)] {
                 let Some(output) = output else { continue };
@@ -547,6 +643,29 @@ impl Host {
             for (side, is_on) in [(high, drive == Drive::High), (low, drive == Drive::Low)] {
                 if let Some((element, ohms)) = side {
                     self.circuit.set(element, if is_on { ohms } else { OFF });
+                }
+            }
+        }
+        self.world.news = f64::INFINITY;
+        let World { devices, around, .. } = &mut self.world;
+        for device in devices {
+            for giver in device.sets.iter_mut().flatten() {
+                let volts = around[giver.supply] - around[giver.ground];
+                let new = (giver.share.is_some(), giver.share.unwrap_or(0.0) * volts.max(0.0));
+                if new.0 != giver.told.0 {
+                    self.circuit.set(giver.resistor, if new.0 { giver.ohms } else { OFF });
+                }
+                // It follows its supply to a tenth of a millivolt.
+                if new.0 != giver.told.0 || (new.1 - giver.told.1).abs() > 1e-4 {
+                    self.circuit.set(giver.source, new.1);
+                    giver.told = new;
+                }
+            }
+            if let Some(load) = &mut device.load {
+                load.told = load.amps;
+                if let Some(ohms) = load.new_ohms(around[load.supply] - around[load.ground]) {
+                    self.circuit.set(load.element, ohms);
+                    load.ohms = ohms;
                 }
             }
         }
