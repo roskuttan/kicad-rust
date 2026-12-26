@@ -12,6 +12,8 @@ pub struct Settings {
     pub name: Option<String>,
     /// Its password. Without one it takes what the program has beside the name.
     pub password: Option<String>,
+    /// Whether programs may reach the internet through this computer.
+    pub has_internet: bool,
 }
 
 /// A network that is there.
@@ -56,6 +58,8 @@ pub struct Router {
     next: f64,
     beats: u64,
     order: u16,
+    /// When the air is free again.
+    free: f64,
     chance: u64,
 }
 
@@ -76,6 +80,7 @@ impl Router {
             next: 0.0,
             beats: 0,
             order: 0,
+            free: 0.0,
             chance: 0x2545_F491_4F6C_DD1D,
         };
         let name = router.settings.name.clone().unwrap_or_else(|| OWN_NAME.to_owned());
@@ -121,7 +126,11 @@ impl Router {
         let is_quick = bytes[0] & 0x0C == 8 && bytes[4] & 1 == 0;
         let rate = if is_quick { 54.0 } else { 1.0 };
         let megahertz = self.networks[network].megahertz;
-        self.out.push(Frame { bytes: bytes.into(), megahertz, dbm: -45, rate, at });
+        let mut frame = Frame { bytes: bytes.into(), megahertz, dbm: -45, rate, at };
+        // One after the other.
+        frame.at = at.max(self.free) + frame.seconds();
+        self.free = frame.at;
+        self.out.push(frame);
     }
 
     /// Sends what is due up to a moment, and gives everything that is on its way.
@@ -238,7 +247,8 @@ impl Router {
                     self.guests[g].count = 1;
                     let info = KeyMessage::PAIR | KeyMessage::ACK;
                     let nonce = self.guests[g].nonce;
-                    let message = KeyMessage { info, count: 1, nonce, proof: [0; 16], data: vec![] };
+                    let message =
+                        KeyMessage { info, count: 1, nonce, proof: [0; 16], data: vec![] };
                     self.say_keys(g, message, 0, at + 2e-3);
                 }
             }

@@ -2,6 +2,7 @@
 
 mod arm;
 mod avr;
+pub mod ccmp;
 mod chip;
 mod esp;
 mod load;

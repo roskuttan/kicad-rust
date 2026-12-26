@@ -20,9 +20,8 @@ pub const WAKE: u8 = 0xA4;
 pub const KEYS: u16 = 0x888E;
 
 /// WPA2 with a password: AES for everybody and for one.
-pub const GUARDED: [u8; 22] = [
-    0x30, 20, 1, 0, 0, 0x0F, 0xAC, 4, 1, 0, 0, 0x0F, 0xAC, 4, 1, 0, 0, 0x0F, 0xAC, 2, 0, 0,
-];
+pub const GUARDED: [u8; 22] =
+    [0x30, 20, 1, 0, 0, 0x0F, 0xAC, 4, 1, 0, 0, 0x0F, 0xAC, 4, 1, 0, 0, 0x0F, 0xAC, 2, 0, 0];
 
 pub fn mac(bytes: &[u8]) -> Mac {
     std::array::from_fn(|k| bytes.get(k).copied().unwrap_or(0))

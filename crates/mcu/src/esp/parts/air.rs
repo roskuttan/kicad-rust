@@ -4,6 +4,7 @@
 //! puts frames in memory and names them to one of the queues. What comes is put in a chain of buffers.
 
 use super::{HZ, Parts, Space, due, source};
+use crate::ccmp;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -22,19 +23,22 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// Cycles that it takes, with what goes before it.
-    fn takes(&self) -> u64 {
+    /// How long it is on the air, with what goes before it.
+    pub fn seconds(&self) -> f64 {
         let bits = (self.bytes.len() + 4) as f64 * 8.0;
         let micros = match self.rate {
             r if r <= 11.0 => 192.0 + bits / r,
             r => 26.0 + ((bits + 22.0) / (4.0 * r)).ceil() * 4.0,
         };
-        (micros * HZ as f64 / 1e6) as u64
+        micros * 1e-6
     }
 }
 
 const MAC: u32 = 0x600A_4000;
 /// Bit 31 lets it hear, and bit 0 asks to look at the end of the chain again.
+/// 25 keys of 40 bytes: whose it is, of what kind, and the key.
+const KEYS: u32 = MAC + 0x1800;
+const KEYS_USED: u32 = MAC + 0x814;
 const HEARS: u32 = MAC + 0x80;
 const FIRST: u32 = MAC + 0x84;
 const NEXT: u32 = MAC + 0x88;
@@ -60,6 +64,8 @@ const UNHEARD: u32 = 5 << 12;
 const OWNED: u32 = 1 << 31;
 const LAST_PIECE: u32 = 1 << 30;
 const LENGTH: u32 = 0x3FFF;
+/// Bytes before a frame that goes out.
+const BEFORE: usize = 8;
 /// Bytes before a frame that say how it came.
 const HEAD: usize = 92;
 
@@ -161,6 +167,13 @@ impl Parts {
             }
             link = next;
         }
+        // Before the frame stands how long it is with its checksum.
+        let size = bytes.first_chunk().map_or(0, |b| u16::from_le_bytes(*b) as usize);
+        bytes.truncate((size + BEFORE - 4).min(bytes.len()));
+        bytes.drain(..BEFORE.min(bytes.len()));
+        if bytes.len() > 24 && bytes[1] & 0x40 != 0 {
+            bytes = self.protected(&bytes).unwrap_or(bytes);
+        }
         let rate = self.get(RATE - q * 116) >> 12 & 31;
         let mut frame = Frame {
             bytes: bytes.into(),
@@ -170,10 +183,45 @@ impl Parts {
             at: 0.0,
         };
         // Some time to listen first, and then the frame.
-        let ends = now + 50 * HZ / 1_000_000 + frame.takes();
+        let ends = now + 50 * HZ / 1_000_000 + (frame.seconds() * HZ as f64) as u64;
         frame.at = ends as f64 / HZ as f64;
         self.air.goes = Some((ends, q, frame));
         self.plan_air(now);
+    }
+
+    /// The key for the frames between this chip and somebody.
+    fn key_for(&self, whose: &[u8], slot: u32) -> Option<ccmp::Block> {
+        let used = self.get(KEYS_USED);
+        let entry = (0..25).filter(|k| used >> k & 1 != 0).map(|k| KEYS + k * 40).find(|at| {
+            let more = self.get(at + 4);
+            let mac = u64::from(self.get(*at)) | u64::from(more & 0xFFFF) << 32;
+            mac.to_le_bytes()[..6] == *whose && more >> 30 == slot
+        })?;
+        let words: Vec<u8> =
+            (0..4).flat_map(|k| self.get(entry + 8 + k * 4).to_le_bytes()).collect();
+        words.try_into().ok()
+    }
+
+    /// The program leaves a place for the sum, and the chip hides what is before it.
+    fn protected(&self, bytes: &[u8]) -> Option<Vec<u8>> {
+        let head = ccmp::head_of(bytes);
+        let slot = bytes.get(head + 3)? >> 6;
+        let whose =
+            if bytes[4] & 1 != 0 && bytes[1] & 1 == 0 { &bytes[10..16] } else { &bytes[4..10] };
+        let key = self.key_for(whose, slot.into())?;
+        let body = bytes.get(head + 8..bytes.len() - 8)?;
+        let plain = [&bytes[..head], body].concat();
+        Some(ccmp::protect(&key, &plain, ccmp::number_of(bytes)?, slot))
+    }
+
+    /// The other way: the frame keeps its number and its sum. None if it isn't right.
+    fn opened(&self, bytes: &[u8]) -> Option<Vec<u8>> {
+        let head = ccmp::head_of(bytes);
+        let slot = bytes.get(head + 3)? >> 6;
+        let key = self.key_for(&bytes[10..16], slot.into())?;
+        let plain = ccmp::open(&key, bytes)?;
+        let end = bytes.len() - 8;
+        Some([&bytes[..head + 8], &plain[head..], &bytes[end..]].concat())
     }
 
     pub(super) fn air_moves(&mut self, now: u64, space: &mut Space) {
@@ -218,7 +266,15 @@ impl Parts {
         if self.get(HEARS) >> 31 == 0 || at == 0 || off > 5 || frame.bytes.len() < 24 {
             return;
         }
-        let b = &frame.bytes;
+        // What it can't open, it doesn't take.
+        let opened;
+        let b: &[u8] = if frame.bytes[1] & 0x40 != 0 {
+            let Some(some) = self.opened(&frame.bytes) else { return };
+            opened = some;
+            &opened
+        } else {
+            &frame.bytes
+        };
         let whos = (0..2).fold(0, |all, who| all | u8::from(self.is_for(b, who)) << who);
         let rate = RATES.iter().position(|r| *r == frame.rate).unwrap_or(11) as u8;
         let mut out = vec![0; HEAD];

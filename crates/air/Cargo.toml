@@ -13,3 +13,4 @@ workspace = true
 aes = "0.8"
 ecad-mcu.workspace = true
 sha1 = "0.10"
+smoltcp = { version = "0.14.0", default-features = false, features = ["std", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "proto-dns", "socket-tcp", "socket-udp", "log"] }
