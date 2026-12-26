@@ -1,6 +1,7 @@
 //! What the circuit consists of, and how it is written for the simulator.
 
 use crate::cell::FULL;
+use crate::figures::Loss;
 use crate::view::View;
 use ecad_board::NetId;
 use ecad_roles::{NetKind, PadRef};
@@ -82,13 +83,16 @@ pub enum Does {
     /// wide open.
     Linear { volts: f64, drop: f64, ohms: f64 },
     /// The same. `is_up`: whether it can make more than its input has.
-    Switching { volts: f64, efficiency: f64, is_up: bool },
+    Switching { volts: f64, loss: Loss, is_up: bool },
     /// Input, battery, ground. Fills the battery with this current, if it is allowed to.
     Charger { amps: f64 },
     /// Plus, minus, output, both supplies.
     Amplifier,
-    /// Plus, minus, output, both supplies. The output only pulls down.
-    Comparator,
+    /// Plus, minus, output, both supplies. The output of most only pulls down.
+    Comparator { is_open: bool },
+    /// K, A, and what the voltage is measured at: against A, or against K if `is_upper`. Takes as much
+    /// as it needs to hold this voltage, but only above `least` between K and A.
+    Shunt { volts: f64, least: f64, is_upper: bool },
     /// Plus, minus. `ohms`: what is inside of it, with its cable.
     Source { volts: f64, ohms: f64 },
 }
@@ -108,6 +112,9 @@ pub(crate) type Terminals = Vec<(String, usize)>;
 const HOLDS: f64 = 0.001;
 /// How strongly a regulator acts on what is missing behind its coil.
 const LOOKS: f64 = 100.0;
+
+/// How much more a shunt takes for a volt too much, in amperes. That is 0.2 ohms, as a TL431 has.
+const SHUNT: f64 = 5.0;
 
 impl Element {
     /// Writes the element for the simulator, at the nodes `n`. `i` tells it from the others. Gives the terminals
@@ -207,7 +214,8 @@ impl Element {
                 );
                 vec![at("bi", 0), at("v", 1), Vec::new(), Vec::new()]
             }
-            Does::Switching { volts, efficiency, is_up } => {
+            Does::Switching { volts, loss, is_up } => {
+                let Loss { efficiency, ohms, idle, most } = loss;
                 let [input, output, g, sense] = n else { return Vec::new() };
                 // It looks at the voltage behind its coil, and makes a bit more to get that right.
                 let set = match input == sense || output == sense {
@@ -217,12 +225,12 @@ impl Element {
                 let made = match is_up || volts < 0.0 {
                     // Works from about a volt on.
                     true => format!("{set}*(0.5+0.5*tanh(5*(v({input},{g})-1)))"),
-                    false => format!("min({set},0.98*v({input},{g}))"),
+                    false => format!("min({set},{most}*v({input},{g}))"),
                 };
                 let _ = writeln!(
                     out,
                     "B{i} x{i} {g} V={made}\nR{i} x{i} y{i} {HOLDS}\nV{i} y{i} {output} 0\n\
-                     Bi{i} {input} {g} I=max(0,v({output},{g})*i(V{i}))/({efficiency}*max(0.5,v({input},{g})))"
+                     Bi{i} {input} {g} I=(max(0,v({output},{g})*i(V{i}))/{efficiency}+{ohms:e}*i(V{i})^2)/max(0.5,v({input},{g}))+{idle:e}*tanh(v({input},{g}))"
                 );
                 vec![at("bi", 0), at("v", 1), Vec::new(), Vec::new()]
             }
@@ -240,7 +248,7 @@ impl Element {
                 );
                 vec![at("b", 0), at("b", 1), Vec::new()]
             }
-            Does::Amplifier => {
+            Does::Amplifier | Does::Comparator { is_open: false } => {
                 let [plus, minus, output, high, low] = n else { return Vec::new() };
                 let _ = writeln!(
                     out,
@@ -250,13 +258,24 @@ impl Element {
                 );
                 vec![Vec::new(), Vec::new(), at("r", 1), at("bh", 0), at("bl", 1)]
             }
-            Does::Comparator => {
+            Does::Comparator { is_open: true } => {
                 let [plus, minus, output, _, low] = n else { return Vec::new() };
                 let _ = writeln!(
                     out,
                     "B{i} {output} {low} I=v({output},{low})/40*(1+tanh(1e4*v({minus},{plus})))"
                 );
                 vec![Vec::new(), Vec::new(), at("b", 0), Vec::new(), at("b", 1)]
+            }
+            Does::Shunt { volts, least, is_upper } => {
+                let [k, a, r] = n else { return Vec::new() };
+                let seen = if is_upper { format!("v({k},{r})") } else { format!("v({r},{a})") };
+                // Turned around, it is a diode.
+                let _ = writeln!(
+                    out,
+                    "B{i} {k} {a} I=min({SHUNT}*max(0,{seen}-{volts:e}),max(0,v({k},{a})-{least})/2)\
+                     -max(0,v({a},{k})-0.6)"
+                );
+                vec![at("b", 0), at("b", 1), Vec::new()]
             }
             Does::Source { volts, ohms } => {
                 let _ = writeln!(out, "V{i} x{i} {} {volts:e}\nR{i} {} x{i} {ohms}", n[1], n[0]);

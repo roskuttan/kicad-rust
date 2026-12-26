@@ -439,8 +439,11 @@ impl Section {
         if !self.strips.iter().all(is_good) || !apart || !room {
             return None;
         }
-        let capacitance = self.charges(&self.pieces())?;
-        Some(PerMetre { capacitance, inductance: self.bare_inductance()? })
+        Some(PerMetre { capacitance: self.capacitance()?, inductance: self.bare_inductance()? })
+    }
+
+    pub(crate) fn capacitance(&self) -> Option<Vec<Vec<f64>>> {
+        self.charges(&self.pieces())
     }
 
     /// Magnetic fields do not notice the materials, and in empty space waves go at the speed of

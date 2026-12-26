@@ -42,7 +42,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `parts` | The parts of the user: takes over downloaded zips and KiCad files, new and old, and keeps symbol, footprint and 3D model together |
 | `spice` | SPICE netlists and model libraries, read as ngspice reads them |
 | `simulate` | the circuit of a schematic with the models of its parts: as a SPICE netlist, or simulated, with signals such as `P(U1)` and measurements |
-| `bench` | Powers up a whole board in simulation, without setup: voltages, currents, losses and warmth, and what gets lost in the copper. Parts get models by their values and names, and it tells which are guesses and what is left out. Then it plugs the board in: how high the supply jumps, in which order all come up, and how far they fall when all chips take their most at once. In the app, F10 draws the warmth on the board and each supply over time. It can also run on and on while buttons are pressed, knobs turned and pins switched, with lights, logic chips, timers, amplifiers and relays at work, and with an ATmega328P or STM32F103 that runs its compiled program and speaks to the displays and sensors: in the app with F11, where LEDs glow on the board, its buttons and knobs are used where they are, and a click on a track shows its voltage over time |
+| `bench` | Powers up a whole board in simulation, without setup: voltages, currents, losses and warmth, and what gets lost in the copper. Parts get models by their values and names, and it tells which are guesses and what is left out. Then it plugs the board in: how high the supply jumps, in which order all come up, and how far they fall when all chips take their most at once. In the app, F10 draws the warmth on the board and each supply over time. It can also run on and on while buttons are pressed, knobs turned and pins switched, with lights, logic chips, timers, amplifiers, relays, drivers of motors and lines, optocouplers and analog sensors at work, and with an ATmega328P or STM32F103 that runs its compiled program and speaks to the displays and sensors: in the app with F11, where LEDs glow on the board, its buttons and knobs are used where they are, and a click on a track shows its voltage over time |
 | `copper` | How currents spread over the real copper of a net, through tracks, vias and areas, and what they lose |
 | `heat` | How warm each place of a board and each part gets, with all copper layers, vias and the air around it, and a picture of it |
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
@@ -53,6 +53,8 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `stackup` | Which copper layers a board needs, why, what each is for, and how makers build them |
 | `classes` | Finds the fast signals of a board, works out width and gap of their tracks on each layer and which are equally long, and writes net classes, tuning profiles and rules |
 | `signal` | Impedance, delay, crosstalk, current and voltage drop of copper, with a field solver |
+| `wave` | Lines, holes and parts as a network at each frequency: scattering (Touchstone files too), loss, crosstalk between lines, and the eye at the end |
+| `channel` | Fast signals of a finished board as such networks: what each receiver sees, whether that is enough, why, and what would make it better |
 | `import` | What designs of other programs become: one model, one writer and a report of what differs, for all formats |
 | `altium` | Reads designs of Altium Designer: boards, schematics and whole projects |
 | `eagle` | Reads designs and libraries of Eagle, today's XML and the old binary files |
@@ -77,6 +79,7 @@ cargo run --release -p ecad-cli -- simulate board.kicad_pcb --table supplies.csv
 cargo run --release -p ecad-cli -- live board.kicad_pcb press SW1 wait 0.1   # what it does on the table
 cargo run --release -p ecad-cli -- layers project.kicad_sch   # which layers its board needs, and why
 cargo run --release -p ecad-cli -- signals board.kicad_pcb   # widths and lengths of fast signals, and why
+cargo run --release -p ecad-cli -- eye board.kicad_pcb   # what receivers see of fast signals, and what would help
 cargo run --release -p ecad-cli -- roles board.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb -o placed.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb --route -o routed.kicad_pcb

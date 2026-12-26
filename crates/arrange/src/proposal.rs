@@ -61,8 +61,14 @@ impl PartMove {
 impl Proposal {
     pub fn new(problem: &Problem, places: &[Place]) -> Proposal {
         let mut state = State::new(problem, places.to_vec());
+        let mut places = places.to_vec();
         let report = measure(problem, &mut state);
-        let movable = || (0..problem.parts.len()).filter(|&i| !problem.parts[i].is_fixed);
+        let mut is_bad = |i: &usize| state.outside_of(*i) > 0.0 || !state.in_the_way(*i).is_empty();
+        let is_free = |i: &usize| !problem.parts[*i].is_fixed;
+        let bad = (0..problem.parts.len()).filter(is_free).filter(|i| is_bad(i));
+        let no_room: Vec<NodeId> = bad.map(|i| problem.parts[i].node).collect();
+        let outline = problem.new_outline().map(|o| if no_room.is_empty() { problem.cut_back(&mut places, o) } else { o });
+        let places = &places[..];
         let was_put = |&i: &usize| {
             let p = &problem.parts[i];
             !p.is_fixed || p.ride.is_some() || p.home != p.start
@@ -81,9 +87,6 @@ impl Proposal {
             }
         });
         let moves = moves.collect();
-        let is_bad = |i: &usize| state.outside_of(*i) > 0.0 || !state.in_the_way(*i).is_empty();
-        let no_room = movable().filter(is_bad).map(|i| problem.parts[i].node).collect();
-        let outline = problem.new_outline();
         let is_on_edge = |[a, b]: &[Pt; 2]| {
             let on = |a: Nm, b: Nm, edge: Nm| (a - edge).abs() < NOTCH_GAP && (b - edge).abs() < NOTCH_GAP;
             outline.is_some_and(|o| {

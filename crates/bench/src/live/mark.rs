@@ -4,8 +4,11 @@ use super::brain::Brain;
 use super::build::Plan;
 use super::{Doing, analog};
 use crate::Grade;
+use crate::checked::checked;
 use crate::known::{self, ChipKind, Way};
+use crate::relay;
 use crate::stand::RESISTORS;
+use crate::triangle;
 use ecad_roles::Kind;
 
 /// How a part does its work on the running board, the best first.
@@ -13,13 +16,18 @@ use ecad_roles::Kind;
 pub enum Likeness {
     /// Runs its real program, instruction by instruction.
     Program,
-    /// Does what its data sheet says.
+    /// Does what its data sheet says, and its figures were compared with it.
     Sheet,
+    /// The same, but with typical figures that nobody has compared with the sheet yet.
+    Typical,
     /// Does its work in a simpler way than the real one, or with usual figures.
     Near,
     /// Takes its current at most. What it would do is missing.
     Not,
 }
+
+/// The sheet of figures that somebody wrote into the part.
+const BY_HAND: &str = "the figures in its own field";
 
 /// How a part does its work.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -28,6 +36,8 @@ pub struct Mark {
     pub like: Likeness,
     /// What is like the real one, and what isn't.
     pub says: String,
+    /// The data sheet that its figures were compared with, if they were.
+    pub sheet: Option<String>,
 }
 
 /// The marks of all parts that do more than resist and keep, but for processors.
@@ -41,7 +51,7 @@ pub(super) fn marks(plan: &Plan) -> Vec<Mark> {
         let is_out = stand.grade == Grade::Out;
         let has_current = plan.bench.elements.iter().any(|e| e.part == part);
         let is_network = RESISTORS.iter().any(|w| view.about(part).contains(w));
-        let chip = known::chip(&names).map(|k| k.kind);
+        let chip = view.known(part).map(|k| k.kind);
         let (like, says) = match kind {
             _ if plan.brains.iter().any(|b| b.part == part) => return None,
             _ if let Some(d) = plan.devices.iter().find(|d| d.part == part) => {
@@ -51,11 +61,25 @@ pub(super) fn marks(plan: &Plan) -> Vec<Mark> {
                 (like, all.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "))
             }
             _ if plan.works.contains(&part) => match kind {
-                Kind::Relay => (Likeness::Near, "switches at a usual voltage and speed".to_owned()),
+                Kind::Relay => {
+                    let own = relay::of(view, part);
+                    let guess = own.filter(|r| !r.is_told).map(|r| {
+                        format!(", its name doesn't tell its coil, one for {} V is a guess", r.volts)
+                    });
+                    let says = "switches at a usual share of its voltage, after 5 ms";
+                    (Likeness::Near, format!("{says}{}", guess.unwrap_or_default()))
+                }
+                _ if let Some(fit) = plan.wired.get(&part) => {
+                    let like = if fit.lacks.is_empty() { Likeness::Sheet } else { Likeness::Near };
+                    let takes = if has_current && chip.is_none() { "its own current is guessed" } else { "" };
+                    let all = [&*fit.lacks, takes].into_iter().filter(|s| !s.is_empty());
+                    (like, all.collect::<Vec<_>>().join(", "))
+                }
                 _ => (Likeness::Sheet, String::new()),
             },
+            _ if has_current && known::shunt(&names).is_some() => (Likeness::Sheet, stand.says.clone()),
             _ if is_out && !kind.is_mechanical() => (Likeness::Not, stand.says.clone()),
-            Kind::Regulator => match known::regulator(&names).map(|r| r.way) {
+            Kind::Regulator => match view.regulator(part).map(|r| r.way) {
                 Some(Way::Linear | Way::Adjust) if stand.grade == Grade::Known => {
                     (Likeness::Sheet, stand.says.clone())
                 }
@@ -74,7 +98,10 @@ pub(super) fn marks(plan: &Plan) -> Vec<Mark> {
                 Some(ChipKind::Amplifiers(_)) => {
                     (Likeness::Near, "speed and limits are guessed".to_owned())
                 }
-                Some(ChipKind::Comparators(_)) => (Likeness::Near, "with a usual delay".to_owned()),
+                Some(ChipKind::Comparators(_)) => match triangle::delay(&names) {
+                    Some(_) => (Likeness::Sheet, String::new()),
+                    None => (Likeness::Near, "with a usual delay".to_owned()),
+                },
                 _ if kind == Kind::Connector && chip != Some(ChipKind::Program) => return None,
                 Some(ChipKind::Protector) => (Likeness::Near, stand.says.clone()),
                 Some(ChipKind::Program) => {
@@ -85,7 +112,19 @@ pub(super) fn marks(plan: &Plan) -> Vec<Mark> {
             Kind::Chip => (Likeness::Not, "nothing is known of it".to_owned()),
             _ => return None,
         };
-        Some(Mark { part, like, says })
+        let untold = if view.regulator(part).is_some() { view.untold(part) } else { Vec::new() };
+        let says = match (&untold[..], says.is_empty()) {
+            ([], _) => says,
+            (all, is_empty) => {
+                let start = if is_empty { String::new() } else { format!("{says}; ") };
+                format!("{start}its sheet doesn't say {}, so usual values stand in", all.join(", "))
+            }
+        };
+        // Until somebody compares them, figures are only typical ones.
+        let told = view.facts(part).map(|f| f.sheet.clone().unwrap_or_else(|| BY_HAND.to_owned()));
+        let sheet = told.or_else(|| checked(&names).map(|c| c.sheet.to_owned()));
+        let like = if like == Likeness::Sheet && (sheet.is_none() || !untold.is_empty()) { Likeness::Typical } else { like };
+        Some(Mark { part, like, says, sheet })
     };
     present.filter_map(of).collect()
 }
@@ -101,5 +140,5 @@ pub(super) fn mark(brain: &Brain, does: &Doing) -> Mark {
         _ if misses.is_empty() => (Likeness::Program, String::new()),
         _ => (Likeness::Near, format!("its program uses what is missing: {}", misses.join(", "))),
     };
-    Mark { part: brain.part, like, says }
+    Mark { part: brain.part, like, says, sheet: None }
 }

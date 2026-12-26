@@ -671,6 +671,7 @@ dependencies = [
  "ecad-board",
  "ecad-compute",
  "ecad-congest",
+ "ecad-connect",
  "ecad-edit",
  "ecad-geom",
  "ecad-intent",
@@ -681,6 +682,7 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "ecad-space",
+ "ecad-tune",
  "rayon",
 ]
 
@@ -789,6 +791,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-channel"
+version = "0.1.0"
+dependencies = [
+ "ecad-advice",
+ "ecad-board",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-shape",
+ "ecad-signal",
+ "ecad-wave",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-chips"
 version = "0.1.0"
 
@@ -821,6 +839,7 @@ dependencies = [
  "ecad-blocks",
  "ecad-board",
  "ecad-casing",
+ "ecad-channel",
  "ecad-classes",
  "ecad-compute",
  "ecad-connect",
@@ -1615,6 +1634,16 @@ dependencies = [
  "ecad-schematic",
  "ecad-sexpr",
  "ecad-shape",
+]
+
+[[package]]
+name = "ecad-wave"
+version = "0.1.0"
+dependencies = [
+ "ecad-geom",
+ "ecad-signal",
+ "ecad-sim",
+ "rayon",
 ]
 
 [[package]]

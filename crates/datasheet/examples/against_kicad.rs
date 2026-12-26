@@ -3,7 +3,7 @@
 
 use ecad_datasheet::part::{Part, Sure, read};
 use ecad_datasheet::pinout::plain;
-use ecad_library::pack::built_in;
+use ecad_library::pack::of_kicad;
 
 /// Number and name of each pin in the text of a symbol.
 fn pins_of(text: &str) -> Vec<(String, String)> {
@@ -59,7 +59,7 @@ fn main() {
     if all {
         files.remove(0);
     }
-    let pack = built_in();
+    let pack = of_kicad();
     let (mut found, mut none, mut right, mut pins, mut good) = (0, 0, 0, 0, 0);
     for f in files {
         let name = f.rsplit('/').next().unwrap_or(&f).trim_end_matches(".pdf").to_owned();

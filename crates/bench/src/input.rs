@@ -222,7 +222,7 @@ fn behind(b: &Builder, rails: &Rails, rail: u32) -> Behind {
             Does::Linear { volts, drop, .. } if on(e.ends[0]) => volts.abs() + drop.max(0.2) + 0.3,
             Does::Switching { volts, is_up: false, .. } if on(e.ends[0]) => volts.abs() + 1.0,
             Does::Switching { .. } if on(e.ends[0]) => 3.5,
-            Does::Amplifier | Does::Comparator if on(e.ends[3]) => {
+            Does::Amplifier | Does::Comparator { .. } if on(e.ends[3]) => {
                 out.has_amplifiers = true;
                 continue;
             }
@@ -286,7 +286,7 @@ pub(crate) fn wanted(b: &Builder, rails: &Rails) -> (BTreeSet<u32>, BTreeSet<u32
             Does::Linear { .. } | Does::Switching { .. } | Does::Switch { .. } => {
                 add(e.ends[0], true)
             }
-            Does::Amplifier | Does::Comparator => {
+            Does::Amplifier | Does::Comparator { .. } => {
                 e.ends[3..].iter().for_each(|&end| add(end, false))
             }
             _ => {}

@@ -209,8 +209,3 @@ LM3414 lights - -
 PT41 lights - -
 AL88 lights - -
 LT375 lights - -
-REF30 linear - 0.05
-REF31 linear - 0.05
-REF33 linear - 0.2
-REF50 linear - 0.2
-ADR45 linear - 0.3

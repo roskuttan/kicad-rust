@@ -154,6 +154,14 @@ impl Web {
         Web { farads, fixed, begun: 0.0, rest, parts, now, known: Arc::default() }
     }
 
+    /// The nodes of the circuit that its own resistors lead to.
+    pub fn hangs_on(&self) -> impl Iterator<Item = usize> + '_ {
+        self.fixed.iter().filter_map(|l| match l.to {
+            Far::Node(node, _) => Some(node),
+            Far::Own(_) => None,
+        })
+    }
+
     /// The voltage of one of its nets.
     pub fn volts(&self, spot: usize, time: f64) -> f64 {
         let n = self.rest.len();

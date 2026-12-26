@@ -8,6 +8,7 @@
 //! # Ok::<(), ecad_library::LibraryError>(())
 //! ```
 
+pub mod facts;
 mod footprints;
 pub mod pack;
 pub mod passive;
@@ -17,6 +18,7 @@ mod skim;
 mod symbols;
 mod table;
 
+pub use facts::{Fact, Facts, facts, facts_of};
 pub use footprints::Footprint;
 pub use places::{Places, own_folder};
 pub use skim::skim;

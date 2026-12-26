@@ -10,8 +10,10 @@ mod page;
 pub mod part;
 pub mod pinout;
 pub mod pins;
+pub mod sold;
 pub mod standard;
 pub mod table;
+pub mod truth;
 
 pub use page::{NotAPdf, Page, Rule, Word, read};
 

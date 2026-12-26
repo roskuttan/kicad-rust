@@ -70,7 +70,7 @@ impl Builder<'_> {
             let is_simulated = self
                 .elements
                 .iter()
-                .any(|e| e.part == part && matches!(e.does, Does::Amplifier | Does::Comparator));
+                .any(|e| e.part == part && matches!(e.does, Does::Amplifier | Does::Comparator { .. }));
             let own = self.elements.iter().filter(|e| e.part == part && !is_simulated);
             own.filter(|e| matches!(e.does, Does::Load { .. })).map(|e| e.ends[0]).next()
         };

@@ -299,6 +299,9 @@ impl App {
 
     /// Says what a button does, below it.
     fn hint(&mut self, under: Area, command: Command, window: Area) {
+        if self.film_beside(under, command, window) {
+            return;
+        }
         let (name, keys) = (command.title(self.doc.as_ref()), self.keys_for(command));
         let (main, side) = (text(theme::SMALL, theme::TEXT), text(theme::SMALL, theme::QUIET));
         let (a, b) = (self.ui.width(name, main), self.ui.width(keys, side));

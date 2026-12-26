@@ -1,0 +1,16 @@
+[package]
+name = "ecad-wave"
+description = "Fast signals on real boards: loss, reflections, S-parameters and what arrives"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-geom.workspace = true
+ecad-signal.workspace = true
+ecad-sim.workspace = true
+rayon.workspace = true
+
+[lints]
+workspace = true

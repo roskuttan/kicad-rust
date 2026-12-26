@@ -21,17 +21,23 @@ fn word(like: Likeness) -> &'static str {
     match like {
         Likeness::Program => "Real program",
         Likeness::Sheet => "By data sheet",
+        Likeness::Typical => "Not checked",
         Likeness::Near => "Approximated",
         Likeness::Not => "Not simulated",
     }
 }
 
-/// `?` for what is missing, `~` for what is simpler, and a dot for the rest.
+/// `?` for what is missing, `~` for what is simpler, and a dot for the rest, hollow if nobody has
+/// checked its figures.
 fn sign(ui: &mut Ui, at: [f32; 2], like: Likeness) {
     let area = Area::new(at[0] - SIGN / 2.0, at[1] - SIGN / 2.0, SIGN, SIGN);
     let (letter, ink, back) = match like {
         Likeness::Not => ("?", theme::INK, theme::WARNING),
         Likeness::Near => ("~", theme::TEXT, theme::PANEL),
+        Likeness::Typical => {
+            let dot = area.inset(4.5, 4.5);
+            return ui.frame(dot, dot.w / 2.0, theme::PANEL, theme::QUIET);
+        }
         _ => return ui.fill(area.inset(4.5, 4.5), SIGN, theme::QUIET),
     };
     ui.frame(area, SIGN / 2.0, back, if back == theme::PANEL { theme::CONTROL } else { back });
@@ -60,10 +66,22 @@ fn sentence(mark: &Mark) -> String {
     let first = match mark.like {
         Likeness::Program => "Runs its real program, instruction by instruction",
         Likeness::Sheet => "Works as its data sheet says",
+        Likeness::Typical if mark.sheet.is_some() => "Works by its data sheet as far as that goes",
+        Likeness::Typical => {
+            "Works as its data sheet says, but with typical values that nobody has checked against it yet"
+        }
         Likeness::Near => "Works in a simpler way than the real one",
         Likeness::Not => "What it does is missing here",
     };
-    if mark.says.is_empty() { format!("{first}.") } else { format!("{first}: {}.", mark.says) }
+    let mut all = first.to_owned();
+    if !mark.says.is_empty() {
+        all = format!("{all}: {}", mark.says);
+    }
+    match (mark.like, &mark.sheet) {
+        (Likeness::Near, None) => format!("{all}. Its values are typical ones, not checked."),
+        (_, Some(sheet)) => format!("{all}. Compared with {sheet}."),
+        _ => format!("{all}."),
+    }
 }
 
 impl Live {
