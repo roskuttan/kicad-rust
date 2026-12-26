@@ -749,6 +749,7 @@ dependencies = [
  "ecad-finish",
  "ecad-formats",
  "ecad-geom",
+ "ecad-guide",
  "ecad-heat",
  "ecad-helper",
  "ecad-intent",

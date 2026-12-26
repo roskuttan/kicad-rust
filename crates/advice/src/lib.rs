@@ -13,6 +13,7 @@ mod copper;
 mod crystal;
 mod flow;
 mod impedance;
+mod names;
 mod noise;
 mod picture;
 mod power;
@@ -27,6 +28,7 @@ mod supply;
 mod text;
 
 pub use impedance::{Reason, Sizing};
+pub use names::names;
 
 use ecad_board::{Board, Layer, NetId, Track, Via};
 use ecad_geom::{MM, Nm, Pt};

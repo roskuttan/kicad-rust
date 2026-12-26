@@ -74,6 +74,7 @@ pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
             "findings": found.iter().map(to_json).collect::<Vec<_>>(),
             "left_out": checked.left_out,
             "accepted": accepted,
+            "printed": crate::names::find(&board).iter().map(|t| json!({ "kind": t.key, "message": t.title, "details": t.says })).collect::<Vec<_>>(),
             "hidden": checked.hidden.iter().map(|k| k.key()).collect::<Vec<_>>(),
             "rule_error": checked.rule_error.as_ref().map(ToString::to_string),
             "schematic": has_schematic.then(|| schematic.display().to_string()),
@@ -82,6 +83,11 @@ pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         found.iter().for_each(print);
+    }
+    let printed = crate::names::find(&board);
+    if !as_json {
+        let is_wanted = |t: &&ecad_guide::Tip| !errors_only || t.level == ecad_guide::Level::Problem;
+        crate::names::tell(&printed.iter().filter(is_wanted).cloned().collect::<Vec<_>>());
     }
     if let Some(e) = &checked.rule_error {
         eprintln!("The rule file has a mistake, so none of its rules were used: {e}");

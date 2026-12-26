@@ -30,6 +30,7 @@ ecad-heat.workspace = true
 ecad-helper.workspace = true
 ecad-blocks.workspace = true
 ecad-scene.workspace = true
+ecad-guide.workspace = true
 ecad-roles.workspace = true
 ecad-route.workspace = true
 ecad-rules.workspace = true

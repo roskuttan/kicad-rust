@@ -14,6 +14,7 @@ mod import;
 mod info;
 mod intent;
 mod make;
+mod names;
 mod print;
 mod join;
 mod mistakes;
@@ -167,6 +168,9 @@ ecad: tools for KiCad boards and schematics
       --drill-origin            measure from the board's drill and place origin
   ecad roles BOARD [SCHEMATIC]  what the parts and nets are for, and what belongs together
   ecad advice BOARD             tips about signals, power and noise
+  ecad names BOARD              printed names that are wrong, missing, twice or beside another part,
+                                and marks for pin 1 and polarity at the wrong pin
+      --fix  -o FILE            correct what has one right answer; into another file
   ecad arrange BOARD [-o FILE]  find the best places for the parts
       --route                   also route the best few, and take the one that comes out best
       --seconds NUMBER          stop routing then
@@ -245,6 +249,7 @@ fn main() -> ExitCode {
         ["fab", board, folder, options @ ..] => fab::run(board, folder, options),
         ["roles", board, options @ ..] => roles::run(board, options),
         ["advice", board] => advice::run(board),
+        ["names", board, options @ ..] => names::run(board, options),
         ["arrange", board, options @ ..] => arrange::run(board, options),
         ["route", board, options @ ..] => route::run(board, options),
         ["track", board, words @ ..] => track::run(board, words),
