@@ -10,7 +10,7 @@ use crate::task::{Net, Pin, SLACK, Task, ViaSize};
 use crate::world::{Piece, World};
 use ecad_board::{Board, Layer, NetId, Track};
 use ecad_geom::{Nm, Rect, Vec2};
-use ecad_intent::Intent;
+use ecad_intent::{Bus, Intent};
 use ecad_rules::{Checker, Item, Kind, Size};
 use ecad_signal::{Lines, Place, Stack};
 use std::collections::HashMap;
@@ -131,6 +131,10 @@ pub fn find(board: &Board, intent: &Intent, checker: &Checker<'_>, layers: &[Lay
     for (p, n) in intent.pairs() {
         let class = checker.rules.net_class(p);
         let net = &intent.nets[p.0 as usize];
+        // The two lines of a crystal only load each other if they lie together.
+        if [p, n].iter().any(|i| intent.nets[i.0 as usize].bus == Bus::Crystal) {
+            continue;
+        }
         let is_fast = net.ohms.is_some() || net.bus.is_fast();
         // What KiCad gives to all classes is not anyone's choice.
         let is_chosen = (class.get(Size::PairWidth), class.get(Size::PairGap)) != (Some(200_000), Some(250_000));
