@@ -1,0 +1,233 @@
+//! A casing as one line of text, which a footprint keeps in a field:
+//!
+//! `gull body=3.9x4.9 span=6x6 height=1.75 standoff=0.15 lead=0.42x0.7x0.21 pitch=1.27 pins=4x0`
+
+use crate::{Balls, Casing, Chip, ChipKind, GullWing, NoLead, Pins};
+use std::collections::HashMap;
+use std::fmt;
+use std::str::FromStr;
+
+/// The field of a footprint that has this text.
+pub const FIELD: &str = "Body";
+
+fn short(v: f32) -> String {
+    let text = format!("{v:.3}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn list(values: &[f32]) -> String {
+    values.iter().map(|v| short(*v)).collect::<Vec<_>>().join("x")
+}
+
+impl fmt::Display for Pins {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "pitch={} pins={}x{}", short(self.pitch), self.rows, self.columns)?;
+        if !self.gaps.is_empty() {
+            let gaps: Vec<String> = self.gaps.iter().map(u32::to_string).collect();
+            write!(f, " gaps={}", gaps.join(","))?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Casing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let middle =
+            |m: &Option<[f32; 2]>| m.map_or(String::new(), |m| format!(" middle={}", list(&m)));
+        match self {
+            Casing::GullWing(p) => write!(
+                f,
+                "gull body={} span={} height={} standoff={} lead={} {}{}",
+                list(&p.body),
+                list(&p.span),
+                short(p.height),
+                short(p.standoff),
+                list(&[p.lead_width, p.lead_length, p.lead_thickness]),
+                p.pins,
+                middle(&p.middle)
+            ),
+            Casing::NoLead(p) => write!(
+                f,
+                "flat body={} height={} lead={} {}{}",
+                list(&p.body),
+                short(p.height),
+                list(&[p.lead_width, p.lead_length, p.lead_thickness]),
+                p.pins,
+                middle(&p.middle)
+            ),
+            Casing::Balls(p) => {
+                write!(
+                    f,
+                    "balls body={} height={} standoff={} ball={} pitch={} pins={}x{}",
+                    list(&p.body),
+                    short(p.height),
+                    short(p.standoff),
+                    short(p.ball),
+                    list(&p.pitch),
+                    p.rows,
+                    p.columns
+                )?;
+                if !p.without.is_empty() {
+                    let all: Vec<String> =
+                        p.without.iter().map(|(c, r)| format!("{c}.{r}")).collect();
+                    write!(f, " without={}", all.join(","))?;
+                }
+                Ok(())
+            }
+            Casing::Chip(p) => write!(
+                f,
+                "{} size={} contact={}",
+                if p.kind == ChipKind::Resistor { "resistor" } else { "capacitor" },
+                list(&[p.length, p.width, p.height]),
+                short(p.contact)
+            ),
+        }
+    }
+}
+
+/// The text does not describe a body that can be made.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct NotABody(pub String);
+
+impl fmt::Display for NotABody {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "this is not the body of a part: {}", self.0)
+    }
+}
+
+impl std::error::Error for NotABody {}
+
+struct Words<'a>(HashMap<&'a str, &'a str>);
+
+impl Words<'_> {
+    fn numbers<const N: usize>(&self, key: &str) -> Result<[f32; N], NotABody> {
+        let wrong = || NotABody(format!("{key} is missing or wrong"));
+        let text = self.0.get(key).ok_or_else(wrong)?;
+        let all: Option<Vec<f32>> = text.split('x').map(|n| n.parse().ok()).collect();
+        let all: [f32; N] = all.and_then(|a| a.try_into().ok()).ok_or_else(wrong)?;
+        // Nothing larger is soldered on a board, and nothing below zero is there.
+        if all.iter().all(|v| (0.0..1000.0).contains(v)) { Ok(all) } else { Err(wrong()) }
+    }
+
+    fn middle(&self) -> Result<Option<[f32; 2]>, NotABody> {
+        self.0.contains_key("middle").then(|| self.numbers("middle")).transpose()
+    }
+
+    fn pins(&self) -> Result<Pins, NotABody> {
+        let [pitch] = self.numbers("pitch")?;
+        let [rows, columns] = self.numbers("pins")?.map(|n: f32| n as u32);
+        let gaps = self.0.get("gaps").into_iter().flat_map(|g| g.split(','));
+        let gaps: Result<Vec<u32>, _> = gaps.map(str::parse).collect();
+        Ok(Pins { rows, columns, pitch, gaps: gaps.map_err(|_| NotABody("gaps is wrong".into()))? })
+    }
+}
+
+impl FromStr for Casing {
+    type Err = NotABody;
+
+    fn from_str(text: &str) -> Result<Casing, NotABody> {
+        let mut words = text.split_whitespace();
+        let kind = words.next().unwrap_or("");
+        let w = Words(words.filter_map(|w| w.split_once('=')).collect());
+        let casing = match kind {
+            "gull" => {
+                let [lead_width, lead_length, lead_thickness] = w.numbers("lead")?;
+                let ([height], [standoff]) = (w.numbers("height")?, w.numbers("standoff")?);
+                Casing::GullWing(GullWing {
+                    body: w.numbers("body")?,
+                    span: w.numbers("span")?,
+                    height,
+                    standoff,
+                    lead_width,
+                    lead_length,
+                    lead_thickness,
+                    pins: w.pins()?,
+                    middle: w.middle()?,
+                })
+            }
+            "flat" => {
+                let [lead_width, lead_length, lead_thickness] = w.numbers("lead")?;
+                let [height] = w.numbers("height")?;
+                Casing::NoLead(NoLead {
+                    body: w.numbers("body")?,
+                    height,
+                    lead_width,
+                    lead_length,
+                    lead_thickness,
+                    pins: w.pins()?,
+                    middle: w.middle()?,
+                })
+            }
+            "balls" => {
+                let ([height], [standoff]) = (w.numbers("height")?, w.numbers("standoff")?);
+                let [rows, columns] = w.numbers("pins")?.map(|n: f32| n as u32);
+                let [ball] = w.numbers("ball")?;
+                let place = |p: &str| {
+                    let (c, r) = p.split_once('.')?;
+                    Some((c.parse().ok()?, r.parse().ok()?))
+                };
+                let without = w.0.get("without").into_iter().flat_map(|t| t.split(','));
+                let without: Option<Vec<(u32, u32)>> = without.map(place).collect();
+                let without = without.ok_or_else(|| NotABody("without is wrong".into()))?;
+                let (body, pitch) = (w.numbers("body")?, w.numbers("pitch")?);
+                Casing::Balls(Balls { body, height, standoff, ball, pitch, columns, rows, without })
+            }
+            "resistor" | "capacitor" => {
+                let resistor = kind == "resistor";
+                let kind = if resistor { ChipKind::Resistor } else { ChipKind::Capacitor };
+                let ([length, width, height], [contact]) =
+                    (w.numbers("size")?, w.numbers("contact")?);
+                Casing::Chip(Chip { kind, length, width, height, contact })
+            }
+            _ => return Err(NotABody(format!("{kind:?} is not known"))),
+        };
+        casing.check()?;
+        Ok(casing)
+    }
+}
+
+impl Casing {
+    /// Whether the dimensions go together.
+    pub fn check(&self) -> Result<(), NotABody> {
+        const MOST: u32 = 10_000;
+        let need = |ok: bool, why: &str| if ok { Ok(()) } else { Err(NotABody(why.to_owned())) };
+        let count = |p: &Pins| p.rows as u64 * 2 + p.columns as u64 * 2;
+        let fits = |p: &Pins, body: [f32; 2], extra: f32| {
+            let long = |n: u32| n.saturating_sub(1) as f32 * p.pitch;
+            long(p.rows) <= body[1] + extra && long(p.columns) <= body[0] + extra
+        };
+        match self {
+            Casing::GullWing(p) => {
+                need(p.body.iter().all(|b| *b > 0.2), "the body is too small")?;
+                need(p.height > p.standoff + 0.1, "it is not higher than its standoff")?;
+                need(p.pins.rows == 0 || p.span[0] > p.body[0], "leads end inside the body")?;
+                need(p.pins.columns == 0 || p.span[1] > p.body[1], "leads end inside the body")?;
+                need(p.lead_thickness > 0.02 && p.lead_width > 0.02, "leads are too thin")?;
+                need(p.lead_thickness < 0.6 * p.height, "leads are too thick")?;
+                need((1..=MOST as u64).contains(&count(&p.pins)), "the number of pins is wrong")?;
+                need(fits(&p.pins, p.body, 0.5), "the pins do not fit along the body")
+            }
+            Casing::NoLead(p) => {
+                need(p.body.iter().all(|b| *b > 0.2), "the body is too small")?;
+                need(p.height > p.lead_thickness + 0.05, "it is not higher than its leads")?;
+                need((1..=MOST as u64).contains(&count(&p.pins)), "the number of pins is wrong")?;
+                need(p.lead_length > p.lead_width / 2.0, "the contacts are too short")?;
+                need(fits(&p.pins, p.body, 0.0), "the pins do not fit along the body")
+            }
+            Casing::Balls(p) => {
+                need(p.height > p.standoff + 0.1, "it is not higher than its balls")?;
+                need(p.columns * p.rows > 0 && p.columns.max(p.rows) <= 100, "the grid is wrong")?;
+                need(
+                    p.ball > 0.02 && p.ball < p.pitch[0].min(p.pitch[1]),
+                    "the balls are too large",
+                )?;
+                let long = [(p.columns - 1) as f32 * p.pitch[0], (p.rows - 1) as f32 * p.pitch[1]];
+                need(long[0] < p.body[0] && long[1] < p.body[1], "the balls are outside the body")
+            }
+            Casing::Chip(p) => {
+                need(p.length.min(p.width).min(p.height) > 0.05, "it is too small")?;
+                need(p.contact > 0.02 && p.contact < 0.5 * p.length, "the contacts are wrong")
+            }
+        }
+    }
+}
