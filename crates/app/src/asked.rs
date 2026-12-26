@@ -276,6 +276,7 @@ impl App {
             }
         }
         if let Some(node) = goal {
+            self.asked = Some(Asked { what, at, why });
             return self.ask_about(node);
         }
         let mut why = why;
