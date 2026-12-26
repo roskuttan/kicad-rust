@@ -1101,6 +1101,7 @@ dependencies = [
  "ecad-guide",
  "ecad-heat",
  "ecad-intent",
+ "ecad-isolation",
  "ecad-library",
  "ecad-paper",
  "ecad-poly",
@@ -1210,6 +1211,24 @@ dependencies = [
  "ecad-rules",
  "ecad-schematic",
  "ecad-sexpr",
+]
+
+[[package]]
+name = "ecad-isolation"
+version = "0.1.0"
+dependencies = [
+ "ecad-bench",
+ "ecad-board",
+ "ecad-classes",
+ "ecad-drc",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-project",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "serde_json",
 ]
 
 [[package]]

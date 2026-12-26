@@ -141,6 +141,11 @@ ecad: tools for KiCad boards and schematics
   ecad parts read SHEET.pdf...  make parts from data sheets alone: symbol, footprint, 3D body
       --look                    only show what was read, and what to look at
       --small-pads  --large-pads  --replace  --to FOLDER
+  ecad parts get NUMBER         open the page with the data sheet of an order number, and make the
+                                part as soon as you have saved the PDF
+      --from FOLDER             where the browser saves, if not in the usual folder
+      --link                    only show the address
+      --replace  --to FOLDER
   ecad parts make NAME          make a part from its datasheet
       --pins TABLE.txt          the pin table, as copied; \"-\" reads it from the input
       --column NUMBER           which of the columns with pin numbers, if there are several

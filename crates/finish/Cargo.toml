@@ -23,6 +23,7 @@ ecad-geom.workspace = true
 ecad-guide.workspace = true
 ecad-heat.workspace = true
 ecad-intent.workspace = true
+ecad-isolation.workspace = true
 ecad-paper.workspace = true
 ecad-poly.workspace = true
 ecad-project.workspace = true

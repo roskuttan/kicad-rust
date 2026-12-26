@@ -21,6 +21,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `fill` | Pours the copper of zones, with the same points as KiCad |
 | `teardrop` | Copper that widens the ends of tracks towards pads, vias and wider tracks, in the same places and shapes as KiCad |
 | `drc` | Finds what breaks the design rules of a board, with KiCad's words and numbers |
+| `isolation` | Finds what carries the mains and which parts isolate, how far apart that has to be by IEC 60664-1, and where a board has less |
 | `route` | Lays and drags tracks, vias and differential pairs that go around others or push them aside, like KiCad's router |
 | `tune` | Makes tracks of a whole board as long as its rules and its fast pairs need, with calm shapes where there is room |
 | `autoroute` | Routes whole boards by itself: plans all nets at once, settles their fights, pulls the tracks tight, and says what could not be connected and where |
@@ -83,6 +84,7 @@ cargo run --release -p ecad-cli -- eye board.kicad_pcb   # what receivers see of
 cargo run --release -p ecad-cli -- roles board.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb -o placed.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb --route -o routed.kicad_pcb
+cargo run --release -p ecad-cli -- parts get TPS54331DR   # you save its datasheet, the part is made from it
 cargo run --release -p ecad-cli -- layouts project.kicad_sch   # finished boards to choose from: smallest, cheapest, coolest
 cargo run --release -p ecad-cli -- fix project.kicad_sch J1 left edge 12   # where you want a part; the rest goes around it
 cargo run --release -p ecad-cli -- heights project.kicad_pcb front 5     # how tall parts may be, and how tall they are

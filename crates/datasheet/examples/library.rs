@@ -176,6 +176,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             keywords: [f.group.replace(" / ", " "), p.orders.join(" ")].join(" "),
             footprint: format!("Sheet_Packages:{package}"),
             datasheet: format!("https://www.renesas.com/document/dst/{}", f.sheet),
+            // These are in `facts.txt`.
+            figures: String::new(),
         }
         .make()
         .map_err(|e| format!("{name}: {}", e.0))?;

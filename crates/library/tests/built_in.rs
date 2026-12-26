@@ -255,3 +255,33 @@ fn parts_from_data_sheets_fit_together() {
         }
     }
 }
+
+/// Whoever types what stands on the bag gets the part in the package that is in the bag.
+#[test]
+fn order_numbers_find_their_part() {
+    let pack = built_in();
+    let mut all = Vec::new();
+    for l in &pack.symbols {
+        for p in &l.parts {
+            let id = format!("{}:{}", l.name, p.name);
+            all.push((Searchable::new(&id, &p.info), &p.name, &p.info.keywords, &l.name));
+        }
+    }
+    let ours = all.iter().filter(|a| a.3.starts_with("Renesas_"));
+    // Words of the group come first, order numbers after them.
+    let is_order = |w: &&str| w.len() > 5 && w.bytes().filter(u8::is_ascii_digit).count() > 2;
+    let orders = ours.filter_map(|a| Some((a, a.2.split_whitespace().rfind(is_order)?)));
+    let (mut count, mut wrong) = (0, Vec::new());
+    for (mine, order) in orders.step_by(5) {
+        let query = Query::new(order);
+        let best = all.iter().filter_map(|a| Some((query.score(&a.0)?, a)));
+        let best = best.max_by_key(|b| b.0).unwrap().1;
+        count += 1;
+        // Several parts can have one order number: the maker's list doesn't tell all packages apart.
+        if best.1 != mine.1 && !best.2.split_whitespace().any(|k| k == order) {
+            wrong.push((order, mine.1, best.1));
+        }
+    }
+    assert!(count > 100, "{count}");
+    assert!(wrong.is_empty(), "{} of {count}: {wrong:?}", wrong.len());
+}

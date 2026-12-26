@@ -157,6 +157,17 @@ fn is_same(row: &RawPin, drawn: &str) -> bool {
         })
 }
 
+/// Whether a row stands for several pins that only the drawing numbers.
+fn is_one_of(row: &RawPin, drawn: &str, rows: &[RawPin]) -> bool {
+    let name = clean(&row.name);
+    let base = clean(drawn).replace('}', "");
+    let base = base.trim_end_matches(|c: char| c.is_ascii_digit());
+    base.len() < clean(drawn).replace('}', "").len()
+        && !base.is_empty()
+        && base == name.replace('}', "")
+        && rows.iter().filter(|r| r.name == row.name).count() > 1
+}
+
 /// The table of pins that belongs to a drawing: how many of its pins have the same name.
 fn fit<'a>(drawn: &Pinout, lists: &'a [PinList], used: &[&PinList]) -> Option<&'a PinList> {
     let score = |l: &&PinList| {
@@ -232,6 +243,12 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
                     }
                     (pin, Sure::Both)
                 }
+                // One row `Y` for all of Y0 to Y9.
+                Some(row) if is_one_of(row, drawn, rows) => {
+                    let mut pin = from_row(number, row);
+                    pin.name = clean(drawn);
+                    (pin, Sure::Both)
+                }
                 Some(row) => {
                     // A drawing can't mix up numbers as easily as a list such as `15-20, 1, 2`.
                     let named = rows.iter().find(|r| is_same(r, drawn));
@@ -280,6 +297,20 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
         pins.sort_by_key(|p| p.0.number.parse::<u32>().unwrap_or(u32::MAX));
         let package = package_of(&l.heading);
         let title = l.heading.clone();
+        // Newer sheets have the pins once more at their end.
+        let has_all = |p: &Part| {
+            let same = |a: &Pin, b: &Pin| a.number == b.number && plain(&a.name) == plain(&b.name);
+            p.sides.is_some()
+                && p.pins
+                    .iter()
+                    .filter(|a| a.0.number != "EP")
+                    .all(|a| pins.iter().any(|b| same(&a.0, &b.0)))
+                && pins.iter().filter(|p| p.0.number != "EP").count()
+                    == p.pins.iter().filter(|p| p.0.number != "EP").count()
+        };
+        if out.iter().any(has_all) {
+            continue;
+        }
         out.push(Part { package, title, pins, sides: None, pages: l.pages.clone(), metal: None });
     }
     out
@@ -400,7 +431,19 @@ fn kinds(part: &mut Part) {
                 .any(|s| is_numbered(name, s) && (name != "NC" || is_single));
         // The end of a coil is driven by the part, or by transistors beside it.
         let is_coil = ["PHASE", "LX", "SW"].iter().any(|s| is_numbered(name, s))
-            && matches!(pin.kind, Kind::Input | Kind::Output);
+            && matches!(pin.kind, Kind::Input | Kind::Output | Kind::PowerIn);
+        // The capacitor above a coil is fed by the part itself.
+        let is_boot = ["BST", "BOOT", "CBOOT"].iter().any(|s| is_numbered(name, s));
+        // `800mV` is tied to ground or left open to choose a voltage.
+        let is_step = name.strip_suffix('V').is_some_and(|n| {
+            let n = n.strip_suffix(['m', 'M']).unwrap_or(n);
+            n.starts_with(|c: char| c.is_ascii_digit()) && n.parse::<f64>().is_ok()
+        });
+        // `SNS` measures the voltage at the load.
+        if ["SNS", "VSNS", "SENSE"].contains(&name.as_str()) && pin.kind == Kind::Output {
+            pin.kind = Kind::Input;
+            pin.side = None;
+        }
         let first = pin.description.trim_start().to_lowercase();
         let is_channel = ["source", "drain"].iter().any(|w| first.starts_with(w))
             && !matches!(pin.kind, Kind::PowerIn | Kind::PowerOut);
@@ -418,7 +461,7 @@ fn kinds(part: &mut Part) {
             && name
                 .starts_with(|c: char| c.is_alphabetic() && !"qy".contains(c.to_ascii_lowercase()))
             && matches!(pin.kind, Kind::Input | Kind::Output | Kind::TriState);
-        if is_contact || is_coil || is_channel || is_guess {
+        if is_contact || is_coil || is_channel || is_guess || is_boot || is_step {
             pin.kind = Kind::Passive;
             pin.side = None;
         }

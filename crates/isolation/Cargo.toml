@@ -1,0 +1,24 @@
+[package]
+name = "ecad-isolation"
+description = "Which nets carry the mains, which parts isolate, and the gaps that this asks for"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-board.workspace = true
+ecad-geom.workspace = true
+ecad-bench.workspace = true
+ecad-classes.workspace = true
+ecad-drc.workspace = true
+ecad-intent.workspace = true
+ecad-project.workspace = true
+ecad-roles.workspace = true
+ecad-rules.workspace = true
+ecad-sexpr.workspace = true
+ecad-shape.workspace = true
+serde_json = "1"
+
+[lints]
+workspace = true
