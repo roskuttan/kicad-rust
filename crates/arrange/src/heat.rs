@@ -16,6 +16,8 @@ use std::collections::HashSet;
 #[derive(Clone, Copy, Debug)]
 pub struct Warming {
     pub parts: [u32; 2],
+    /// Whether the second one is a part that minds it, rather than one that gets hot itself.
+    pub is_minded: bool,
     /// What it costs, in millimetres of track, for each time that [`falloff`] is 1.
     weight: f64,
     /// They do not get closer than this for the estimate, in millimetres.
@@ -101,7 +103,8 @@ pub fn warmings(board: &Board, roles: &Roles, intent: &Intent, parts: &[Part], b
             }
             let back = if watts[other] >= LEAST_WATTS { watts[other] * mind[hot] } else { 0.0 };
             let weight = (watts[hot] * mind[other] + back) / (std::f64::consts::TAU * passes);
-            let w = Warming { parts: pair, weight, least: half(hot).max(1.0), reach };
+            let is_minded = minds(&board.footprints[other], roles.parts[other].kind).is_some();
+            let w = Warming { parts: pair, is_minded, weight, least: half(hot).max(1.0), reach };
             if w.cost(half(hot) + half(other)) >= LEAST_COST {
                 out.push(w);
             }

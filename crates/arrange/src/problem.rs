@@ -29,6 +29,9 @@ pub const BACK: usize = 1;
 pub const POSES: usize = 8;
 
 const MAX_ERROR: Nm = 10_000;
+/// Printed lines beside the courtyard of parts with up to so many pads get room of their own. Those of
+/// large ones, such as modules, would take too much for something that only looks better.
+const FEW_PADS: usize = 10;
 /// Around parts that say nothing about the room they need.
 const AROUND: Nm = 250_000;
 
@@ -410,7 +413,7 @@ impl Builder {
             let corners = [b.min, pt(b.max.x, b.min.y), b.max, pt(b.min.x, b.max.y)];
             let b = Rect::of(corners.map(|p| f.transform.invert(p).rotated(base)));
             let (long, short) = (b.size().0.max(b.size().1), b.size().0.min(b.size().1));
-            let is_slim = long < 2 * i64::from(MM) || short < i64::from(MM) / 2;
+            let is_slim = long < 2 * i64::from(MM) || short < i64::from(MM) / 2 && f.pads.len() <= FEW_PADS;
             for (on, layer) in [(FRONT, Layer::F_SILK), (BACK, Layer::B_SILK)] {
                 let is_held = || shape.boxes[on].iter().any(|r| r.contains(b.min) && r.contains(b.max));
                 if s.layers.contains(layer) && !b.is_empty() && is_slim && !is_held() {
