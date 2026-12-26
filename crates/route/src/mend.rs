@@ -47,6 +47,9 @@ pub struct Demand {
     pub near: Pt,
     /// Things that may be closer than the rules want, because they were so right from the start.
     pub too_close: Vec<u64>,
+    /// What there is of a track at the second end, from there on. The rest of it goes, so all that
+    /// is left of it counts as a part of the way.
+    pub rest: Option<Line>,
 }
 
 /// Where a way can start or end.
@@ -54,6 +57,8 @@ pub struct Demand {
 struct Port {
     at: Pt,
     layer: i16,
+    /// What it costs to start there.
+    cost: u32,
 }
 
 /// A way that was found.
@@ -99,7 +104,7 @@ pub struct Mend {
 }
 
 /// How long a track may be for the price of a via.
-const VIA: i64 = 2_500_000;
+pub const VIA: i64 = 2_500_000;
 /// How much longer a track may be to stay out of an area of another net on its layer.
 const PLANE: u32 = 3;
 /// How much more it costs to go where a track of another net is, for each step.
@@ -159,7 +164,7 @@ impl Mend {
         let (net, width) = (line.net, line.width);
         let fixed = here(world, node, line.chain.first(), line.layer(), net);
         let least = self.joints.thinnest(world, node, &fixed).map_or(width, |w| w.min(width));
-        self.demands.push_back(Demand { net, width, least, ends, near, too_close });
+        self.demands.push_back(Demand { net, width, least, ends, near, too_close, rest: Some(line) });
         self.settle(world, node)
     }
 
@@ -170,7 +175,8 @@ impl Mend {
         let from = ends.iter().filter_map(|a| if let Anchor::Thing(id) = a { Some(*id) } else { None });
         let from: Vec<ItemId> = from.collect();
         let least = self.joints.thinnest(world, node, &from).map_or(width, |w| w.min(width));
-        self.demands.push_back(Demand { net, width, least, ends, near, too_close: Vec::new() });
+        let too_close = Vec::new();
+        self.demands.push_back(Demand { net, width, least, ends, near, too_close, rest: None });
         self.settle(world, node)
     }
 
@@ -186,11 +192,7 @@ impl Mend {
             if Instant::now() > self.until || taken > MOST_TAKEN {
                 return false;
             }
-            let clock = Instant::now();
             let is_met = self.meet(world, node, &demand);
-            if std::env::var_os("MEND").is_some() {
-                println!("      net {:?} {:?}: {is_met} {:.1?} taken {taken}", demand.net, demand.ends, clock.elapsed());
-            }
             if !is_met {
                 return false;
             }
@@ -228,14 +230,23 @@ impl Mend {
             to = self.joints.whole(world, node, net, &to.items, &to.islands);
         }
         // Poured copper is easy to hit.
-        if to.islands.is_empty() && !from.islands.is_empty() {
+        let is_poured = [&from, &to].map(|c| !c.islands.is_empty());
+        let rest = demand.rest.as_ref().filter(|_| !is_poured[1]);
+        if is_poured == [true, false] || (rest.is_some() && !is_poured[0]) {
             std::mem::swap(&mut from, &mut to);
         }
         let near = demand.near;
-        let ports = match from.items.is_empty() {
+        let mut ports = match from.items.is_empty() {
             true => self.ports_on(world, net, &from.islands, near),
             false => self.ports(world, &from, near),
         };
+        if let Some(rest) = rest {
+            for port in ports.iter_mut().filter(|p| p.layer == rest.layer()) {
+                let side = rest.chain.edge_with(port.at, 10);
+                let long = side.and_then(|side| rest.chain.length_to(port.at, Some(side)));
+                port.cost = long.map_or(0, |l| l.max(0) as u32);
+            }
+        }
         let goals = Goals { ports: self.ports(world, &to, near), islands: to.islands };
         let thin = Demand { width: demand.least, ..demand.clone() };
         let is_thinner = demand.least < demand.width;
@@ -259,7 +270,7 @@ impl Mend {
             for layer in 0..self.layers {
                 let here = self.joints.at_point(world, at, layer, net);
                 if here.iter().any(|i| islands.contains(i)) {
-                    out.push(Port { at, layer });
+                    out.push(Port { at, layer, cost: 0 });
                 }
             }
         }
@@ -276,15 +287,15 @@ impl Mend {
             if item.is_track() {
                 let Segment { a, b } = item.ends();
                 let layer = item.layers.start;
-                out.push(Port { at: a, layer });
-                out.push(Port { at: b, layer });
+                out.push(Port { at: a, layer, cost: 0 });
+                out.push(Port { at: b, layer, cost: 0 });
                 if item.kind == Kinds::SEGMENT {
                     let count = distance(a, b) / APART;
-                    out.extend((1..count).map(|i| Port { at: part_way(a, b, i, count), layer }));
+                    out.extend((1..count).map(|i| Port { at: part_way(a, b, i, count), layer, cost: 0 }));
                 }
             } else {
                 let layers = item.layers.iter().filter(|&l| l < self.layers);
-                out.extend(layers.map(|layer| Port { at: item.pos, layer }));
+                out.extend(layers.map(|layer| Port { at: item.pos, layer, cost: 0 }));
             }
         }
         if out.len() > MOST {
@@ -328,8 +339,6 @@ impl Mend {
         for id in hits {
             let item = world.item(id);
             if item.is_locked() || item.kind == Kinds::SOLID || item.traits.is_virtual {
-                if std::env::var_os("MEND").is_some() { for (layer, chain) in &way.pieces { let l = line(*layer, chain.clone()); for t in l.tracks() { for h in world.hits(node, &(&t).into(), &Search::default()) { if h.item.whole() == id { println!("        side {:?} layer {layer} gap {} hole {} net {:?} shape {:?}", t.ends(), h.clearance, h.item.is_hole(), item.net, item.shape_on(*layer)); } } } }
-                println!("        FIXED {:?} at {:?} way", item.kind, item.pos); }
                 return false;
             }
             if item.is_via() {
@@ -337,7 +346,6 @@ impl Mend {
             } else if !lines.iter().any(|l| l.links.contains(&id)) {
                 let line = world.line_with(node, id, &Along::default()).0;
                 if world.has_locked(&line) {
-                    if std::env::var_os("MEND").is_some() { println!("        LOCKED LINE"); }
                     return false;
                 }
                 lines.push(line);
@@ -399,10 +407,6 @@ impl Mend {
     /// Takes lines and vias off the board, and keeps in mind what they joined.
     fn lift(&mut self, world: &mut World, node: NodeId, lines: Vec<Line>, vias: &[ItemId]) -> Taken {
         let mut out = Taken::default();
-        if std::env::var_os("MEND").is_some() {
-            for l in &lines { println!("        LIFT {:?} w {} {:?}", l.net, l.width, l.chain.points()); }
-            for v in vias { println!("        LIFT VIA {:?} {:?}", world.item(*v).net, world.item(*v).pos); }
-        }
         let all = lines.iter().flat_map(|l| &l.links).chain(vias);
         let mut left: Vec<ItemId> = all.copied().collect();
         let ends = loose_ends(world, &lines);
@@ -496,6 +500,7 @@ impl Mend {
                         ends: [*one, anchor],
                         near: group.near,
                         too_close: group.too_close.clone(),
+                        rest: None,
                     }),
                 }
             }
@@ -864,7 +869,8 @@ impl Look<'_, '_> {
                 {
                     continue;
                 }
-                let cost = (distance(port.at, grid.place(cell)) as u32).saturating_add(extra);
+                let near = distance(port.at, grid.place(cell)) as u32;
+                let cost = port.cost.saturating_add(near).saturating_add(extra);
                 if cost < best[state] {
                     best[state] = cost;
                     before[state] = first + i as u32;
@@ -968,9 +974,6 @@ impl Look<'_, '_> {
                 let left = left.min().unwrap_or(0);
                 open.push(Reverse((base.saturating_add(left), cost, total + state)));
             }
-        }
-        if std::env::var_os("MEND").is_some() {
-            println!("        {} ports {} goals plane {to_plane} grid {}x{} step {} looks {looks} found {}", ports.len(), goals.len(), grid.across, grid.down, grid.step, found.is_some());
         }
         let (mut state, goal, ends_in_via) = found?;
         // Back to the start.

@@ -121,8 +121,9 @@ fn number(name: &str, or: usize) -> usize {
 /// `ROUTE_BOARDS` is a list of files. `ROUTE_MOVES` tells how many moves per board, `ROUTE_FAR` how
 /// far at most in tenths of a millimetre, `ROUTE_TURN` turns every part by 90 degrees too,
 /// `ROUTE_FLIP` puts it on the other side, `ROUTE_AROUND` turns pushing off, `ROUTE_TALK` lists the
-/// faults, `ROUTE_ONLY=n` repeats one move, and `ROUTE_SAVE=dir` saves the boards before and
-/// after.
+/// faults, `ROUTE_ONLY=n` repeats one move, `ROUTE_SAVE=dir` saves the boards before and after,
+/// `ROUTE_PATIENCE` is how many milliseconds a move may take, and `ROUTE_AGAIN` joins again what
+/// the areas do not reach any more once they are filled.
 #[test]
 #[ignore = "needs boards"]
 fn parts_take_their_tracks_along() {
@@ -133,6 +134,7 @@ fn parts_take_their_tracks_along() {
     let mode = if is_set("ROUTE_AROUND") { Mode::WalkAround } else { Mode::Shove };
     let patience = Duration::from_millis(number("ROUTE_PATIENCE", 500) as u64);
     let mut times: Vec<Duration> = Vec::new();
+    let mut more = 0.0;
     let mut all = [0usize; 8];
     for file in files.lines().filter(|l| !l.is_empty()) {
         let board = Board::open(std::path::Path::new(file)).unwrap();
@@ -179,7 +181,19 @@ fn parts_take_their_tracks_along() {
                 !f.pads.iter().any(|p| p.net == net)
             });
             let pushed = pushed.count();
-            if std::env::var_os("SHOW").is_some() { for p in &changes.removed { if let Place::Track(i) = p { let t = &board.tracks[*i as usize]; println!("REMOVED {:?} {:?} net {:?}", t.start, t.end, t.net); } } for (p, c) in &changes.moved { if let (Place::Track(i), Copper::Track(n)) = (p, c) { let t = &board.tracks[*i as usize]; println!("MOVED {:?} {:?} net {:?} -> {:?} {:?}", t.start, t.end, t.net, n.start, n.end); } } }
+            let long = |c: &Copper| match c {
+                Copper::Track(t) => t.start.distance(t.end) / MM,
+                Copper::Via(_) => 2.5,
+            };
+            let old = |p: Place| match p {
+                Place::Track(i) => {
+                    let t = &board.tracks[i as usize];
+                    t.start.distance(t.end) / MM
+                }
+                Place::Via(_) => 2.5,
+                _ => 0.0,
+            };
+            more += changes.shown().map(long).sum::<f64>() - changes.hidden().map(old).sum::<f64>();
             let mut new = board.clone();
             let node = f.node;
             new.edit("Move", |e| {
@@ -236,6 +250,7 @@ fn parts_take_their_tracks_along() {
     if let Some(last) = times.len().checked_sub(1) {
         let part = |part: usize| times[last * part / 100];
         println!("half {:.1?}, 90% {:.1?}, slowest {:.1?}", part(50), part(90), part(100));
+        println!("copper: {more:.1} mm more, with 2.5 mm for a via");
     }
 }
 

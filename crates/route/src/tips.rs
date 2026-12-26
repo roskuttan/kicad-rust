@@ -89,7 +89,6 @@ pub fn trim(joints: &Joints, world: &mut World, node: NodeId, from: Vec<ItemId>)
             // Only as far as the first thing that is joined to it.
             let Segment { a, b } = item.ends();
             let is_arc = item.kind == Kinds::ARC;
-            
             let line = world.item_line(id);
             let all = taps(world, node, &line, &|other| other != id);
             let first = all.into_iter().filter(|&t| t != a && t != b);

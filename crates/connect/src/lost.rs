@@ -2,7 +2,6 @@
 
 use crate::ratsnest::Gap;
 use crate::{Network, Part};
-
 use ecad_rules::Item;
 use ecad_sexpr::NodeId;
 use std::collections::HashMap;

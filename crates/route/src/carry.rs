@@ -15,7 +15,7 @@ use crate::item::{Item, Kinds, LOCKED, Layers, Net, Origin, Thing};
 use crate::joints::{Joints, is_fixed, place_of};
 use crate::tips::trim;
 use crate::line::Line;
-use crate::mend::{Anchor, Mend};
+use crate::mend::{Anchor, Mend, VIA};
 use crate::places::Place;
 use crate::seg::{distance, seg};
 use crate::settings::{Mode, Settings};
@@ -23,6 +23,7 @@ use crate::shove::{Allowed, Newcomer, Shove};
 use crate::slide::{Part, Style, ways};
 use crate::world::{Along, ItemId, NodeId, ROOT, Search, World};
 use ecad_geom::{Angle, Nm, Pt, pt};
+use ecad_poly::Segment;
 use ecad_shape::Shape;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -140,7 +141,6 @@ pub struct Carry {
     base: NodeId,
     last: Option<NodeId>,
     moved: Vec<Moved>,
-    /// How many of the strands have no way.
     /// Things that are not joined any more, and where they are.
     open: Vec<(Net, Pt)>,
     /// Tracks and vias that could not make way.
@@ -149,6 +149,8 @@ pub struct Carry {
 
 /// A via this near to a pad goes along with it, if nothing else needs it where it is.
 const COMPANION: i64 = 2_500_000;
+/// If others get longer by more than this when a line pushes them, another way may be better.
+const DETOUR: i64 = 4_000_000;
 /// Pushing one line aside takes no longer than this.
 const PER_LINE: Duration = Duration::from_millis(40);
 
@@ -561,7 +563,6 @@ impl Carry {
         // Short ones have the least choice.
         let mut order: Vec<usize> = (0..self.strands.len()).collect();
         order.sort_by_key(|&i| self.strands[i].line.chain.length());
-        let mut unlaid: HashSet<Net> = HashSet::new();
         for i in order {
             let strand = &self.strands[i];
             // Its pad can be on the other side now.
@@ -575,12 +576,8 @@ impl Carry {
             let can_be = has_layer && own.mark.is_some();
             let ends = own.anchor.map(|fixed| [Anchor::Thing(holder), fixed]);
             let settings = pushes.then_some(&settings);
-            let is_there = self.lay_strand(
-                world, &mut shove, &mut mend, strand, ends, can_be, pose, settings, until,
-            );
-            if !is_there {
-                unlaid.insert(strand.line.net);
-            }
+            // What finds no way here is looked at once more below.
+            self.lay_strand(world, &mut shove, &mut mend, strand, ends, can_be, pose, settings, until);
         }
         if pushes {
             for newcomer in &new {
@@ -596,15 +593,12 @@ impl Carry {
             has_room
         });
         self.moved.extend(along.into_iter().map(|(shown, _)| shown));
-        self.audit(world, shove.current(), &mend, "strands");
-        self.open = self.join_lost(world, &mut shove, &mut mend, &unlaid);
-        self.audit(world, shove.current(), &mend, "join");
+        self.open = self.join_lost(world, &mut shove, &mut mend);
         if pushes {
             shove.tidy(world, &settings);
         }
         mend.drop_marks(world, shove.current());
         self.trim(world, shove.current(), &mend);
-        self.audit(world, shove.current(), &mend, "all");
         let node = shove.current();
         // They were only held for the others.
         for id in rigid {
@@ -613,36 +607,8 @@ impl Carry {
             }
         }
         self.clashes = self.find_clashes(world, &shove, &new);
-        if std::env::var_os("MEND").is_some() { for &id in &self.clashes { println!("        CLASH {:?} {:?} {:?}", world.item(id).kind, world.item(id).net, world.item(id).pos); } }
         self.last = Some(node);
         self.joints = mend.joints;
-    }
-
-    fn audit(&self, world: &World, node: NodeId, mend: &Mend, what: &str) {
-        if std::env::var_os("MEND").is_some() {
-            for id in world.changes(node).1 {
-                let item = world.item(id);
-                if id.is_hole() || item.traits.is_virtual { continue }
-                for h in world.hits(node, &world.thing(id), &Search::any(Kinds::ANY)) {
-                    let o = world.item(h.item.whole());
-                    println!("        TOUCH {what} {:?} {:?} {:?} w {:?} / {:?} {:?} {:?} {:?}", item.kind, item.net, item.pos, item.is_track().then(|| item.ends()), o.kind, o.net, o.pos, o.is_track().then(|| o.ends()));
-                }
-            }
-            for (net, groups) in &self.groups {
-                for g in groups.iter().filter(|g| g.len() > 1) {
-                    let all = world.in_net(node, *net, Kinds::SOLID);
-                    let first = all.iter().find(|&&i| !i.is_hole() && g.contains(&world.item(i).uid)).copied();
-                    let Some(first) = first else { continue };
-                    let w = mend.joints.whole(world, node, *net, &[first], &[]);
-                    let n = w.items.iter().filter(|&&i| g.contains(&world.item(i).uid)).count();
-                    if std::env::var("NET").is_ok_and(|n| format!("{net:?}") == format!("Net({n})")) { println!("        GROUPS {groups:?} {:?}", all.iter().map(|&i| (world.item(i).uid, world.item(i).pos)).collect::<Vec<_>>()); }
-                    if n < g.len() { println!("        AFTER {what} {net:?} {n} of {}", g.len()); }
-                    if std::env::var("NET").is_ok_and(|n| format!("{net:?}") == format!("Net({n})")) {
-                        for &i in &w.items { let it = world.item(i); println!("        IN {:?} {:?} {:?} {:?}", it.kind, it.layers, it.pos, it.is_track().then(|| it.ends())); }
-                    }
-                }
-            }
-        }
     }
 
     /// Makes sure that all pads are joined as they were at the start, and joins what is not. Gives
@@ -652,7 +618,6 @@ impl Carry {
         world: &mut World,
         shove: &mut Shove,
         mend: &mut Mend,
-        unlaid: &HashSet<Net>,
     ) -> Vec<(Net, Pt)> {
         let (gone, new) = world.changes(shove.current());
         let nets = gone.iter().chain(&new).map(|id| world.item(*id).net).filter(|n| n.is_some());
@@ -679,7 +644,6 @@ impl Carry {
                 let mut left = pads(world, shove.current(), net);
                 left.retain(|&id| group.contains(&world.item(id).uid));
                 let mut tried: HashSet<ItemId> = HashSet::new();
-
                 while let Some(&first) = left.first() {
                     let node = shove.current();
                     let joined = mend.joints.whole(world, node, net, &[first], &[]).items;
@@ -691,9 +655,6 @@ impl Carry {
                     let is_joined = shove.try_out(world, |shove, world| {
                         mend.join(world, shove.current(), net, near, ends)
                     });
-                    if std::env::var_os("MEND").is_some() {
-                        println!("        LOST {net:?} {near:?} {:?} unlaid {} joined {is_joined}", world.item(first).pos, unlaid.contains(&net));
-                    }
                     if is_joined && tried.insert(lost) {
                         left.insert(0, first);
                         continue;
@@ -750,7 +711,6 @@ impl Carry {
             (!pads.is_empty()).then_some(rest)
         };
         let now = loose(node);
-        if std::env::var_os("MEND").is_some() { println!("        RESTS {net:?} {:?}", now.as_ref().map(|n| n.iter().map(|&i| (i, world.item(i).ends())).collect::<Vec<_>>())); }
         let Some(now) = now.filter(|l| !l.is_empty()) else { return };
         let before = loose(ROOT).unwrap_or_default();
         for id in now.into_iter().filter(|id| !before.contains(id)) {
@@ -838,7 +798,6 @@ impl Carry {
         let mut allowed = self.allowed(world, new);
         for _ in 0..MOST {
             let Some(id) = shove.in_way(world, new, &allowed) else { return };
-            if std::env::var_os("MEND").is_some() { println!("        STILL IN WAY {:?} {:?}", world.item(id).net, world.item(id).ends()); }
             let uid = world.item(id).uid;
             if !mend.take_off(world, shove.current(), id) {
                 allowed.stuck.insert(uid);
@@ -874,6 +833,7 @@ impl Carry {
 
     /// Joins a track to its pad again. False if there is no way. With `settings` it may push others
     /// aside.
+    #[expect(clippy::too_many_arguments)]
     fn lay_strand(
         &self,
         world: &mut World,
@@ -906,21 +866,38 @@ impl Carry {
                 break;
             }
         }
-        if let Some(settings) = settings {
-            for line in &pushing {
-                if Instant::now() > until {
-                    return false;
-                }
-                if shove.lay(world, line, settings) {
-                    return true;
-                }
+        let before = copper(world, node);
+        let mut lead_back = |shove: &mut Shove, world: &mut World, most: i64| {
+            let Some(ends) = ends else { return false };
+            shove.try_out(world, |shove, world| {
+                let (line, close) = (strand.line.clone(), strand.too_close.clone());
+                mend.lead_back(world, shove.current(), line, close, ends)
+                    && copper(world, shove.current()) - before < most
+            })
+        };
+        let Some(settings) = settings else { return lead_back(shove, world, i64::MAX) };
+        // Those that were pushed far around something.
+        let mut long: Option<(&Line, i64)> = None;
+        for line in &pushing {
+            if Instant::now() > until {
+                return false;
+            }
+            let own = line.chain.length();
+            let mut more = 0;
+            let is_there = shove.try_out(world, |shove, world| {
+                let is_there = shove.lay(world, line, settings);
+                more = copper(world, shove.current()) - before;
+                is_there && more - own <= DETOUR
+            });
+            if is_there {
+                return true;
+            }
+            if more - own > DETOUR && long.is_none_or(|l| more < l.1) {
+                long = Some((line, more));
             }
         }
-        let Some(ends) = ends else { return false };
-        shove.try_out(world, |shove, world| {
-            let (line, close) = (strand.line.clone(), strand.too_close.clone());
-            mend.lead_back(world, shove.current(), line, close, ends)
-        })
+        lead_back(shove, world, long.map_or(i64::MAX, |l| l.1))
+            || long.is_some_and(|(line, _)| shove.lay(world, line, settings))
     }
 
     /// The ways that keep some of the old one, the best ones first, with what they cost.
@@ -1027,6 +1004,26 @@ fn put(world: &mut World, shove: &Shove, mut line: Line) -> bool {
 }
 
 /// Whether a strand starts where nothing else is.
+/// How much more copper there is than at the start. A via counts as the track it is worth.
+fn copper(world: &World, node: NodeId) -> i64 {
+    let (gone, new) = world.changes(node);
+    let of = |ids: &[ItemId]| -> i64 {
+        let one = |&id: &ItemId| {
+            let item = world.item(id);
+            match () {
+                () if item.is_track() => {
+                    let Segment { a, b } = item.ends();
+                    i64::from(distance(a, b))
+                }
+                () if item.is_via() && !item.traits.is_virtual => VIA,
+                () => 0,
+            }
+        };
+        ids.iter().filter(|id| !id.is_hole()).map(one).sum()
+    };
+    of(&new) - of(&gone)
+}
+
 fn is_loose(world: &World, line: &Line) -> bool {
     let p = line.chain.first();
     let layer = line.layer();
