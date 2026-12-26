@@ -9,9 +9,6 @@ use ecad_import::board::*;
 use ecad_import::{Level, growth, stack};
 use ecad_poly::PolySet;
 
-/// How far lines may be off that stand for a curve.
-const ERROR: f64 = 5_000.0;
-
 /// The layers of padstacks: the side of the part, the other one, and those between them.
 const FRONT: i32 = -2;
 const BACK: i32 = -1;
@@ -20,10 +17,10 @@ const INNER: i32 = 0;
 /// The thermal relief that a padstack asks for.
 fn thermal(s: &design::Stack) -> Option<Thermal> {
     s.rows.iter().find_map(|r| match r.form {
-        Form::Thermal { angle: turn, outer, spoke, spokes, .. } if spokes > 0 => Some(Thermal {
-            gap: Some(length((outer - r.size) / 2.0)).filter(|g| *g > 0 && outer > r.size),
-            spoke: Some(length(spoke)).filter(|s| *s > 0),
-            angle: Some(angle(turn)),
+        Form::Thermal { angle: turn, outer, spoke, spokes, .. } if spokes > 0 && outer > r.size => Some(Thermal {
+            gap: length((outer - r.size) / 2.0),
+            spoke: length(spoke),
+            angle: angle(turn),
         }),
         _ => None,
     })
@@ -142,7 +139,6 @@ pub struct Openings {
     /// Layers with shapes of their own for it.
     pub own: Vec<i32>,
     pub vias: bool,
-    pub tests: bool,
 }
 
 impl Openings {
@@ -165,7 +161,6 @@ impl Openings {
             from_copper: on(copper).is_some_and(|l| l.pads) || !any,
             own,
             vias,
-            tests: f.layers.values().any(|l| l.tests),
         }
     }
 }
@@ -272,7 +267,7 @@ impl Converter<'_> {
                 hole,
                 net: if plated { net } else { 0 },
                 copper: stack(layers.into_iter()),
-                mask_margin: margin.filter(|m| Some(*m) != self.board.mask_margin),
+                mask_margin: margin.filter(|m| *m != self.board.mask_margin),
                 unconnected: match kind {
                     PadKind::ThroughHole if inner_empty => Unconnected::KeepEnds,
                     _ => Unconnected::Keep,
@@ -330,7 +325,7 @@ impl Converter<'_> {
                 angle: turn,
                 net,
                 copper: Stack::Same(own.clone()),
-                mask_margin: mask.filter(|m| Some(*m) != self.board.mask_margin),
+                mask_margin: mask.filter(|m| *m != self.board.mask_margin),
                 paste_margin: paste.filter(|m| *m != 0),
                 ..Pad::smd(number, position, Pt::default(), set)
             });

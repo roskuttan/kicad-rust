@@ -29,7 +29,7 @@ pub struct Imported {
 /// The endings of files we may know, for choosing them. Others can be opened too.
 pub const ENDINGS: &[&str] = &[
     "PrjPcb", "PcbDoc", "CMPcbDoc", "CSPcbDoc", "SWPcbDoc", "SchDoc", "brd", "sch", "json", "zip",
-    "epro", "epro2", "epcb", "esch", "dsn", "opj",
+    "epro", "epro2", "epcb", "esch", "dsn", "opj", "asc",
 ];
 
 /// The report, in the folder of the project.
@@ -57,6 +57,9 @@ pub fn read(path: &Path) -> io::Result<Option<Import>> {
         }
     }
     if let Some(design) = ecad_cadence::import(&name, &data, &files) {
+        return Ok(Some(design));
+    }
+    if let Some(design) = ecad_pads::import(&name, &data) {
         return Ok(Some(design));
     }
     if let Some(design) = ecad_eagle::import(&name, &data, &files) {

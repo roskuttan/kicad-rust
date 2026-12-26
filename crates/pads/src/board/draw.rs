@@ -1,6 +1,6 @@
 //! Lines, areas and texts as we draw them.
 
-use crate::design::{self, Along, Corner, Piece, Shape};
+use crate::design::{self, Along, Corner, Piece, PieceKind, Shape};
 use ecad_geom::{Angle, Arc, Chain, Fill, Geometry, HAlign, LineStyle, Nm, Pt, VAlign, Vec2, pt};
 use ecad_import::board::{Drawing, Layer, Text};
 use ecad_poly::{PolySet, Polygon};
@@ -34,7 +34,7 @@ pub fn usual_width(layer: Layer) -> Nm {
     }
 }
 
-fn arc_middle(from: Vec2, arc: design::Arc) -> Vec2 {
+pub fn arc_middle(from: Vec2, arc: design::Arc) -> Vec2 {
     arc.center + (from - arc.center).rotated(Angle(-arc.sweep / 2.0))
 }
 
@@ -199,7 +199,7 @@ pub fn copper(piece: &Piece) -> PolySet {
     }
     let mut out = area(&piece.shape);
     if width > 1 {
-        out.inflate(width / 2, ecad_poly::Corners::RoundAll, ERROR);
+        out.inflate(width / 2, ecad_poly::Corners::RoundAll, ERROR as Nm);
     }
     out
 }
@@ -245,4 +245,24 @@ pub fn text(t: &design::Text, layer: Layer) -> Option<Text> {
         },
         ..Text::new(ecad_import::letters::plain(words), place(t.at), layer)
     })
+}
+
+/// A piece of copper without the holes that belong to it.
+pub fn with_holes(piece: &Piece, at: usize, all: &[Piece], layer: Layer) -> Vec<Drawing> {
+    let own = |p: &&Piece| {
+        p.kind == PieceKind::CopperHole && p.layer == piece.layer && p.tag == piece.tag
+    };
+    // Without groups, holes come right behind their area.
+    let end = all[at + 1..].iter().position(|p| p.kind != PieceKind::CopperHole);
+    let end = end.map_or(all.len(), |n| at + 1 + n);
+    let near = if piece.tag == 0 { &all[at + 1..end] } else { all };
+    let mut holes = PolySet::new();
+    near.iter().filter(own).for_each(|p| holes.append(area(&p.shape)));
+    if holes.is_empty() {
+        return filled(piece, layer);
+    }
+    let mut whole = copper(piece);
+    holes.simplify();
+    whole.subtract(&holes);
+    holed(whole, layer)
 }

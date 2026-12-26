@@ -57,6 +57,8 @@ pub struct Layers {
     count: usize,
     map: BTreeMap<i32, Layer>,
     users: Vec<LayerDef>,
+    /// Layers that change places when a part is turned over.
+    twins: Vec<(i32, i32)>,
     /// The films for the factory by our layers.
     pub films: BTreeMap<Layer, Shown>,
     /// Where things go that no film shows.
@@ -104,7 +106,7 @@ fn used(d: &Design) -> BTreeMap<i32, usize> {
 impl Layers {
     pub fn read(d: &Design, report: &mut Report) -> Layers {
         let count = d.copper.max(1) as usize;
-        let mut l = Layers { count, ..Layers::default() };
+        let mut l = Layers { count, twins: twins(d), ..Layers::default() };
         let sides = sides(d);
         l.films(d, &sides);
         let used = used(d);
@@ -154,7 +156,7 @@ impl Layers {
             };
             match ours {
                 Some(ours) => _ = l.map.insert(n, ours),
-                None if kind == Kind::Drill => _ = l.map.insert(n, Layer::DRAWINGS),
+                None if kind == Kind::Drill => _ = l.map.insert(n, Layer::DWGS),
                 None if used.contains_key(&n) => open.push((n, name)),
                 None => {}
             }
@@ -163,7 +165,7 @@ impl Layers {
             let text = "Drawings that none of the films for the factory shows are on layers of their own, or on the fabrication layer";
             report.item(Level::Info, text, name);
         }
-        l.map.insert(0, Layer::COMMENTS);
+        l.map.insert(0, Layer::CMTS);
         l.add_users(open, report);
         l
     }
@@ -223,7 +225,7 @@ impl Layers {
             let Some(layer) = free.next() else {
                 let text = "KiCad has 45 layers for other drawings, so these are with the comments";
                 report.item(Level::Changed, text, name.as_str());
-                self.map.insert(n, Layer::COMMENTS);
+                self.map.insert(n, Layer::CMTS);
                 continue;
             };
             let name = if names.insert(name.clone()) { name } else { format!("{name} {n}") };
@@ -247,13 +249,9 @@ impl Layers {
         }
     }
 
-    pub fn is_copper(&self, n: i32) -> bool {
-        self.copper(n).is_some()
-    }
-
     /// The layer of a drawing, wherever it is made.
     pub fn get(&self, n: i32) -> Layer {
-        self.copper(n).or_else(|| self.map.get(&n).copied()).unwrap_or(Layer::COMMENTS)
+        self.copper(n).or_else(|| self.map.get(&n).copied()).unwrap_or(Layer::CMTS)
     }
 
     /// Where the lines go that show a part on a copper layer or on all layers.
@@ -324,18 +322,14 @@ impl Layers {
     pub fn hidden(&mut self) -> Layer {
         self.other.unwrap_or_else(|| {
             let taken = self.users.len() + 1;
-            let layer = Layer::from_name(&format!("User.{taken}")).unwrap_or(Layer::COMMENTS);
-            if layer != Layer::COMMENTS {
+            let layer = Layer::from_name(&format!("User.{taken}")).unwrap_or(Layer::CMTS);
+            if layer != Layer::CMTS {
                 let name = Some("Not on films".to_owned());
                 self.users.push(LayerDef { layer, name, kind: LayerKind::User });
             }
             self.other = Some(layer);
             layer
         })
-    }
-
-    pub fn users(&self) -> &[LayerDef] {
-        &self.users
     }
 }
 
@@ -387,4 +381,35 @@ fn guess(d: &Design) -> BTreeMap<i32, Layer> {
         }
     }
     out
+}
+
+impl Layers {
+    /// Where something of a part goes when the part is on the back: the outer copper layers, and
+    /// those that belong to them, change places.
+    pub fn turned(&self, n: i32) -> i32 {
+        let last = self.count as i32;
+        match n {
+            1 => last,
+            n if n == last => 1,
+            n => self.twins.iter().find_map(|(a, b)| match n {
+                n if n == *a => Some(*b),
+                n if n == *b => Some(*a),
+                _ => None,
+            }).unwrap_or(n),
+        }
+    }
+}
+
+/// Layers of front and back that belong to the outer copper layers in the same way.
+fn twins(d: &Design) -> Vec<(i32, i32)> {
+    if d.layers.is_empty() {
+        return vec![(21, 28), (23, 22), (26, 29), (27, 30)];
+    }
+    let own = |copper: i32, kind: Kind| {
+        let others = &d.layers.get(&copper)?.others;
+        let name = &others.iter().find(|o| o.0 == kind)?.1;
+        d.layers.iter().find(|l| l.1.kind == kind && l.1.name == *name).map(|l| *l.0)
+    };
+    let all = SIDED.iter().filter_map(|(kind, _)| Some((own(1, *kind)?, own(d.copper, *kind)?)));
+    all.filter(|(a, b)| a != b).collect()
 }
