@@ -87,12 +87,13 @@ impl Live {
         let small = text(theme::SMALL, theme::QUIET);
         let mut row = Area::new(at.x, *y, at.w, theme::ROW).inset(14.0, 0.0);
         *y += theme::ROW;
-        let state = match w.is.does {
+        let state = match &w.is.does {
             Doing::Nothing => "No program".to_owned(),
             Doing::Held => "Held in reset".to_owned(),
             Doing::Runs => format!("Runs at {}", hertz(w.is.hertz)),
             Doing::Sleeps => "Sleeps".to_owned(),
-            Doing::Lost(_) => "Lost".to_owned(),
+            Doing::Other => "Waits for BOOT0".to_owned(),
+            Doing::Lost(_) => "Failed".to_owned(),
         };
         ui.text(row.cut_right(110.0), Side::Right, &state, small);
         let used = ui.text(row, Side::Left, &name, text(theme::BODY, theme::TEXT));
@@ -101,12 +102,15 @@ impl Live {
 
         if let Some(trouble) = &w.trouble {
             note(ui, at, y, trouble);
-        } else if let Doing::Lost(place) = w.is.does {
+        } else if let Doing::Lost(why) = &w.is.does {
             let words = format!(
-                "There is no instruction at {place:#x}. Its program may be damaged, or made for \
-                 another processor."
+                "{why}. The program may have a mistake, be damaged, or be made for another processor."
             );
             note(ui, at, y, &words);
+        } else if w.is.does == Doing::Other {
+            let words = "Its pin BOOT0 is high, so it waits for a new program over its serial port \
+                         and doesn't run this one. Set the jumper at BOOT0 to low, then press reset.";
+            note(ui, at, y, words);
         } else if w.file.is_none() {
             let words = "Drop its program on the window, as .hex or .elf. One in the folder of the \
                          project is taken by itself, and again whenever you build it anew.";

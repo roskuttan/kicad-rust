@@ -225,6 +225,11 @@ impl Avr {
         self.now
     }
 
+    /// Cycles in a second.
+    pub fn hz(&self) -> f64 {
+        self.hz
+    }
+
     /// The cycle at which its pins changed last.
     pub fn changed(&self) -> u64 {
         self.changed

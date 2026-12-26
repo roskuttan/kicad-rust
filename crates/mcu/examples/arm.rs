@@ -1,7 +1,7 @@
 //! Runs a program on an STM32F103 without a board, and shows what it says:
 //! `arm program.elf [seconds] [pins]`. With `pins` every change of a pin is shown.
 
-use ecad_mcu::{Arm, Chip, Stop, read};
+use ecad_mcu::{Arm, Stm32, Stop, read};
 use std::io::Write;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -9,7 +9,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = args.first().ok_or("Name a program.")?;
     let seconds: f64 = args.get(1).map_or(Ok(1.0), |s| s.parse())?;
     let shows = args.iter().any(|a| a == "pins");
-    let chip = Chip::of("STM32F103CBT6").ok_or("There is no such processor.")?;
+    let chip = Stm32::of("STM32F103CBT6").ok_or("There is no such processor.")?;
     let flash = read(&std::fs::read(path)?)?.image(0x0800_0000, chip.flash);
     let mut arm = Arm::new(&flash, chip, Some(8e6));
     if shows {

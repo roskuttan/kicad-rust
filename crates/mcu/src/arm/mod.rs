@@ -14,7 +14,8 @@ use interrupts::Interrupts;
 use memory::Tick;
 use ops::{Alu, Flags, Mode, Op, Shift, Size, Turn, decode, is_long};
 use crate::{Pin, Stop};
-pub use model::Chip;
+pub use model::Stm32;
+pub(crate) use model::{name_of, pin_of};
 use std::sync::Arc;
 use stm32::Parts;
 
@@ -72,6 +73,20 @@ pub enum Fault {
     Return,
 }
 
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Fault::Instruction => f.write_str("There is no instruction"),
+            Fault::Address(to) => write!(f, "Nothing is at the address {to:#x}, asked for"),
+            Fault::Aligned(to) => write!(f, "The address {to:#x} is no multiple of four, used"),
+            Fault::Division => f.write_str("Division by zero"),
+            Fault::Break => f.write_str("A breakpoint"),
+            Fault::Kind => f.write_str("A jump to a place without code"),
+            Fault::Return => f.write_str("A wrong end of an interrupt"),
+        }
+    }
+}
+
 /// The processor itself.
 #[derive(Clone, Debug)]
 struct Core {
@@ -111,7 +126,7 @@ pub struct Arm {
     tick: Tick,
     ram: Box<[u8]>,
     parts: Parts,
-    chip: Chip,
+    chip: Stm32,
     /// A cycle and its moment in seconds, since when the clock is what it is now.
     begun: (u64, f64),
     hz: f64,
@@ -132,7 +147,7 @@ pub struct Arm {
 
 impl Arm {
     /// `flash` is the program from its first byte on. `quartz` is what is at its pins for one.
-    pub fn new(flash: &[u8], chip: Chip, quartz: Option<f64>) -> Arm {
+    pub fn new(flash: &[u8], chip: Stm32, quartz: Option<f64>) -> Arm {
         let core = Core {
             r: [0; 32],
             pc: 0,
@@ -774,7 +789,7 @@ impl Arm {
     }
 
     fn cycle(&self, moment: f64) -> u64 {
-        self.begun.0 + ((moment - self.begun.1).max(0.0) * self.hz) as u64
+        self.begun.0 + ((moment - self.begun.1).max(0.0) * self.hz + 1e-3) as u64
     }
 
     /// Seconds since it was made.

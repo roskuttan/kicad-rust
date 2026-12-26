@@ -409,14 +409,14 @@ impl Table {
     fn load(&mut self) -> u32 {
         let processors = self.live.processors();
         let [p] = &processors[..] else { panic!("{processors:?}") };
-        assert_eq!((p.name, p.hertz, p.does), ("ATmega328P", 16e6, Doing::Nothing));
+        assert_eq!((p.name, p.hertz, p.does.clone()), ("ATmega328P", 16e6, Doing::Nothing));
         let part = p.part;
         self.live.load(part, &read_firmware(PROGRAM.as_bytes()).unwrap()).unwrap();
         part
     }
 
     fn does(&self) -> Doing {
-        self.live.processors()[0].does
+        self.live.processors()[0].does.clone()
     }
 }
 
