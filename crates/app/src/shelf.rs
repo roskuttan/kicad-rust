@@ -278,6 +278,7 @@ impl Shelf {
             Scope::User => "Your libraries",
             Scope::BuiltIn if !is_kicads(&from.name) => "Made from its datasheet, built in",
             Scope::BuiltIn => "KiCad's library, built in",
+            Scope::Outside => "From a pack that you added",
         })
     }
 
@@ -287,7 +288,7 @@ impl Shelf {
             Origin::Library(i, name) => {
                 let from = &self.libraries[*i];
                 // Of these, a single symbol is quickly read.
-                if from.scope == Scope::BuiltIn || from.path.as_ref().is_some_and(|p| p.is_dir()) {
+                if from.pack.is_some() || from.path.as_ref().is_some_and(|p| p.is_dir()) {
                     return from.symbol(name).map_err(|e| e.to_string());
                 }
                 let open = self.open.lock().ok().and_then(|o| o.clone());

@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# Packs of parts from the web, not only from files.
+net = ["dep:ureq"]
+
 [dependencies]
 ecad-legacy.workspace = true
 ecad-project.workspace = true
@@ -13,6 +17,8 @@ ecad-sexpr.workspace = true
 rayon.workspace = true
 ruzstd = "0.8"
 serde_json = "1"
+sha2 = "0.11"
+ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier"], optional = true }
 
 [lints]
 workspace = true

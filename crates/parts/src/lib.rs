@@ -14,8 +14,10 @@
 
 mod found;
 mod old;
+mod share;
 pub mod sheet;
 mod store;
 
 pub use found::{Found, LeftOut, Part};
+pub use share::Shared;
 pub use store::{Added, Same, Store};

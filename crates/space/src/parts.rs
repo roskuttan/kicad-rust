@@ -82,7 +82,7 @@ pub fn parts(
         let has_models = !models.is_empty();
         for m in models {
             let source = known.entry(m.name).or_insert_with_key(|name| {
-                let found = finder.find(board, name);
+                let found = finder.find(board, f.node, name);
                 if found.is_none() {
                     missing.push(name.clone());
                 }

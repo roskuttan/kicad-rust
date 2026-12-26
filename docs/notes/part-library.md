@@ -29,7 +29,13 @@
 - Tested with folders and a small PDF written in the test. Not tried with a real browser, nor on Windows or macOS.
 - `ecad_datasheet::make::ordered` takes the parts that the order number means: by the name, then by the package and number of pins in the row of the sheet where that number stands. Several come if the sheet doesn't tell them apart, and the person picks one. Example `orders` compares it with a maker's list.
 
-## Plan: a small program, parts on demand (26 Dec 2026)
+## A small program, parts on demand (26 Dec 2026)
+- Done: `ecad_library::outside` (`Outside::of_user`: add, remove, all) with packs from `https://` or a file, in `packs/` beside the own parts. Of a pack only the beginning is loaded (header, check sums, index); a piece comes when a part of it is taken, is checked and stays. Libraries of packs have `Scope::Outside` and come last, so nothing in a pack can take the place of a library that is there already. `Library.pack` says where a library that is not files is.
+- `ecad parts packs [add|load|remove]`, `ecad parts share` (`Store::share`). A shared pack has the 3D files inside the footprints (`kicad-embed://`, KiCad's own way) and no path of this computer; what had to be left out is told.
+- The feature `net` of `ecad-library` brings `ureq` with `rustls`; only `ecad-cli` and `ecad-app` switch it on. `rustls` uses `ring`, which has C and assembler inside: the cryptography in pure Rust is not checked by anybody yet. Test: `cargo test -p ecad-library --features net --test outside`.
+- `Packer::write` gives the new form with check sums. The packs of the program are still of the old one, which has none, until they are made again.
+- Next: the window (add a pack, show that a part comes from outside), copying taken parts into the project so that KiCad and other computers have them too, a first pack at a public address (ask before), several computers with one pack.
+- Known limits: the index of all packs is in memory and is read at the start. To `read_symbols` of a library outside loads all of it. A part that is on a board 50 times has its model 50 times in the file, as the model is in the footprint.
 - Aim: the library may grow without end while the program stays small. Common parts are in the program, all others are in packs outside. The search shows both, and a part that one picks is fetched by itself, without a question or any setup.
 - Measured: symbols, footprints and 3D bodies in the program take 22 MB together (KiCad's parts 6.7, its 3D models 14.7, our 1,962 parts 0.5). Our parts need about 250 bytes each, of which 17 are for the search. So a million parts would be about 250 MB, and what the search needs of them 17 MB.
 - The form of `pack.rs` fits already: the index comes first, and each piece (about 80 KB) is compressed by itself. A program can ask a server for only the index, later for one piece.

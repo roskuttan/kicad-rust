@@ -158,6 +158,14 @@ ecad: tools for KiCad boards and schematics
       --footprint LIBRARY:NAME  instead of a package
       --small-pads  --large-pads  --description TEXT  --keywords WORDS  --datasheet LINK
       --reference LETTER  --replace  --to FOLDER
+  ecad parts packs              packs of parts outside of the program. The search finds their parts,
+                                and only what you take of them is loaded
+      add ADDRESS...            https://... or a file; again for a newer one
+      load NAME...              all of a pack, to work without a network
+      remove NAME...
+  ecad parts share FILE.pack --licence CC0-1.0
+                                make a pack of your own parts for others, 3D files included
+      --name TEXT  --credits TEXT  --library NAME ...  --from FOLDER
   ecad make SCHEMATIC           the whole way: a board with all parts placed and connected, checked,
                                 and the files for the factory
       -o BOARD  --to FOLDER     other places for them
