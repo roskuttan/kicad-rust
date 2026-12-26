@@ -93,6 +93,7 @@ impl Parts {
         }
         (0..128).for_each(|signal| self.see_input(signal));
         self.see_pins(now);
+        (0..COUNT).for_each(|p| self.see_level(p, now));
     }
 
     fn work_out(&mut self, p: usize) -> Pin {
@@ -337,6 +338,10 @@ impl Parts {
         match k {
             0x3C => self.pins.levels,
             0x40 => 0,
+            0x38 if !self.is_strapped => {
+                self.start_strap();
+                self.get(base::PINS + k)
+            }
             TOLD => self.told_now(),
             0x5C | 0x60 => {
                 let bit = if k == 0x5C { 13 } else { 14 };

@@ -174,6 +174,9 @@ impl Esp {
     /// Begins again, after it had no power or was held in reset.
     pub fn restart(&mut self) {
         self.reset(reset::POWER);
+        // The board has to hear about each pin again.
+        self.parts.stop = Some(Stop::Pins);
+        self.parts.changed = self.cpu.now;
     }
 
     /// Ticks at a moment, by its own quartz.

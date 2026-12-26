@@ -14,6 +14,7 @@ mod lines;
 mod missing;
 mod pins;
 mod pulses;
+mod radio;
 mod serial;
 mod ticks;
 mod usb;
@@ -202,8 +203,11 @@ pub struct Parts {
     chance: u64,
     /// Addresses that were used and that nothing is known about, with the first use of each.
     pub strange: Vec<u32>,
+    asked: radio::Asked,
+    asked_analog: radio::Asked,
     /// What it has turned on that isn't simulated, bit by bit.
     missing: u32,
+    is_strapped: bool,
 }
 
 impl Parts {
@@ -251,7 +255,10 @@ impl Parts {
             why: reset::POWER,
             chance: 0x1234_5678_9ABC_DEF1,
             strange: Vec::new(),
+            asked: Default::default(),
+            asked_analog: Default::default(),
             missing: 0,
+            is_strapped: false,
         };
         parts.burn_fuses();
         parts
@@ -396,6 +403,7 @@ impl Parts {
                 0x08 => self.lines.pending(),
                 _ => self.get(at),
             },
+            0x600A_0000..=0x600A_E000 => self.read_radio(at, now),
             base::CACHE => self.read_cache(k),
             _ => self.get(at),
         })
@@ -464,6 +472,7 @@ impl Parts {
                 }
                 self.is_urgent = true;
             }
+            0x600A_0000..=0x600A_E000 => self.write_radio(at, value),
             _ => self.set(at, value),
         }
         Some(())
@@ -577,7 +586,7 @@ impl Parts {
         self.bridge = Bridge::default();
         self.measured = [(0, 0); 2];
         self.start_pins(now);
-        self.start_strap();
+        self.is_strapped = false;
         self.start_serials(now);
         self.start_wires(now);
         self.start_bus(now);
@@ -588,11 +597,13 @@ impl Parts {
         self.step = QUARTZ as u32;
     }
 
-    /// The pins that say at the start where the program comes from: 8 and 9, both high for the flash.
+    /// The pins that say at the start where the program comes from: 8 and 9, the second one high for the
+    /// flash. They are looked at when the program first asks, so that weak resistors have pulled by then.
     fn start_strap(&mut self) {
         let levels = self.levels();
         let is_seen = |p: u32| self.pins.watched >> p & 1 != 0;
         let is_high = |p: u32| !is_seen(p) || levels >> p & 1 != 0;
+        self.is_strapped = true;
         let strap = u32::from(is_high(8)) << 2 | u32::from(is_high(9)) << 3;
         self.set(base::PINS + 0x38, strap);
     }

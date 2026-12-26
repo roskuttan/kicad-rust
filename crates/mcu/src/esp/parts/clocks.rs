@@ -94,9 +94,15 @@ impl Parts {
                 Some(a) => a.2 = new,
                 None => self.analog.push((block, number, new)),
             }
+            self.asked_analog.forget();
             return new;
         }
-        old.map_or(0, |a| a.2)
+        let value = old.map_or(0, |a| a.2);
+        if (block, number) == (0x63, 0) {
+            // The clock of the radio is steady with this answer.
+            return 0x5B;
+        }
+        self.asked_analog.answer(u32::from(block) << 8 | u32::from(number), value.into()) as u8
     }
 
     // What is burnt in.
