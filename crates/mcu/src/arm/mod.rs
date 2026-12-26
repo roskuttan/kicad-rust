@@ -218,8 +218,10 @@ impl Arm {
         if self.tick.zero.is_some_and(|z| z <= self.core.now) && self.tick.pass() {
             self.irq.raise(interrupts::number::TICK);
         }
-        if self.parts.next() <= self.core.now {
-            self.parts.look(self.core.now);
+        let due = self.parts.next();
+        if due <= self.core.now {
+            // At its own cycle, also if an instruction ran a little past it.
+            self.parts.look(due);
             if self.parts.wants_reset {
                 return self.reset(1 << 29);
             }

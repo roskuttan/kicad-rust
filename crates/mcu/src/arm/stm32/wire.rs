@@ -131,15 +131,18 @@ impl Wire {
             }
             Does::Waits if self.status & (STARTED | ADDRESSED) == 0 => {
                 if one & (START | STOP) != 0 && self.waits.is_none() {
-                    let next = if one & STOP != 0 { Does::Ends(0) } else { Does::Begins(0) };
-                    self.go(next, now + self.times().0 / 2);
+                    let low = self.times().0;
+                    if one & STOP != 0 {
+                        self.go(Does::Ends(0), now + low / 2);
+                    } else {
+                        self.go(Does::Begins(0), now + low);
+                    }
                 } else if self.second & SENDS != 0 {
                     if let Some(byte) = self.waits.take() {
                         self.status |= EMPTY;
                         self.byte(byte, now);
                     }
-                } else if self.second & LEADS != 0 && self.second_byte.is_none() && !self.is_over()
-                {
+                } else if self.was_for_hearing && self.second_byte.is_none() && !self.is_over() {
                     self.hears = true;
                     self.byte(0xFF, now);
                 }
@@ -264,6 +267,7 @@ impl Wire {
             self.status |= REFUSED;
             self.status &= !FINISHED;
             self.is_address = false;
+            self.was_for_hearing = false;
             // Nothing more goes out until the program ends or begins again.
             self.waits = None;
         } else if self.is_address {
