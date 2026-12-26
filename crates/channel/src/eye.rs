@@ -146,9 +146,8 @@ impl<'a> Eyes<'a> {
         let signals = Signal::all(advisor, board, &traffic);
         let mut lasting: HashMap<(u64, u64), f64> = HashMap::new();
         for s in &signals {
-            let length: f64 = s.channel.wiring.stretches.iter().map(|s| s.length).sum();
             let one = lasting.entry(kind_of(&s.traffic)).or_default();
-            *one = one.max(length * SLOWEST * ECHOES);
+            *one = one.max(lasts(s));
         }
         let mut beside = beside(advisor, &signals);
         let mut cuts: Vec<Cut> = beside.iter().flatten().map(|n| n.cut.clone()).collect();
@@ -308,6 +307,12 @@ impl<'a> Eyes<'a> {
     }
 }
 
+/// How long echoes go to and fro on a signal, in seconds.
+pub(crate) fn lasts(signal: &Signal) -> f64 {
+    let length: f64 = signal.channel.wiring.stretches.iter().map(|s| s.length).sum();
+    length * SLOWEST * ECHOES
+}
+
 fn kind_of(t: &Traffic) -> (u64, u64) {
     (t.speed.to_bits(), t.edge.to_bits())
 }
@@ -448,15 +453,20 @@ impl Signal {
         loaded.each(hertz, one).ok()
     }
 
+    /// The same as if capacitors on the way did not keep direct current back, as codes see to it that there is none.
+    pub(crate) fn steady(&self, way: &Way, hertz: &[f64]) -> Option<Vec<Complex>> {
+        let mut through = self.through(way, hertz)?;
+        if through[0].magnitude() < 0.5 * through[1].magnitude() {
+            through[0] = Complex::from(through[1].magnitude());
+        }
+        Some(through)
+    }
+
     /// The same for one bit, and what the quickest change of ones and zeros loses against slow ones, in
     /// decibels. `None` if there is no way at all, as with a part that is not fitted.
     fn arrives(&self, way: &Way, clocking: &Clocking) -> Option<(Vec<Complex>, f64)> {
         let hertz = clocking.hertz();
-        let mut through = self.through(way, &hertz)?;
-        // Where capacitors keep direct current back, codes see to it that there is none.
-        if through[0].magnitude() < 0.5 * through[1].magnitude() {
-            through[0] = Complex::from(through[1].magnitude());
-        }
+        let mut through = self.steady(way, &hertz)?;
         let at_half = (self.traffic.speed / 2.0 * clocking.bit * clocking.bits as f64).round() as usize;
         let half = through[at_half.min(through.len() - 1)].magnitude();
         if half.max(through[0].magnitude()) < NOTHING * self.traffic.volts {

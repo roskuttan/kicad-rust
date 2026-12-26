@@ -8,6 +8,7 @@ mod drag;
 mod draw;
 mod drc;
 mod erc;
+mod edge;
 mod eye;
 mod noise;
 mod vna;
@@ -195,6 +196,9 @@ ecad: tools for KiCad boards and schematics
                                 and which lines have to be equally long
       --set                     write it as net classes, tuning profiles and rules
       --all                     also signals that somebody chose a net class for
+  ecad edge BOARD [NET...]      how clocks and other plain logic arrive: how late, how much they ring, and which
+                                resistor calms them
+      --rise NS --ohms OHMS     how steep and how strong the chip that sends is, if known
   ecad eye BOARD [NET...]       what each receiver sees of the fast signals, whether that is enough,
                                 and what would make it better
       --speed GBIT              other than the usual speed of each kind, in Gbit/s
@@ -359,6 +363,7 @@ fn main() -> ExitCode {
         ["layouts", schematic, options @ ..] => layouts::run(schematic, options),
         ["layers", path, options @ ..] => layers::run(path, options),
         ["signals", board, options @ ..] => signals::run(board, options),
+        ["edge", board, options @ ..] => edge::run(board, options),
         ["eye", board, options @ ..] => eye::run(board, options),
         ["noise", board, options @ ..] => noise::run(board, options),
         ["vna", board, options @ ..] => vna::run(board, options),
