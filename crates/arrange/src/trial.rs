@@ -74,7 +74,7 @@ const MANY: usize = 400;
 
 /// Boards of up to so many parts are made smaller while everything still gets connected.
 const SHRINKS: usize = 200;
-/// Each time by this, as long as tracks, vias and the like do not grow more than its sides shrink.
+/// Each time by this, as long as tracks, vias and the like do not grow more than its area shrinks.
 const SMALLER: f64 = 0.86;
 
 /// The area of a new board, and nothing for one that is given.
@@ -115,7 +115,7 @@ pub fn place_and_route_with(
         if is_complete(&all) {
             // This is a try with a smaller board. Routing it takes the most time, so the estimate has
             // to be good first.
-            let expected = |p: &Proposal| (p.report.wires + p.report.pulls) * area(p).sqrt();
+            let expected = |p: &Proposal| (p.report.wires + p.report.pulls) * area(p);
             let least = |all: &mut dyn Iterator<Item = f64>| all.fold(f64::INFINITY, f64::min);
             let (old, new) = (least(&mut all.iter().map(|t| expected(&t.proposal))), least(&mut layouts.iter().map(expected)));
             // Something else than the parts may decide how large it is.
@@ -123,7 +123,7 @@ pub fn place_and_route_with(
                 break;
             }
             let mut found = try_out_with(board, layouts, compute, watch, prepare)?;
-            let worth = |t: &Trial| t.cost() * area(&t.proposal).sqrt();
+            let worth = |t: &Trial| t.cost() * area(&t.proposal);
             if !is_complete(&found) || worth(&found[0]) > worth(&all[0]) {
                 break;
             }
