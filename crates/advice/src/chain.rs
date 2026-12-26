@@ -3,16 +3,22 @@
 use crate::Advisor;
 use crate::mm;
 use crate::route::{End, Web};
+use crate::signal::DELAY;
 use crate::text::{count, list, number};
 use ecad_board::{NetId, Track};
 use ecad_geom::Pt;
 use ecad_guide::{Basis, Level, Mark, Tip};
-use ecad_intent::Chain;
+use ecad_intent::{Bus, Chain, Memory, MemoryKind};
 use ecad_roles::PadRef;
 use std::collections::BTreeMap;
 
-/// The longest side way to a chip, in millimetres. TI asks for less than 80 mils with DDR3 (SPRABI1D).
+/// The longest side way to a chip to aim for, in millimetres. TI asks for less than 80 mils with DDR3
+/// (SPRABI1D).
 pub const SIDE_WAY: f64 = 2.0;
+/// A side way is worth a word if a signal needs more than this part of an edge to its end. The example
+/// `commands` of `ecad-channel` shows no harm up to 12 mm, a loss from 25 mm on, and shut eyes with DDR4 at
+/// 50 mm.
+const LATE: f64 = 0.5;
 
 /// The longest side way of a line.
 struct Branch {
@@ -24,8 +30,8 @@ struct Branch {
     way: Vec<Pt>,
 }
 
-/// Straight tracks in pieces, where others or vias meet them in the middle.
-fn in_pieces(tracks: &[Track], vias: &[Pt]) -> Vec<Track> {
+/// Straight tracks in pieces, where others, vias or pads meet them in the middle.
+fn in_pieces(tracks: &[Track], vias: &[Pt], pads: &[End]) -> Vec<Track> {
     let mut out = Vec::with_capacity(tracks.len());
     for t in tracks {
         if t.mid.is_some() || t.start == t.end {
@@ -34,13 +40,15 @@ fn in_pieces(tracks: &[Track], vias: &[Pt]) -> Vec<Track> {
         }
         let along = (t.end - t.start).vec();
         let whole = along.length();
-        let ends = tracks.iter().filter(|o| o.layer == t.layer && o.node != t.node).flat_map(|o| [o.start, o.end]);
+        let half = f64::from(t.width) / 2.0;
+        let ends = tracks.iter().filter(|o| o.layer == t.layer && o.node != t.node).flat_map(|o| [o.start, o.end]).map(|p| (p, half));
+        let on = pads.iter().filter(|e| e.layers.contains(t.layer)).map(|e| (e.at, half.max(f64::from(e.reach))));
         let mut cuts: Vec<(f64, Pt)> = Vec::new();
-        for p in ends.chain(vias.iter().copied()) {
+        for (p, reach) in ends.chain(vias.iter().map(|&v| (v, half))).chain(on) {
             let to = (p - t.start).vec();
             let far = to.dot(along) / whole;
             let aside = (to.dot(to) - far * far).max(0.0).sqrt();
-            if aside <= f64::from(t.width) / 2.0 && far > 1000.0 && far < whole - 1000.0 {
+            if aside <= reach && far > 1000.0 && far < whole - 1000.0 {
                 cuts.push((far, p));
             }
         }
@@ -75,10 +83,11 @@ impl Advisor {
         let mut way: Vec<&str> = example.pads().map(part).collect();
         way.dedup();
         let says = format!(
-            "{} of {} {} a side way. The longest is that of {} to {}, {} mm. Echoes from there reach all chips. Go {}, with side ways of up to {SIDE_WAY} mm.",
+            "{} of {} {} a side way of more than {} mm, so long that echoes from there reach all chips. The longest is that of {} to {}, {} mm. Go {}, with side ways as short as you can. Makers of chips ask for {SIDE_WAY} mm.",
             found.len(),
             count(chains.len(), "line"),
             if found.len() == 1 { "has" } else { "have" },
+            number(self.longest(example), 0),
             self.name(worst.net),
             self.roles.parts[worst.to as usize].reference,
             number(worst.length, 1),
@@ -91,8 +100,15 @@ impl Advisor {
             n => format!("Commands of {n} memories branch off"),
         };
         let marks = found.iter().map(|b| Mark::line(b.way.clone())).collect();
-        let tip = Tip::new("memory-branch", Level::Advice, title).says(says).basis(Basis::Standard);
+        let tip = Tip::new("memory-branch", Level::Advice, title).says(says).basis(Basis::Calculated);
         Some(tip.lesson("fly-by").marks(marks))
+    }
+
+    /// How long a side way of these commands may be until it does harm, in millimetres.
+    fn longest(&self, chain: &Chain) -> f64 {
+        let is_first = |m: &&Memory| chain.memories.first().is_some_and(|r| r.part == m.part);
+        let kind = self.intent.memories.iter().find(is_first).map_or(MemoryKind::Unknown, |m| m.kind);
+        LATE * Bus::Memory(kind).needs().edge / DELAY
     }
 
     /// The longest side way of a line, if it is too long.
@@ -101,10 +117,11 @@ impl Advisor {
         let vias: Vec<Pt> = self.picture.vias[chain.net.0 as usize].iter().map(|v| v.at).collect();
         let ends = &self.ends[chain.net.0 as usize];
         let end = |r: PadRef| -> Option<&End> { ends.iter().find(|e| e.part == r.part) };
-        let web = Web::of(&in_pieces(tracks, &vias), ends);
+        let web = Web::of(&in_pieces(tracks, &vias, ends), ends);
         let first = end(chain.from.or(chain.memories.first().copied())?)?;
         let last = end(chain.end.or(chain.memories.last().copied())?)?;
         let trunk = web.way(&[first], &[last])?;
+        let longest = self.longest(chain);
         let mut worst: Option<Branch> = None;
         for &r in &chain.memories {
             let Some(way) = end(r).and_then(|e| web.way(&[e], &[last])) else { continue };
@@ -112,7 +129,7 @@ impl Advisor {
             let points = &way.points[..=meets];
             // On a straight line between bends, as arcs are short here.
             let length: f64 = points.windows(2).map(|w| mm(w[0], w[1])).sum();
-            if length > SIDE_WAY && worst.as_ref().is_none_or(|w| w.length < length) {
+            if length > longest && worst.as_ref().is_none_or(|w| w.length < length) {
                 worst = Some(Branch { net: chain.net, to: r.part, length, way: points.to_vec() });
             }
         }
@@ -134,7 +151,7 @@ mod tests {
             (segment (start 6 0) (end 6 5) (width 0.2) (layer "B.Cu") (net "A")))"#;
         let board = Board::parse(text.to_owned()).unwrap();
         let cut = |vias: &[Pt]| {
-            let pieces = in_pieces(&board.tracks, vias);
+            let pieces = in_pieces(&board.tracks, vias, &[]);
             pieces.iter().filter(|t| t.layer == Layer::F_CU).count()
         };
         assert_eq!(cut(&[]), 3);

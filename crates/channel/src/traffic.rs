@@ -119,7 +119,9 @@ fn memory(kind: MemoryKind, duty: Option<Duty>, general: Traffic) -> Option<Traf
             Some(Duty::Command) => (speed / 2.0, None, volts, None),
             Some(Duty::Clock) => (speed, None, 2.0 * volts, None),
             Some(Duty::Strobe) => (speed, end, 2.0 * volts, None),
-            _ => (speed, end, volts, limit),
+            Some(_) => (speed, end, volts, limit),
+            // Only its name says that it belongs to a memory, so it could be any of these.
+            None => (speed, end, volts, None),
         };
         Some(Traffic { speed: speed * MEGA, volts, ohms, end, pin, limit, ..general })
     };
