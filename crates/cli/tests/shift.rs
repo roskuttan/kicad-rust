@@ -13,6 +13,7 @@ const BOARD: &str = r#"(kicad_pcb (version 20260710) (generator "x")
   (pad "2" smd rect (at 0 4) (size 1 1) (layers "F.Cu") (net "B") (uuid "a2"))
   (pad "3" smd rect (at 0 12) (size 1 1) (layers "F.Cu") (net "C") (uuid "a3")))
 (footprint "P" (layer "F.Cu") (uuid "f2") (at 20 10) (property "Reference" "R1" (at 0 0) (layer "F.SilkS") (uuid "r2"))
+  (property "Placement" "at 20 10" (at 0 0) (layer "F.SilkS") (uuid "w2"))
   (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "A") (uuid "b1")))
 (footprint "P" (layer "F.Cu") (locked yes) (uuid "f3") (at 40 14) (property "Reference" "J2" (at 0 0) (layer "F.SilkS") (uuid "r3"))
   (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "B") (uuid "c1")))
@@ -65,7 +66,8 @@ fn a_part_takes_its_tracks_along() {
 
     // Onto the track of the other net, which makes way.
     let (is_done, said) = shift(&board, &["r1", "by", "0,4"]);
-    assert!(is_done && said.contains("pushed"), "{said}");
+    assert!(is_done && said.contains("pushed") && said.contains("new place is kept"), "{said}");
+    assert!(std::fs::read_to_string(&board).unwrap().contains("\"at 20 14 front"));
     assert_eq!(place(), pt(20_000_000, 14_000_000));
     let found = ecad_drc::check(read(), true).findings;
     let bad = [ecad_drc::Kind::Clearance, ecad_drc::Kind::ShortingItems, ecad_drc::Kind::UnconnectedItems];

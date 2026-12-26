@@ -100,28 +100,52 @@ pub fn trim(joints: &Joints, world: &mut World, node: NodeId, from: Vec<ItemId>)
         } else if !is_useless(world, node, id) || was_loose(world, item, item.pos) {
             continue;
         }
-        // What it touches has to stay joined.
-        let net = world.item(id).net;
-        let mut others = world.touching(node, world.item(id));
-        others.retain(|&o| is_joining(world.item(o)));
-        let copy = world.item(id).clone();
-        let islands = joints.islands_at(world, &copy);
-        world.remove(node, id);
-        let is_joined = match (others.first(), islands.first()) {
-            (None, _) => true,
-            (Some(&first), island) => {
-                let rest = joints.cluster(world, node, &[first], usize::MAX).items;
-                island.is_none() && others.iter().all(|o| rest.contains(o)) || {
-                    let rest = joints.whole(world, node, net, &[first], &[]);
-                    others.iter().all(|o| rest.items.contains(o))
-                        && islands.iter().all(|i| rest.islands.contains(i))
-                }
+        match take_off(joints, world, node, &[id]) {
+            Some(others) => queue.extend(others),
+            None => {
+                kept.insert(id);
             }
-        };
-        if is_joined {
-            queue.extend(others);
-        } else {
-            kept.insert(world.add(node, copy));
         }
     }
+}
+
+/// Takes things of one net off, if all that they touch stays joined without them. Gives those.
+pub fn take_off(
+    joints: &Joints,
+    world: &mut World,
+    node: NodeId,
+    ids: &[ItemId],
+) -> Option<Vec<ItemId>> {
+    let net = world.item(*ids.first()?).net;
+    let mut others: Vec<ItemId> =
+        ids.iter().flat_map(|&id| world.touching(node, world.item(id))).collect();
+    others.sort_unstable();
+    others.dedup();
+    others.retain(|o| is_joining(world.item(*o)) && !ids.contains(o));
+    let islands: Vec<_> =
+        ids.iter().flat_map(|&id| joints.islands_at(world, world.item(id))).collect();
+    let without = world.branch(node);
+    ids.iter().for_each(|&id| world.remove(without, id));
+    let is_joined = others.first().is_none_or(|&first| {
+        let rest = joints.cluster(world, without, &[first], usize::MAX).items;
+        islands.is_empty() && others.iter().all(|o| rest.contains(o)) || {
+            let rest = joints.whole(world, without, net, &[first], &[]);
+            others.iter().all(|o| rest.items.contains(o))
+                && islands.iter().all(|i| rest.islands.contains(i))
+        }
+    });
+    world.kill(without);
+    if !is_joined {
+        return None;
+    }
+    ids.iter().for_each(|&id| world.remove(node, id));
+    Some(others)
+}
+
+/// Whether one of these tracks has a loose end, or a via joins nothing.
+pub fn is_idle(world: &World, node: NodeId, ids: &[ItemId]) -> bool {
+    ids.iter().filter(|&&id| world.shows(node, id)).any(|&id| match world.item(id) {
+        i if i.is_track() => !loose_ends(world, node, id).is_empty(),
+        i => i.is_via() && is_useless(world, node, id),
+    })
 }

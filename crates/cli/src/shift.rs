@@ -1,9 +1,12 @@
 use crate::track::{place, point, save};
-use ecad_board::{Board, NetId};
+use ecad_arrange::wish::wish;
+use ecad_arrange::{FIELD, Here, Wish};
+use ecad_board::{Board, Layer, NetId};
 use ecad_drc::Kind;
 use ecad_geom::{Angle, Pt, pt};
 use ecad_route::{Changes, Mode, Place, Pose, Router, Settings};
 use ecad_rules::Rules;
+use ecad_sexpr::NodeId;
 use ecad_shape::Places;
 use std::collections::HashMap;
 use std::path::Path;
@@ -72,6 +75,7 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
 
     let mut board = old.clone();
     let nodes: Vec<_> = parts.iter().map(|&p| old.footprints[p].node).collect();
+    let wishes = held(&old, &nodes);
     board.edit("Move", |e| {
         changes.apply(e)?;
         if pose.is_flipped {
@@ -90,6 +94,10 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
         now = filled(&board)?;
     }
 
+    // Its new place counts more than where it was wanted before.
+    let kept = new_wishes(&board, wishes);
+    board.edit("Move", |e| kept.iter().try_for_each(|(n, wish)| e.set_field(*n, FIELD, wish)))?;
+
     let trouble = trouble(&before, &now);
     let at = board.footprints[parts[0]].transform.translate;
     let said = format!("{}: moved by {:.2} mm to {}", names.join(" and "), from.distance(at) * 1e-6, point(at));
@@ -101,6 +109,9 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
     if pushed > 0 {
         println!("  pushed {pushed} tracks and vias of other nets aside");
     }
+    if !kept.is_empty() {
+        println!("  its new place is kept on the board. Its symbol may still name the old one");
+    }
     for line in trouble {
         println!("  {line}");
     }
@@ -108,6 +119,26 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
         return Ok(ExitCode::SUCCESS);
     }
     save(&mut board, options.out.unwrap_or(file))
+}
+
+/// Which of these parts are where they are wanted, and what is wanted.
+fn held(board: &Board, nodes: &[NodeId]) -> Vec<(NodeId, Wish)> {
+    let Some(here) = Here::of(board) else { return Vec::new() };
+    let own = board.footprints.iter().filter(|f| nodes.contains(&f.node));
+    let wished = own.filter_map(|f| Some((f, wish(f)?.ok()?)));
+    wished.filter(|(f, w)| here.holds(f, w)).map(|(f, w)| (f.node, w)).collect()
+}
+
+/// What to write to those that are not there any more.
+fn new_wishes(board: &Board, held: Vec<(NodeId, Wish)>) -> Vec<(NodeId, String)> {
+    let Some(here) = Here::of(board) else { return Vec::new() };
+    let new = |(node, old): (NodeId, Wish)| {
+        let f = board.footprints.iter().find(|f| f.node == node).filter(|f| !here.holds(f, &old))?;
+        let side = Some(usize::from(f.side == Layer::B_CU));
+        let new = if old.spot.is_some() { here.wish(f) } else { Wish { side, ..Wish::default() } };
+        Some((node, new.to_string()))
+    };
+    held.into_iter().filter_map(new).collect()
 }
 
 fn read<'a>(words: &[&'a str]) -> Result<(Vec<&'a str>, Goal, Options<'a>), String> {

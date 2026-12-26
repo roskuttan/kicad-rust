@@ -13,7 +13,7 @@ use crate::dir::CornerMode;
 use crate::drag::Moved;
 use crate::item::{Item, Kinds, LOCKED, Layers, Net, Origin, Thing};
 use crate::joints::{Joints, is_fixed, place_of};
-use crate::tips::trim;
+use crate::tips::{is_idle, take_off, trim};
 use crate::line::Line;
 use crate::mend::{Anchor, Mend, VIA};
 use crate::places::Place;
@@ -121,6 +121,14 @@ struct Held {
     mark: Option<ItemId>,
 }
 
+/// A via or line that goes along with a part.
+struct Fellow {
+    shown: Moved,
+    ids: Vec<ItemId>,
+    /// It led nowhere right from the start.
+    was_idle: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Carry {
     settings: Settings,
@@ -134,6 +142,8 @@ pub struct Carry {
     given: HashSet<Origin>,
     /// Lines between two things that move, which do so too.
     pieces: Vec<Line>,
+    /// Which of `rigid` and which of `pieces` led nowhere right from the start.
+    idle: [HashSet<usize>; 2],
     strands: Vec<Strand>,
     /// Things that were too close to something that moves right from the start.
     were_close: HashSet<(u64, u64)>,
@@ -470,6 +480,10 @@ impl Carry {
                 were_close.extend(hits.iter().map(|h| (own.uid, world.item(h.item).uid)));
             }
         }
+        let idle = [
+            (0..rigid.len()).filter(|&i| is_idle(world, ROOT, &rigid[i..=i])).collect(),
+            (0..pieces.len()).filter(|&i| is_idle(world, ROOT, &pieces[i].links)).collect(),
+        ];
         let base = world.branch(ROOT);
         for id in cut_up.links {
             world.remove(base, id);
@@ -486,6 +500,7 @@ impl Carry {
             groups: HashMap::new(),
             rigid: rigid.iter().map(|&id| world.item(id).clone()).collect(),
             given,
+            idle,
             pieces,
             strands,
             were_close,
@@ -512,14 +527,15 @@ impl Carry {
         let node = world.branch(self.base);
         let mut new: Vec<Newcomer> = Vec::new();
         let mut rigid: Vec<ItemId> = Vec::new();
-        let mut along: Vec<(Moved, Vec<ItemId>)> = Vec::new();
-        for old in &self.rigid {
+        let mut along: Vec<Fellow> = Vec::new();
+        for (i, old) in self.rigid.iter().enumerate() {
             let mut item = pose.item(old, self.layers);
             item.marker |= LOCKED;
             let shown = Item { marker: old.marker, ..item.clone() };
             let id = world.add(node, item);
             if !self.is_given(old.parent) && old.is_via() && !old.traits.is_virtual {
-                along.push((Moved::Via(Box::new(shown)), vec![id]));
+                let was_idle = self.idle[0].contains(&i);
+                along.push(Fellow { shown: Moved::Via(Box::new(shown)), ids: vec![id], was_idle });
             }
             rigid.push(id);
             let item = world.item(id);
@@ -532,7 +548,7 @@ impl Carry {
             }
         }
         let holders = rigid.clone();
-        for piece in &self.pieces {
+        for (i, piece) in self.pieces.iter().enumerate() {
             let mut line = Line {
                 chain: placed(&piece.chain, pose, piece.width),
                 layers: pose.layers(piece.layers, self.layers),
@@ -541,7 +557,8 @@ impl Carry {
             };
             let shown = Moved::Line(line.clone());
             world.add_line(node, &mut line, false);
-            along.push((shown, line.links.clone()));
+            let was_idle = self.idle[1].contains(&i);
+            along.push(Fellow { shown, ids: line.links.clone(), was_idle });
             for &id in &line.links {
                 world.item_mut(id).marker |= LOCKED;
             }
@@ -584,7 +601,7 @@ impl Carry {
                 self.clear_all(world, &shove, &mut mend, newcomer);
             }
         }
-        along.retain(|(_, ids)| {
+        along.retain(|Fellow { ids, .. }| {
             let has_room = ids.iter().all(|&id| has_room(world, shove.current(), id, &rigid));
             if !has_room {
                 // There is another way to join what it joined.
@@ -592,20 +609,30 @@ impl Carry {
             }
             has_room
         });
-        self.moved.extend(along.into_iter().map(|(shown, _)| shown));
         self.open = self.join_lost(world, &mut shove, &mut mend);
         if pushes {
             shove.tidy(world, &settings);
         }
         mend.drop_marks(world, shove.current());
-        self.trim(world, shove.current(), &mend);
         let node = shove.current();
+        // What went along may not be needed any more, one after another.
+        while let Some(i) = along.iter().position(|a| {
+            !a.was_idle && is_idle(world, node, &a.ids) && take_off(&mend.joints, world, node, &a.ids).is_some()
+        }) {
+            along.remove(i);
+        }
+        self.moved.extend(along.into_iter().map(|a| a.shown));
+        self.trim(world, node, &mend);
         // They were only held for the others.
         for id in rigid {
             if world.exists(id) {
                 world.item_mut(id).marker &= !LOCKED;
             }
         }
+        new.retain(|n| match n {
+            Newcomer::Solid(_) => true,
+            Newcomer::Line(line) => line.links.iter().all(|&id| world.shows(node, id)),
+        });
         self.clashes = self.find_clashes(world, &shove, &new);
         self.last = Some(node);
         self.joints = mend.joints;
