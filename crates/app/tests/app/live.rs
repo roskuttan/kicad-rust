@@ -115,11 +115,12 @@ fn a_button_lights_its_led_as_long_as_it_is_held() {
 #[test]
 fn a_switch_stays_and_a_knob_turns() {
     let mut p = running();
-    let was_on = p.amps("D2") > 1e-3;
+    // The switch is closed at first, and its lamp takes a moment to shine.
+    p.sees("the lamp", |p| p.amps("D2") > 1e-3);
     p.clicks(22.5, 20.0);
-    p.sees("the switch", |p| (p.amps("D2") > 1e-3) != was_on);
+    p.sees("the switch", |p| p.amps("D2") < 1e-3);
     p.clicks(22.5, 20.0);
-    p.sees("the switch back", |p| (p.amps("D2") > 1e-3) == was_on);
+    p.sees("the switch back", |p| p.amps("D2") > 1e-3);
 
     let before = p.volts("/MID");
     assert!((before - 2.5).abs() < 0.05, "{before}");
