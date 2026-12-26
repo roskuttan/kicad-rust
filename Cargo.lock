@@ -1103,6 +1103,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-mcu"
+version = "0.1.0"
+
+[[package]]
 name = "ecad-migrate"
 version = "0.1.0"
 dependencies = [
