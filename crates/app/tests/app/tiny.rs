@@ -175,6 +175,23 @@ fn nothing_that_is_pressed_ends_the_app() {
     assert!(wrong.is_empty(), "{} mistakes:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// Files are read in the background, so one may come up while somebody searches in another.
+#[test]
+fn the_search_keeps_up_with_what_is_shown() {
+    let file = board_file("tiny-search");
+    let mut p = at_board(&file);
+    p.app.run(Command::Search);
+    p.types("R1");
+    p.wait(0.02);
+    let nothing = ecad_board::Board::parse("(kicad_pcb (version 20241229))".to_owned()).unwrap();
+    p.app.show(Document::new(file.with_file_name("empty.kicad_pcb"), nothing), false);
+    p.wait(0.02);
+    p.presses(Key::Enter);
+    p.wait(0.02);
+    assert!(p.doc().selection.is_empty());
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
 #[test]
 fn the_start_screen_fits_any_window() {
     let mut wrong = Vec::new();

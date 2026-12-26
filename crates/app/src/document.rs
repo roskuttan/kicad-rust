@@ -303,7 +303,7 @@ impl Document {
     /// The target that a goal is, if it can be seen without going to another sheet.
     pub fn here(&self, goal: Goal) -> Option<Target> {
         match goal {
-            Goal::Here(t) => Some(t),
+            Goal::Here(t) => Some(t).filter(|t| self.has(*t)),
             Goal::There(sheet, s) => {
                 let pages = self.pages.as_ref().filter(|p| p.sheet == sheet)?;
                 let i = self.scene.items.iter().position(|i| i.source == s)? as u32;
@@ -762,6 +762,22 @@ impl Document {
     /// Only the shapes of some targets, to be drawn over the board.
     pub fn extract(&self, targets: &[Target]) -> Scene {
         only(&self.scene, &self.items_of(targets))
+    }
+
+    /// Whether there is such a thing here.
+    pub fn has(&self, t: Target) -> bool {
+        let has = |i: u32, count: usize| (i as usize) < count;
+        match t {
+            Target::Part(p) => match &self.pages {
+                Some(pages) => {
+                    let page = pages.page();
+                    has(p, page.sheets.len() + page.symbols.len() + page.labels.len() + page.directives.len())
+                }
+                None => has(p, self.board.footprints.len()),
+            },
+            Target::Item(i) => has(i, self.scene.items.len()),
+            Target::Net(n) => has(n.0, self.net_names.len()),
+        }
     }
 
     /// What lights up under the pointer. A zone would light up half the board, so it does not,
