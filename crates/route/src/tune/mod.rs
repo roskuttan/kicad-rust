@@ -532,19 +532,28 @@ impl Tuner {
     /// None if the shape can't be used at all.
     fn too_close(&self, world: &World, new: &Laid, pushes: bool) -> Option<Vec<Obstacle>> {
         let kinds = if pushes { Kinds::SOLID } else { Kinds::ANY };
-        let is_other = |id: ItemId, _: &crate::item::Thing| !self.own.contains(&id.whole());
-        let search = Search { filter: Some(&is_other), ..Search::any(kinds) };
+        let hits = |line: usize, side, limit, but: &[ItemId]| {
+            let is_other = |id: ItemId, _: &crate::item::Thing| {
+                !self.own.contains(&id.whole()) && !but.contains(&id)
+            };
+            let search = Search { filter: Some(&is_other), limit, ..Search::any(kinds) };
+            world.hits(ROOT, &(&self.lines[line].track(side)).into(), &search)
+        };
         let mut found = Vec::new();
         for (&(line, s), chain) in self.fields[new.field].parts.iter().zip(&new.chains) {
             if chain.self_crossing().is_some() {
                 return None;
             }
-            // What is too close to the track as it was, such as the next pad, is not our doing.
+            // What was too close to the track as it was, such as the next pad, is not our doing.
+            // But a part of the track can need more room than all of it: some rules hold for
+            // tracks that touch an area.
             let old = self.lines[line].chain.side(s);
+            let was_close: Vec<ItemId> =
+                hits(line, old, None, &[]).iter().map(|o| o.item).collect();
             let is_old = |p: Pt| old.distance_to(p) <= 1;
-            for side in chain.iter().filter(|side| !(is_old(side.a) && is_old(side.b))) {
-                let track = self.lines[line].track(side);
-                found.extend(world.hits(ROOT, &(&track).into(), &search));
+            for side in chain.iter() {
+                let but = if is_old(side.a) && is_old(side.b) { &was_close[..] } else { &[] };
+                found.extend(hits(line, side, Some(1), but));
             }
         }
         Some(found)

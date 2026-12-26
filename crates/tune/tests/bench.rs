@@ -113,6 +113,50 @@ fn a_pair_gets_longer_together() {
     assert!((middle(&seen) - 17.0).abs() < 1.5, "{}", middle(&seen));
 }
 
+/// Beside a part, tracks may come closer to each other. That holds for a track that touches the area
+/// there, but no longer for what is left of it behind a shape.
+#[test]
+fn what_is_left_of_a_track_can_need_more_room() {
+    let dir = std::env::temp_dir().join(format!("ecad-tune-area-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rule = "(version 1)\n(rule tight (condition \"A.intersectsArea('tight')\") \
+                (constraint clearance (min 0.1mm)))\n";
+    std::fs::write(dir.join("a.kicad_dru"), rule).unwrap();
+    // The other track is 0.15 mm away, and 0.2 mm is what is needed elsewhere.
+    let more = r#"
+(segment (start 25 10.35) (end 30 10.35) (width 0.2) (layer "F.Cu") (net "N") (uuid "t6"))
+(zone (net 0) (net_name "") (layer "F.Cu") (uuid "z1") (name "tight") (hatch edge 0.5)
+  (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+  (polygon (pts (xy 9 9) (xy 13 9) (xy 13 11) (xy 9 11)))))"#;
+    let text = format!("{}{more}", BOARD.strip_suffix(')').unwrap());
+    std::fs::write(dir.join("a.kicad_pcb"), text).unwrap();
+    let mut board = Board::open(&dir.join("a.kicad_pcb")).unwrap();
+    let close = |board: &Board| -> Vec<String> {
+        let found = ecad_drc::check(board.clone(), true).findings.into_iter();
+        let found = found.filter(|f| f.kind == ecad_drc::Kind::Clearance);
+        let found = found.filter(|f| f.items.iter().any(|i| i.name.contains("[N]")));
+        found.map(|f| f.message).collect()
+    };
+    assert_eq!(close(&board), Vec::<String>::new());
+
+    let before = board.clone();
+    let known = Known::of(&before);
+    let places = known.places(&before);
+    let mut bench = Bench::new(&before, &known, &places);
+    bench.set_goal(Goal::Length(33_000_000));
+    // Behind the other track there is room, and all before it still touches the area.
+    let seen = look(&mut bench, mm(35.0, 10.0), None).unwrap();
+    assert!(seen.lines[0].0.allows(seen.lines[0].1), "{:?}", seen.lines);
+    for x in [35.0, 17.0] {
+        let seen = look(&mut bench, mm(x, 10.0), None).unwrap();
+        let Some(found) = seen.found else { continue };
+        found.store(&mut board, "Match lengths", false).unwrap();
+        assert_eq!(close(&board), Vec::<String>::new(), "at {x}");
+        board = before.clone();
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `TUNE_BOARDS` is a list of files. Takes all shapes off and points at each connection that is
 /// too short then.
 #[test]
