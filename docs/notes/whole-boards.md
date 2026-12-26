@@ -37,9 +37,29 @@ KiCad 11 counts the same on both Thor boards (3 courtyards; ours 1 courtyard of 
 - Weak points of the originals: courtyards that overlap (CM5, Thor), copper too near the edge (CM5), 34 lengths out of their own range (vme-wren).
 - After these runs parts also keep off copper marks such as fiducials: 6 faults less on vme-wren, not in the table.
 
-## In work (2026-12-26, on the branch, not merged)
-- Capacitors go under chips with a field of pins, on the back (`under_chips` in `problem.rs`, `Part::flip`). On vme-wren the 57 capacitors of the FPGA are 8 mm from their pins on average instead of 22. Not routed to the end yet, so whether more gets connected is open.
-- New boards of up to 200 parts are tried again smaller while everything still gets connected (`place_and_route_with` in `trial.rs`, factor 0.86). Written, neither compiled nor measured yet. Aim: the CM5 carrier, 4368 mm² against 3055.
-- To do: tests of `ecad-arrange`, the table above again, a unit test for `under_chips`.
-- Then fast signals on the Thor board. Ground vias and gaps in planes are in work in the autorouter, so measure again once that is on main.
-- Some capacitors are given to the wrong chip on large boards: on the original vme-wren 11 of the FPGA's 57 lie more than 30 mm away (`share_out` in `roles/src/bond.rs`).
+## Numbers (2026-12-26): boards made from the schematic alone
+
+Original / before / now, all without open connections. Times with three boards at once.
+
+| Board | Size mm² | Track mm | Vias | Rule faults | Time |
+| --- | --- | --- | --- | --- | --- |
+| ecc83-pp | 2414 / 2520 / 1872 | 211 / 142 / 136 | 0 / 1 / 0 | 0 / 1 / 1 silkscreen | 17 s |
+| complex_hierarchy | 8057 / 5040 / 5040 | 1266 / 609 / 638 | 0 / 1 / 0 | 0 / 4 / 0 | 39 s |
+| pic_programmer | 15852 / 10912 / 9512 | 1746 / 845 / 955 | 6 / 0 / 4 | 0 / 0 / 0 | 70 s |
+| StickHub | 605 / 1408 / 1064 | 741 / 542 / 554 | 87 / 59 / 63 | 0 / 1 / 1 thermal | 129 s |
+| multichannel_mixer | 12210 / 12408 / 12408 | 1959 / 1404 / 1136 | 29 / 59 / 37 | 24 / 0 / 0 | 55 s |
+| CM5 carrier | 3055 / 4368 / 4368 | 2777 / 1609 / 1537 | 444 / 180 / 149 | 2 / 0 / 0 | 162 s |
+
+- New boards of up to 200 parts are tried again 14 % smaller, as long as everything gets connected and tracks, vias and pulls grow less than the sides shrink (`place_and_route_with` in `trial.rs`). The estimate decides first, as routing takes most of the time: on the CM5 carrier it says 6892 after 3537, and routing that one took 3 minutes for nothing.
+- StickHub and CM5 stay larger than the originals, which have parts on both sides and, for CM5, 6 layers.
+- Which chip a capacitor belongs to: example `owners` compares the guess with finished boards. With the schematic 82 % are right (79 % before), without it 63 %. So `compare` and other checks have to give the schematic to `Roles::with_hints`; an earlier remark here about 11 wrong ones on vme-wren came from not doing so.
+
+## Capacitors under chips with a field of pins (2026-12-26)
+- They may go to the back if the chip has at least 100 pins (40 if the board has small parts on both sides anyway) and there are more than two copper layers: `under_chips` in `problem.rs`, `Part::flip`.
+- vme-wren, 417 capacitors: 2.1 mm from their chip on average instead of 3.4, 6 instead of 27 are more than 10 mm away. In the original: 6.6 mm and 51, by the same guess of who belongs to whom.
+- It does not help the router there. With only the nets of the FPGA (1,200 connections) and no pairs, 708 wires are in conflict after 12 rounds with them and 645 without, in one try each. The original placement is no easier (772 after 5 rounds, ours 810 and 785). What holds this board up is the router, not the placement.
+- vme-wren with `--seconds 1500` gives no tracks at all: the router is stopped while it plans the pairs, and keeps nothing of that.
+
+## Next
+- vme-wren again when the router is faster, and fast signals on the Thor board when ground vias and gaps are on main.
+- Silkscreen lines longer than 2 mm outside a courtyard can still touch those of the next part (ecc83-pp).
