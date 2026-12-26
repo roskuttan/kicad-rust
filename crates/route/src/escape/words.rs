@@ -88,7 +88,7 @@ impl Escaped {
             let usual = self.usual.0;
             let sizes = match near == inner {
                 true => format!("tracks {} mm wide", format_mm(near)),
-                false => format!("tracks {} mm wide at the pads and {} mm on the layers inside", format_mm(near), format_mm(inner)),
+                false => format!("tracks {} mm wide at the pads and {} mm on the other layers", format_mm(near), format_mm(inner)),
             };
             out.push(if near == usual && inner == usual {
                 format!("{sizes}, as the project asks for these nets")

@@ -5,6 +5,7 @@ use ecad_geom::{Nm, parse_mm};
 use ecad_route::{Escape, Place, Router, Settings, What, ideas};
 use ecad_rules::Rules;
 use ecad_shape::Places;
+use std::collections::HashSet;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -92,7 +93,8 @@ fn read<'a>(board: &Board, words: &[&'a str]) -> Result<Asked<'a>, String> {
     if names.is_empty() {
         return Err("expected which part, such as U1, or pads, such as U1.A3".into());
     }
-    pads.dedup();
+    let mut known = HashSet::new();
+    pads.retain(|&p| known.insert(p));
     Ok((names, pads, options))
 }
 

@@ -4,6 +4,7 @@
 
 mod board;
 mod lattice;
+mod mask;
 mod solve;
 mod words;
 
@@ -169,6 +170,7 @@ impl Router<'_> {
         self.cancel();
         let until = Instant::now() + patience;
         let mut wish = wish.clone();
+        let openings = self.cover_openings(pads);
         let (mut best, mut node) = self.escape_once(pads, &wish, until);
         // Vias that find no room between the pads may find it farther out. One step is the room
         // that a row of them takes.
@@ -190,6 +192,7 @@ impl Router<'_> {
         if let Some(node) = node.filter(|_| !best.changes.is_empty()) {
             self.commit(node);
         }
+        openings.into_iter().for_each(|o| self.world.remove(ROOT, o));
         self.cancel();
         best
     }
@@ -255,7 +258,9 @@ impl Router<'_> {
     fn ball(&self, place: Place) -> Result<Ball, Fate> {
         let Some(&id) = self.items_of(&[place]).first() else { return Err(Fate::Alone) };
         let item = self.world.item(id);
-        if !item.net.is_some() || item.traits.free_pad || !item.routable {
+        // Not connected is a net of its own here, but none that joins anything.
+        let is_connected = item.net.code().is_some_and(|c| c != 0);
+        if !is_connected || item.traits.free_pad || !item.routable {
             return Err(Fate::Alone);
         }
         // One with a hole is on all layers already.
