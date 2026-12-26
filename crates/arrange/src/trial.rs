@@ -69,14 +69,20 @@ fn with_lengths(placed: &Board, routed: &Outcome) -> Result<(Board, usize), Edit
 
 /// So often new layouts are searched while the best one leaves something open.
 const ROUNDS: u64 = 4;
+/// And so often a smaller board is tried.
+const SMALLER_ROUNDS: u64 = 8;
 /// With more parts than this, a layout and its tracks take minutes. Chance evens out over so many
 /// parts, so that one layout is about as good as the best of several.
 const MANY: usize = 400;
 
 /// Boards of up to so many parts are made smaller while everything still gets connected.
 const SHRINKS: usize = 200;
-/// Each time by this, as long as tracks, vias and the like do not grow more than its area shrinks.
+/// Each time by this, as long as it is worth it: people pay for the area and not for tracks, so these and
+/// vias may grow twice as much as the area shrinks.
 const SMALLER: f64 = 0.86;
+/// How large the next try is, compared with the best board so far, after so many tries in vain. Large
+/// steps come first. Whether a try works out depends much on chance.
+const MISSES: [f64; 4] = [0.75, SMALLER, SMALLER, 0.93];
 
 /// The area of a new board, and nothing for one that is given.
 fn area(p: &Proposal) -> f64 {
@@ -101,11 +107,14 @@ pub fn place_and_route_with(
 ) -> Result<Vec<Trial>, EditError> {
     let count = board.footprints.len();
     let mut all: Vec<Trial> = Vec::new();
+    let wanted = options.room;
     let mut room = options.room;
-    for round in 0..if count > MANY { 1 } else { ROUNDS } {
+    // The area of a smaller board to try, and how often that went wrong since the last success.
+    let (mut less, mut misses, mut failed) = (None, 0, Vec::new());
+    for round in 0..if count > MANY { 1 } else { ROUNDS + SMALLER_ROUNDS } {
         let count = if count > MANY { 1 } else { options.count };
-        let options = Options { seed: options.seed.wrapping_add(round), count, room, ..options.clone() };
-        watch.begin("placing the parts");
+        let options = Options { seed: options.seed.wrapping_add(round), count, room, area: less.or(options.area), ..options.clone() };
+        watch.begin(if less.is_some() { "trying a smaller board" } else { "placing the parts" });
         let search = || arrange(board, roles.clone(), &options, &|_| !watch.is_stopped());
         let layouts = compute.pool.install(search);
         if layouts.is_empty() {
@@ -116,20 +125,24 @@ pub fn place_and_route_with(
         if is_complete(&all) {
             // This is a try with a smaller board. Routing it takes the most time, so the estimate has
             // to be good first.
-            let expected = |p: &Proposal| (p.report.wires + p.report.pulls) * area(p);
+            let expected = |p: &Proposal| (p.report.wires + p.report.pulls).sqrt() * area(p);
             let least = |all: &mut dyn Iterator<Item = f64>| all.fold(f64::INFINITY, f64::min);
             let (old, new) = (least(&mut all.iter().map(|t| expected(&t.proposal))), least(&mut layouts.iter().map(expected)));
             // Something else than the parts may decide how large it is.
-            if area(&layouts[0]) > 0.97 * area(&all[0].proposal) || new > old {
-                break;
+            let is_smaller = layouts.iter().any(|l| area(l) <= 0.97 * area(&all[0].proposal));
+            let mut found = match is_smaller && new <= old {
+                true => try_soon(board, layouts, compute, watch, prepare)?,
+                false => Vec::new(),
+            };
+            let worth = |t: &Trial| t.cost().sqrt() * area(&t.proposal);
+            if is_complete(&found) && worth(&found[0]) <= worth(&all[0]) {
+                found.retain(Trial::is_good);
+                all = found;
+                misses = misses.min(1);
+            } else {
+                misses += 1;
+                failed.extend(less);
             }
-            let mut found = try_soon(board, layouts, compute, watch, prepare)?;
-            let worth = |t: &Trial| t.cost() * area(&t.proposal);
-            if !is_complete(&found) || worth(&found[0]) > worth(&all[0]) {
-                break;
-            }
-            found.retain(Trial::is_good);
-            all = found;
         } else {
             all.extend(try_soon(board, layouts, compute, watch, prepare)?);
             best_first(&mut all);
@@ -139,8 +152,15 @@ pub fn place_and_route_with(
         }
         match is_complete(&all) {
             // A board that is to stay cool keeps its room.
-            true if is_new && options.warmth <= 1.0 && board.footprints.len() <= SHRINKS && room <= options.room => room *= SMALLER,
+            true if is_new && options.warmth <= 1.0 && board.footprints.len() <= SHRINKS && room <= wanted => {
+                let next = |part: &f64| area(&all[0].proposal) * part;
+                // What was too small twice need not be tried again.
+                let is_open = |m: &usize| failed.iter().filter(|&&f| f >= next(&MISSES[*m])).count() < 2;
+                let Some(m) = (misses..MISSES.len()).find(is_open) else { break };
+                (less, misses) = (Some(next(&MISSES[m])), m);
+            }
             true => break,
+            false if round + 1 >= ROUNDS => break,
             // Another layout may do for lengths, before a larger board.
             false if all.first().is_some_and(|t| t.left() == 0) && round == 0 => {}
             false => room += 0.3,

@@ -1,6 +1,7 @@
 //! Makes a board of a schematic, or brings one up to date, with all parts placed and connected.
 
 use crate::doubts::{About, Doubt, count, doubts};
+use crate::ground::add_ground_inside;
 use crate::ready::{marked, ready};
 use crate::smaller::{Heat, Swap, shrink};
 use ecad_arrange::{Form, Options, Trial, fit, place_and_route_with, place_art, smallest};
@@ -121,6 +122,7 @@ pub fn build_with(
     let nodes = board.footprints.iter().map(|f| f.node);
     let new: HashSet<NodeId> = nodes.filter(|n| !there.contains(n)).collect();
     let mut printed = new.clone();
+    let mut gets_ground = false;
     if !new.is_empty() {
         (wish.show)(&board);
         let only = (!there.is_empty()).then_some(new);
@@ -152,6 +154,7 @@ pub fn build_with(
         };
         layers = ready.layers.clone();
         signals = ready.signals.clone();
+        gets_ground = ready.gets_ground;
         notes = ready.rooms.clone();
         if found.first().is_some_and(|f| !f.proposal.no_room.is_empty()) {
             watch.begin("finding out what would fit");
@@ -177,6 +180,10 @@ pub fn build_with(
             if is_done || !is_isolated {
                 break;
             }
+        }
+        if gets_ground {
+            let roles = Roles::of(&board);
+            add_ground_inside(&mut board, &roles)?;
         }
         if has_areas {
             ecad_isolation::free_areas(&mut board)?;

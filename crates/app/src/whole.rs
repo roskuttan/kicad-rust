@@ -431,6 +431,9 @@ impl App {
             "placing the parts" => {
                 ("Placing the parts", "Trying thousands of places for each of them.".to_owned())
             }
+            "trying a smaller board" => {
+                ("Making the board smaller", "As long as everything still gets connected.".to_owned())
+            }
             "laying tracks" => {
                 ("Laying the tracks", "The layout with the best tracks is taken.".to_owned())
             }
@@ -464,7 +467,7 @@ impl App {
     pub(crate) fn whole_stage(&self) -> Option<Stage> {
         Some(match self.whole.running.as_ref()?.watch.stage() {
             "" => Stage::Parts,
-            "placing the parts" => Stage::Placement,
+            "placing the parts" | "trying a smaller board" => Stage::Placement,
             "checking the board" => Stage::Check,
             _ => Stage::Tracks,
         })

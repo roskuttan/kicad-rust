@@ -23,6 +23,8 @@ pub struct Ready {
     pub rooms: Vec<String>,
     /// Nobody drew tracks on it.
     is_bare: bool,
+    /// Whether that and nobody drew any areas of copper, so all of them are ours.
+    pub gets_ground: bool,
 }
 
 /// Prepares a board. If `is_new`, all parts get a new place, so that the layers are open too unless
@@ -62,7 +64,8 @@ pub fn ready(
     if !gaps.is_empty() {
         gaps.try_on(&mut board);
     }
-    let mut ready = Ready { board, roles, layers, signals, rooms, is_bare };
+    let gets_ground = is_bare && board.zones.iter().all(|z| z.keepout.is_some());
+    let mut ready = Ready { board, roles, layers, signals, rooms, is_bare, gets_ground };
     // If there is an outline already, the parts are placed for the planes that there will be.
     let mut board = ready.board.clone();
     ready.add_ground(&mut board)?;
