@@ -114,7 +114,7 @@ impl App {
         let Some(doc) = &self.doc else { return };
         let targets = doc.targets_of(&[node]);
         // With what is wrong there.
-        let flaws = self.judgement().iter().flat_map(|j| &j.flaws).filter(|f| f.node == node);
+        let flaws = self.judgement().into_iter().flat_map(|j| &j.flaws).filter(|f| f.node == node);
         let marks = flaws.flat_map(|f| &f.because.marks).flat_map(|m| points(&m.shape));
         let area = doc.bounds_of(&targets).union(Rect::of(marks));
         self.leave_space();
