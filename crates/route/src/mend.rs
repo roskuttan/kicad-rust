@@ -102,7 +102,7 @@ const PLANE: u32 = 3;
 /// How much more it costs to go where a track of another net is, for each step.
 const OVER: u32 = 4;
 /// So many tracks are taken up at most for one that needs room.
-const MOST_TAKEN: u32 = 40;
+const MOST_TAKEN: u32 = 200;
 /// Steps in one direction.
 const SIDE: Nm = 320;
 /// What is there is looked up for squares with so many steps.

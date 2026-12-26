@@ -1300,6 +1300,34 @@ impl<'a> World<'a> {
         found
     }
 
+    /// The things of the same net with copper that touches something.
+    pub fn touching(&self, node: NodeId, item: &Item) -> Vec<ItemId> {
+        let near = item.layers.iter().fold(Rect::EMPTY, |r, l| r.union(item.shape_on(l).bounds()));
+        let mut found = Vec::new();
+        let own = self.node(node);
+        for (from, is_root) in [(node, node == ROOT), (ROOT, true)] {
+
+            self.node(from).index.visit(&near, item.layers, |id| {
+                let is_there = !is_root || self.owner(id) == Some(ROOT);
+                if id.is_hole() || !is_there || own.hidden.contains(&id) {
+                    return true;
+                }
+                let other = self.item(id);
+                let mut shared = item.layers.shared(other.layers).iter();
+                if other.net == item.net
+                    && !std::ptr::eq(other, item)
+                    && shared.any(|l| item.shape_on(l).touches(other.shape_on(l), 0))
+                {
+                    found.push(id);
+                }
+                true
+            });
+        }
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
     /// Marks where tracks of different width or more than two of them meet, so that nobody takes
     /// such a place for the corner of a line.
     pub fn mark_junctions(&mut self) {

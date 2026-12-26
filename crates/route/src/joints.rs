@@ -1,7 +1,7 @@
 //! What is joined to what: tracks, vias and pads that touch, and the poured copper they are on.
 
-use crate::item::{Item, Kinds, Net, Thing};
-use crate::world::{ItemId, NodeId, ROOT, Search, World};
+use crate::item::{Item, Kinds, Net};
+use crate::world::{ItemId, NodeId, ROOT, World};
 use ecad_geom::{Nm, Pt};
 use ecad_shape::Shape;
 use std::cell::RefCell;
@@ -124,7 +124,7 @@ impl Joints {
         let mut out = Cluster { items: from.to_vec(), pad: None, islands: Vec::new() };
         let mut seen: HashSet<ItemId> = from.iter().copied().collect();
         let (mut found, mut next) = (0, 0);
-        let touching = |_: &Thing, _: &Thing| Some(1);
+
         let mut new: Vec<Island> = copper.as_ref().map_or(Vec::new(), |c| c.0.to_vec());
         loop {
             new.retain(|i| !out.islands.contains(i));
@@ -157,24 +157,9 @@ impl Joints {
             if !goes_through_pads && item.kind == Kinds::SOLID && next > from.len() {
                 continue;
             }
-            let same = |other: ItemId, t: &Thing| {
-                t.net() == item.net && !other.is_hole() && is_joining(t.item) && !seen.contains(&other)
-            };
-            let search = Search {
-                other_nets_only: false,
-                override_exempt: true,
-                clearance: Some(&touching),
-                filter: Some(&same),
-                ..Search::default()
-            };
-            let hits = world.hits(node, &item.into(), &search);
-            let mut whole: Vec<ItemId> = hits.into_iter().map(|h| h.item.whole()).collect();
-            whole.retain(|&id| {
-                let other = world.item(id);
-                let mut shared = item.layers.shared(other.layers).iter();
-                shared.any(|l| item.shape_on(l).touches(other.shape_on(l), 0))
-            });
-            out.items.extend(whole.into_iter().filter(|&id| seen.insert(id)));
+            let joined = world.touching(node, item).into_iter();
+            let joined = joined.filter(|&id| is_joining(world.item(id)));
+            out.items.extend(joined.filter(|&id| seen.insert(id)));
         }
     }
 

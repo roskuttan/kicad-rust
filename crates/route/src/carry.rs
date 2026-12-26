@@ -564,9 +564,11 @@ impl Carry {
             }
         }
         self.open = self.join_lost(world, &mut shove, &mut mend, &unlaid);
+        self.audit(world, shove.current(), &mend, "join");
         if pushes {
             shove.tidy(world, &settings);
         }
+        self.audit(world, shove.current(), &mend, "all");
         let node = shove.current();
         // They were only held for the others.
         for id in rigid {
@@ -576,6 +578,25 @@ impl Carry {
         }
         self.last = Some(node);
         self.joints = mend.joints;
+    }
+
+    fn audit(&self, world: &World, node: NodeId, mend: &Mend, what: &str) {
+        if std::env::var_os("MEND").is_some() {
+            for (net, groups) in &self.groups {
+                for g in groups.iter().filter(|g| g.len() > 1) {
+                    let all = world.in_net(node, *net, Kinds::SOLID);
+                    let first = all.iter().find(|&&i| !i.is_hole() && g.contains(&world.item(i).uid)).copied();
+                    let Some(first) = first else { continue };
+                    let w = mend.joints.whole(world, node, *net, &[first], &[]);
+                    let n = w.items.iter().filter(|&&i| g.contains(&world.item(i).uid)).count();
+                    if std::env::var("NET").is_ok_and(|n| format!("{net:?}") == format!("Net({n})")) { println!("        GROUPS {groups:?} {:?}", all.iter().map(|&i| (world.item(i).uid, world.item(i).pos)).collect::<Vec<_>>()); }
+                    if n < g.len() { println!("        AFTER {what} {net:?} {n} of {}", g.len()); }
+                    if std::env::var("NET").is_ok_and(|n| format!("{net:?}") == format!("Net({n})")) {
+                        for &i in &w.items { let it = world.item(i); println!("        IN {:?} {:?} {:?} {:?}", it.kind, it.layers, it.pos, it.is_track().then(|| it.ends())); }
+                    }
+                }
+            }
+        }
     }
 
     /// Makes sure that all pads are joined as they were at the start, and joins what is not. Gives

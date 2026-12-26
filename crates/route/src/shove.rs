@@ -5,6 +5,7 @@
 //! board. When the line goes back, the branches that are no longer needed are thrown away and
 //! everything springs back.
 
+use crate::carry::taps;
 use crate::chain::Chain;
 use crate::cluster::Grouping;
 use crate::dir::{CornerMode, Dir};
@@ -1475,7 +1476,11 @@ impl Shove {
                 continue;
             }
             let line = world.line(self.current, *id);
-            if !world.has_locked(&line) {
+            // What is joined to its middle has to stay so.
+            let is_other = |id: ItemId| !line.links.contains(&id);
+            let ends = [line.chain.first(), line.chain.last()];
+            let taps = taps(world, self.current, &line, &is_other);
+            if !world.has_locked(&line) && taps.iter().all(|p| ends.contains(p)) {
                 lines.push(line);
             }
         }
