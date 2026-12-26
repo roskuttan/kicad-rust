@@ -614,14 +614,7 @@ impl App {
         let was_whole = self.sees_all();
         self.analyzer.open = !self.analyzer.open;
         if self.analyzer.open {
-            self.checks.open = false;
-            self.wanted.open = false;
-            if self.power.open {
-                self.power_up_or_not();
-            }
-            if self.live.open {
-                self.plug_in_or_not();
-            }
+            self.close_beside(Command::Analyzer);
         } else {
             self.analyzer.running = None;
         }

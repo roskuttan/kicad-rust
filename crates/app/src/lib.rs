@@ -4,6 +4,7 @@
 mod add_parts;
 mod advice;
 mod analyzer;
+mod noise;
 pub mod app;
 mod around;
 mod arrival;

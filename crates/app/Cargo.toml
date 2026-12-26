@@ -17,6 +17,7 @@ ecad-advice.workspace = true
 ecad-antenna.workspace = true
 ecad-channel.workspace = true
 ecad-vna.workspace = true
+ecad-noise.workspace = true
 ecad-wave.workspace = true
 ecad-bench.workspace = true
 ecad-blocks.workspace = true
