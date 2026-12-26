@@ -127,6 +127,17 @@ static LIMITS: Table<Limits> = LazyLock::new(|| {
     entries(include_str!("limits.txt")).filter_map(read).collect()
 });
 
+static SWITCHING: Table<f64> = LazyLock::new(|| {
+    let read =
+        |words: Vec<&'static str>| Some((words[0], words.get(1)?.parse::<f64>().ok()? * 1e3));
+    entries(include_str!("switching.txt")).filter_map(read).collect()
+});
+
+/// How often a regulator with a coil switches, in hertz.
+pub fn switches(name: &str) -> Option<f64> {
+    find(&SWITCHING, name)
+}
+
 /// The entry with the longest name that a word of the text starts with. Names of makers in front of
 /// the type, as in `SN74LVC1G14`, are looked behind as well.
 fn find<T: Copy>(table: &HashMap<&'static str, T>, text: &str) -> Option<T> {

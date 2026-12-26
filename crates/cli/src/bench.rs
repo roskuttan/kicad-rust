@@ -1,4 +1,4 @@
-use ecad_bench::{Bench, Grade, Mostly, Reached, Runs, Settings, State, Switched, Way, Work, amps, three};
+use ecad_bench::{Bench, Grade, Hum, Mostly, Quiet, Reached, Runs, Settings, State, Switched, Way, Work, amps, three};
 use ecad_board::{Board, Layer, NetId};
 use ecad_heat::Body;
 use ecad_intent::Intent;
@@ -126,6 +126,13 @@ fn volts(volts: f64) -> String {
     amps(volts).replace('A', "V")
 }
 
+fn hertz(hertz: f64) -> String {
+    match hertz {
+        h if h >= 0.9995e6 => format!("{} MHz", three(h / 1e6)),
+        h => format!("{} kHz", three(h / 1e3)),
+    }
+}
+
 /// Powers a board up and tells what happens.
 pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     let (variant, options) = crate::variants::taken(options)?;
@@ -228,6 +235,28 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
             }
         }
         Err(why) => println!("\nOver time: {why}"),
+    }
+
+    let noise = &runs.noise;
+    let is_loud = |s: &&Hum| {
+        let most = s.chips.first().map_or(0.0, Quiet::volts);
+        options.all || s.ripples.iter().map(|r| r.volts).fold(most, f64::max) > 0.002
+    };
+    let rows: Vec<Vec<String>> = noise.supplies.iter().filter(is_loud).map(|s| {
+        let of = |v: f64| format!("{} ({} %)", volts(v), three(100.0 * v / s.volts.abs()));
+        let chip = s.chips.first().map_or(String::new(), |c| {
+            format!("{} by steps of {} at {}, {} Ω at {}", of(c.volts()), amps(c.step),
+                roles.parts[c.part as usize].reference, three(c.worst.1), hertz(c.worst.0))
+        });
+        let ripple = s.ripples.iter().max_by(|a, b| a.volts.total_cmp(&b.volts)).map_or(String::new(), |r| {
+            let guess = if r.is_guess { "about " } else { "" };
+            format!("{} from {} at {guess}{}", of(r.volts), roles.parts[r.part as usize].reference, hertz(r.hertz))
+        });
+        vec![net(s.net).to_owned(), chip, ripple]
+    }).collect();
+    if !rows.is_empty() {
+        println!("\nNoise on the supplies, by the steps of chips and by regulators that switch");
+        table(&rows);
     }
 
     let is_shown = |w: &&Way| options.all || w.to.first().is_some_and(|r| r.volts.abs() >= 1e-3);

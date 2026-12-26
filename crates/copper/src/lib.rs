@@ -3,6 +3,7 @@
 mod loops;
 pub mod mesh;
 mod net;
+mod reduce;
 pub mod solve;
 
 pub use loops::{Grounds, Loops};

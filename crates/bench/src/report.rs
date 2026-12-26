@@ -2,7 +2,7 @@
 
 use crate::copper::Losses;
 use crate::state::State;
-use crate::{Bench, Copper, Grade, Note, Settings, Story, Work};
+use crate::{Bench, Copper, Grade, Noise, Note, Settings, Story, Work};
 use ecad_board::{Board, Layer, NetId};
 use ecad_heat::{Body, Map, Warmth};
 use ecad_intent::Intent;
@@ -29,6 +29,8 @@ pub struct Runs {
     pub warmth: Warmth,
     /// From being plugged in on, or why that can't be told.
     pub story: Result<Story, String>,
+    /// How quiet the supplies are while all chips take their most.
+    pub noise: Noise,
 }
 
 /// A part that makes heat.
@@ -65,7 +67,8 @@ impl Bench<'_> {
             self.warm(body, state, None);
         }
         let story = self.story(&normal, &most);
-        Ok(Runs { normal, most, charging, losses, warmth, story })
+        let noise = self.noise(&most);
+        Ok(Runs { normal, most, charging, losses, warmth, story, noise })
     }
 
     /// The parts that make heat, the warmest first.
@@ -170,6 +173,7 @@ pub struct Report {
     pub watts: f64,
     /// From being plugged in on, if that can be told.
     pub story: Option<Story>,
+    pub noise: Noise,
     /// Parts whose model is a guess, and those that have none.
     pub guessed: Vec<u32>,
     pub left_out: Vec<u32>,
@@ -226,6 +230,7 @@ impl Report {
             scale,
             watts: runs.warmth.watts,
             story: runs.story.ok(),
+            noise: runs.noise,
             guessed: of(Grade::Guess),
             left_out: of(Grade::Out),
             programs: bench.programs(),

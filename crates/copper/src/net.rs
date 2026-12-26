@@ -113,7 +113,7 @@ pub(crate) enum Fine {
 }
 
 /// Groups that grow together.
-pub(crate) struct Groups(Vec<u32>);
+struct Groups(Vec<u32>);
 
 impl Groups {
     pub fn new(count: usize) -> Groups {
@@ -385,7 +385,7 @@ impl<'a> Picture<'a> {
 
 /// Which nodes hang together, and the way to ground of each node: each piece of copper is held at
 /// one place, through which nothing flows in the end.
-pub(crate) fn held(count: u32, links: &[(u32, u32, f64)]) -> (Vec<u32>, Vec<f64>) {
+fn held(count: u32, links: &[(u32, u32, f64)]) -> (Vec<u32>, Vec<f64>) {
     let mut pieces = Groups::new(count as usize);
     let mut all = vec![0.0; count as usize];
     for &(a, b, value) in links.iter().filter(|l| l.0 != l.1) {

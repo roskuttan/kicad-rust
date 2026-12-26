@@ -7,8 +7,8 @@
 //! with coils in place of resistances, and the same solver finds out how.
 
 use crate::mesh::Mesh;
-use crate::net::{Fine, Joints, Layered, Picture, held};
-use crate::solve::{Solver, Web};
+use crate::net::{Fine, Joints, Layered, Picture};
+use crate::reduce::reduce;
 use ecad_board::{Layer, NetId};
 use ecad_geom::{MM, Nm, Pt, pt};
 use ecad_roles::PadRef;
@@ -22,8 +22,8 @@ const SIDE: Nm = 250_000;
 const PLANE: f64 = 3.0;
 /// The most that matters of how wide some copper is, in millimetres.
 const WIDEST: f64 = 12.0;
-/// The part of a current that may be left over.
-const GOOD: f64 = 1e-5;
+/// The least coil of the way into a part, in henries.
+const LEAST: f64 = 1e-11;
 /// Where no ground is above or below, it is about so far away, in millimetres.
 const FAR: f64 = 3.0;
 /// The way back to vias further away than this, in millimetres, is no better than what is near.
@@ -73,7 +73,14 @@ impl Grounds {
         ]
     }
 
-    fn has_plane(&self) -> bool {
+    /// How far the nearest plane is from a place on a layer, in millimetres.
+    pub fn height(&self, layer: Layer, at: Pt) -> f64 {
+        let Some(layer) = self.names.iter().position(|&l| l == layer) else { return FAR };
+        self.heights(layer, at).into_iter().flatten().reduce(f64::min).unwrap_or(FAR)
+    }
+
+    /// Whether some copper of ground is wide enough to be a way back for what is above it.
+    pub fn has_plane(&self) -> bool {
         self.layers.iter().flatten().any(|l| l.1.iter().any(|p| *p))
     }
 
@@ -201,62 +208,14 @@ impl Picture<'_> {
             let henries = grounds.hole(h.at, h.barrel).max(0.01) * 1e-9;
             links.push((h.nodes.0, h.nodes.1, 1.0 / henries));
         }
-        let (part, ground) = held(count, &links);
-        let solver = Solver::new(Web::new(count as usize, &links, ground));
-
-        // The nodes of each place, and the piece of copper that it is on.
-        let nodes: Vec<Vec<u32>> = places
-            .iter()
-            .map(|(own, _)| own.iter().filter_map(|r| pads.get(r).copied()).collect())
-            .collect();
-        let piece: Vec<Option<u32>> =
-            nodes.iter().map(|n: &Vec<u32>| n.first().map(|&n| part[n as usize])).collect();
-        let back: Vec<f64> = places.iter().map(|p| self.back(grounds, &p.1) * 1e-9).collect();
-        let size = places.len();
-        let mut growth = vec![0.0; size * size];
-        let mut pieces: Vec<u32> = piece.iter().flatten().copied().collect();
-        pieces.sort_unstable();
-        pieces.dedup();
-        for here in pieces {
-            let own: Vec<usize> = (0..size).filter(|&i| piece[i] == Some(here)).collect();
-            let Some((&first, others)) = own.split_first() else { continue };
-            let is_here = |&&n: &&u32| part[n as usize] == here;
-            let at: Vec<Vec<u32>> =
-                own.iter().map(|&i| nodes[i].iter().filter(is_here).copied().collect()).collect();
-            let mean = |volts: &[f64], i: usize| {
-                at[i].iter().map(|&n| volts[n as usize]).sum::<f64>() / at[i].len() as f64
-            };
-            // Of the loop from each of the others to the first one, and what they share.
-            let n = others.len();
-            let rows: Vec<Vec<f64>> = (1..own.len())
-                .into_par_iter()
-                .map(|i| {
-                    let mut amps = vec![0.0; count as usize];
-                    at[i].iter().for_each(|&n| amps[n as usize] += 1.0 / at[i].len() as f64);
-                    at[0].iter().for_each(|&n| amps[n as usize] -= 1.0 / at[0].len() as f64);
-                    let volts = solver.solve_until(vec![0.0; count as usize], &amps, GOOD);
-                    let zero = mean(&volts, 0);
-                    (1..own.len()).map(|j| mean(&volts, j) - zero).collect()
-                })
-                .collect();
-            let mut henries = vec![0.0; n * n];
-            for i in 0..n {
-                for j in 0..n {
-                    henries[i * n + j] = (rows[i][j] + rows[j][i]) / 2.0 + back[first];
-                }
-                henries[i * n + i] += back[others[i]] + 1e-12;
-            }
-            let inverse = inverse(henries, n);
-            for i in 0..n {
-                let sum: f64 = inverse[i * n..(i + 1) * n].iter().sum();
-                for j in 0..n {
-                    growth[others[i] * size + others[j]] = inverse[i * n + j];
-                }
-                growth[others[i] * size + first] = -sum;
-                growth[first * size + others[i]] = -sum;
-                growth[first * size + first] += sum;
-            }
+        // Each place is a node of its own, behind the way that its ground takes.
+        for ((own, low), place) in places.iter().zip(count..) {
+            let nodes: Vec<u32> = own.iter().filter_map(|r| pads.get(r).copied()).collect();
+            let henries = (self.back(grounds, low) * 1e-9).max(LEAST) * nodes.len() as f64;
+            links.extend(nodes.into_iter().map(|n| (n, place, 1.0 / henries)));
         }
+        let size = places.len();
+        let growth = reduce(count as usize + size, &links, count as usize);
         Some(Loops { count: size, growth, ratio: all.0 / all.1.max(1e-30) })
     }
 
@@ -300,58 +259,5 @@ impl Picture<'_> {
         };
         let shared: f64 = pads.iter().filter_map(one).map(|l| 1.0 / l.max(0.02)).sum();
         if shared > 0.0 { 1.0 / shared } else { 0.0 }
-    }
-}
-
-/// The inverse of a matrix that is the same along both sides of its diagonal, all of whose
-/// eigenvalues are above zero.
-fn inverse(mut m: Vec<f64>, n: usize) -> Vec<f64> {
-    // The lower half becomes the root, then its inverse.
-    for j in 0..n {
-        let (above, below) = m.split_at_mut((j + 1) * n);
-        let row = &mut above[j * n..];
-        let own = row[..j].iter().map(|v| v * v).sum::<f64>();
-        let root = (row[j] - own).max(1e-9 * row[j].abs()).sqrt();
-        row[j] = root;
-        let row = &*row;
-        below.par_chunks_mut(n).for_each(|other| {
-            let shared: f64 = other[..j].iter().zip(&row[..j]).map(|(a, b)| a * b).sum();
-            other[j] = (other[j] - shared) / root;
-        });
-    }
-    let root = &m;
-    // One column of the identity after the other.
-    let columns: Vec<Vec<f64>> = (0..n)
-        .into_par_iter()
-        .map(|c| {
-            let mut x = vec![0.0; n];
-            for i in c..n {
-                let done: f64 = (c..i).map(|k| root[i * n + k] * x[k]).sum();
-                x[i] = (f64::from(u8::from(i == c)) - done) / root[i * n + i];
-            }
-            for i in (0..n).rev() {
-                let done: f64 = (i + 1..n).map(|k| root[k * n + i] * x[k]).sum();
-                x[i] = (x[i] - done) / root[i * n + i];
-            }
-            x
-        })
-        .collect();
-    columns.concat()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn inverses() {
-        let m = vec![4.0, 1.0, 0.5, 1.0, 3.0, 0.2, 0.5, 0.2, 2.0];
-        let i = inverse(m.clone(), 3);
-        for a in 0..3 {
-            for b in 0..3 {
-                let sum: f64 = (0..3).map(|k| m[a * 3 + k] * i[k * 3 + b]).sum();
-                assert!((sum - f64::from(u8::from(a == b))).abs() < 1e-12);
-            }
-        }
     }
 }

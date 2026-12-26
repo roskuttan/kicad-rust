@@ -681,6 +681,7 @@ dependencies = [
  "ecad-roles",
  "ecad-rules",
  "ecad-schematic",
+ "ecad-signal",
  "ecad-sim",
  "ecad-spice",
  "rayon",
