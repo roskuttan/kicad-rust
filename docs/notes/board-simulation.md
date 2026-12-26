@@ -96,7 +96,7 @@ Known gaps over time: the soft start of most chips is a guess of 1 ms, as only `
 
 In the window of the running board: lights in 3D, probes on the pages of the schematic, copper coloured by its voltage, displays of seven segments.
 
-Known gaps of the running board: chips that no table knows ([chips-by-pins](chips-by-pins.md)) only take current; vacuum tubes and rotary encoders are left out; inputs have no diodes to their supply; coils of relays make no kick; a pin that blinks faster than some kHz can make it slower than real time.
+Known gaps of the running board: chips that no table knows ([chips-by-pins](chips-by-pins.md)) only take current; vacuum tubes and rotary encoders are left out; inputs have no diodes to their supply; coils of relays make no kick; a motor or another load that is switched at some kHz makes it slower than real time ([motors](motors.md)).
 
 Known gaps of noise: how fast and how much chips really switch; ground beside a track counts only if it is below or above; without a plane of ground the way back is a guess; switching speeds not in `switching.txt` are taken as 500 kHz; a quiet supply behind a load switch.
 

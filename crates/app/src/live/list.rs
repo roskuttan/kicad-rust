@@ -40,6 +40,7 @@ pub(super) enum List {
     Lights,
     Chips,
     Feels,
+    Motors,
 }
 
 pub(super) fn hertz(hertz: f64) -> String {
@@ -168,6 +169,7 @@ impl Live {
             self.clashes(ui, doc, at, &mut y);
             self.screens(ui, doc, at, &mut y);
             self.hands(ui, doc, at, &mut y);
+            self.motors(ui, doc, at, &mut y);
             self.feels(ui, doc, at, &mut y);
             self.workers(ui, doc, at, &mut y);
             self.scopes(ui, doc, at, &mut y);
