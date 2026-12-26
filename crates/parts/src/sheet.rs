@@ -97,45 +97,50 @@ fn folder_in(text: &str, home: &Path) -> Option<PathBuf> {
 pub struct Awaited {
     pub order: String,
     pub folder: PathBuf,
-    since: SystemTime,
-    /// The sizes of new files at the last look: one that still grows isn't complete.
-    sizes: HashMap<PathBuf, u64>,
+    /// The PDFs in the folder as they were at the last look.
+    seen: HashMap<PathBuf, Seen>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Seen {
+    size: u64,
+    changed: Option<SystemTime>,
+    /// It was there before, or was given already.
+    is_done: bool,
 }
 
 impl Awaited {
     pub fn new(order: &str, folder: PathBuf) -> Awaited {
-        let order = order.trim().to_owned();
-        Awaited { order, folder, since: SystemTime::now(), sizes: HashMap::new() }
+        let seen = pdfs(&folder).map(|(f, s)| (f, Seen { is_done: true, ..s })).collect();
+        Awaited { order: order.trim().to_owned(), folder, seen }
     }
 
-    /// The PDFs that have come since the last look. Each is given once.
+    /// The PDFs that have come since the last look. Each is given once, when it no longer grows.
     pub fn look(&mut self) -> Vec<PathBuf> {
-        let Ok(all) = std::fs::read_dir(&self.folder) else { return Vec::new() };
         let mut out = Vec::new();
-        for file in all.flatten().map(|f| f.path()) {
-            if !file.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
-                continue;
-            }
-            let Ok(about) = std::fs::metadata(&file) else { continue };
-            // Browsers can keep the time of the server, so the time it was made counts too.
-            let is_new =
-                [about.modified(), about.created()].into_iter().flatten().any(|t| t >= self.since);
-            if !is_new || about.len() == 0 {
-                continue;
-            }
-            let last = self.sizes.insert(file.clone(), about.len());
-            match last {
-                Some(u64::MAX) => drop(self.sizes.insert(file, u64::MAX)),
-                Some(size) if size == about.len() => {
-                    self.sizes.insert(file.clone(), u64::MAX);
-                    out.push(file);
-                }
-                _ => {}
+        for (file, now) in pdfs(&self.folder) {
+            let last = self.seen.get(&file).copied();
+            let is_same = last.is_some_and(|l| (l.size, l.changed) == (now.size, now.changed));
+            let was_done = is_same && last.is_some_and(|l| l.is_done);
+            let is_whole = is_same && now.size > 0;
+            self.seen.insert(file.clone(), Seen { is_done: is_whole, ..now });
+            if is_whole && !was_done {
+                out.push(file);
             }
         }
         out.sort();
         out
     }
+}
+
+fn pdfs(folder: &Path) -> impl Iterator<Item = (PathBuf, Seen)> {
+    let all = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|f| f.path());
+    let pdfs = all.filter(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")));
+    pdfs.filter_map(|file| {
+        let about = std::fs::metadata(&file).ok()?;
+        let seen = Seen { size: about.len(), changed: about.modified().ok(), is_done: false };
+        Some((file, seen))
+    })
 }
 
 #[cfg(test)]
@@ -174,9 +179,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("ecad-sheet-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("old.pdf"), "%PDF").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(30));
         let mut wait = Awaited::new("TPS54331DR", folder.clone());
-        std::thread::sleep(std::time::Duration::from_millis(30));
         std::fs::write(folder.join("tps54331.pdf"), "%PDF").unwrap();
         std::fs::write(folder.join("more.zip"), "PK").unwrap();
         assert!(wait.look().is_empty());
@@ -184,6 +187,10 @@ mod tests {
         assert!(wait.look().is_empty());
         assert_eq!(wait.look(), [folder.join("tps54331.pdf")]);
         assert!(wait.look().is_empty());
+        // Saved once more over the old one.
+        std::fs::write(folder.join("old.pdf"), "%PDF and new").unwrap();
+        assert!(wait.look().is_empty());
+        assert_eq!(wait.look(), [folder.join("old.pdf")]);
         std::fs::remove_dir_all(folder).unwrap();
     }
 }
