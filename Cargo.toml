@@ -42,6 +42,7 @@ ecad-connect = { path = "crates/connect" }
 ecad-congest = { path = "crates/congest" }
 ecad-autoroute = { path = "crates/autoroute" }
 ecad-spice = { path = "crates/spice" }
+ecad-stackup = { path = "crates/stackup" }
 ecad-finding = { path = "crates/finding" }
 ecad-drc = { path = "crates/drc" }
 ecad-legacy = { path = "crates/legacy" }

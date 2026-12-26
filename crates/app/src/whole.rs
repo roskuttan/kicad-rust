@@ -224,7 +224,7 @@ impl App {
                     wake();
                 }
             };
-            let wish = Wish { update: &options, anew, show: &picture };
+            let wish = Wish { update: &options, anew, layers: None, show: &picture };
             let built = build_with(&design, own, &libraries, wish, &compute, &watch);
             if send.send(built.map_err(|e| e.to_string())).is_ok() {
                 wake();

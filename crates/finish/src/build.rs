@@ -22,7 +22,7 @@ pub struct Built {
     pub update: Report,
     /// What is left to people. Nothing if the board can be made.
     pub doubts: Vec<Doubt>,
-    /// How many copper layers a new board got and why, if it is more than two.
+    /// How many copper layers a new board got and why.
     pub layers: Option<String>,
 }
 
@@ -32,6 +32,8 @@ pub struct Wish<'a> {
     pub update: &'a ecad_update::Options,
     /// Nobody placed the parts that are on the board yet, so all of them get a new place.
     pub anew: bool,
+    /// How many copper layers a new board gets. `None` takes the best, see [`crate::stacks`].
+    pub layers: Option<usize>,
     /// Gets to see the board now and then on its way. May be called by several threads at once.
     pub show: &'a (dyn Fn(&Board) + Sync),
 }
@@ -46,7 +48,7 @@ pub fn build(
     compute: &Compute,
     watch: &Watch,
 ) -> Result<Built, EditError> {
-    let wish = Wish { update: &ecad_update::Options::default(), anew: false, show: &|_| {} };
+    let wish = Wish { update: &ecad_update::Options::default(), anew: false, layers: None, show: &|_| {} };
     build_with(design, board, libraries, wish, compute, watch)
 }
 
@@ -74,7 +76,7 @@ pub fn build_with(
     if !new.is_empty() {
         (wish.show)(&board);
         let only = (!there.is_empty()).then_some(new);
-        let ready = ready(board, &Drawn::of(design), there.is_empty())?;
+        let ready = ready(board, &Drawn::of(design), there.is_empty(), wish.layers)?;
         let with_ground = |b: &mut Board| {
             ready.add_ground(b)?;
             (wish.show)(b);

@@ -47,6 +47,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `mcu` | Processors that run their real program cycle by cycle: the ATmega328P and its smaller relatives, and the STM32F103 |
 | `advice` | Tips about signals, power and noise, for a board and for a track that is being drawn, and the right widths |
 | `intent` | What each net carries, and what that asks of its tracks: impedance, speed, current |
+| `stackup` | Which copper layers a board needs, why, what each is for, and how makers build them |
 | `signal` | Impedance, delay, crosstalk, current and voltage drop of copper, with a field solver |
 | `import` | What designs of other programs become: one model, one writer and a report of what differs, for all formats |
 | `altium` | Reads designs of Altium Designer: boards, schematics and whole projects |
@@ -70,6 +71,7 @@ cargo run --release -p ecad-cli -- simulate project.kicad_sch --run ".tran 1u 10
 cargo run --release -p ecad-cli -- simulate board.kicad_pcb --picture warm.png
 cargo run --release -p ecad-cli -- simulate board.kicad_pcb --table supplies.csv   # when it is plugged in
 cargo run --release -p ecad-cli -- live board.kicad_pcb press SW1 wait 0.1   # what it does on the table
+cargo run --release -p ecad-cli -- layers project.kicad_sch   # which layers its board needs, and why
 cargo run --release -p ecad-cli -- roles board.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb -o placed.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb --route -o routed.kicad_pcb
