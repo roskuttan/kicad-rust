@@ -3,7 +3,6 @@
 use crate::cell::LEAST;
 use crate::element::{Curve, Does, End};
 use crate::heat::resistor_watts;
-use crate::known;
 use crate::{Bench, Grade, Losses, Mostly, Noise, Quiet, Reached, State, Story, Work, amps, three};
 use ecad_board::{Layer, NetId};
 use ecad_heat::{Body, Warmth};
@@ -75,7 +74,7 @@ impl Bench<'_> {
                 _ => false,
             };
             if takes && out.iter().all(|&(part, _)| part != e.part) {
-                out.push((e.part, known::limits(&view.names(e.part)).volts));
+                out.push((e.part, view.limits(e.part).volts));
             }
         }
         out
@@ -389,7 +388,7 @@ impl Bench<'_> {
                 match e.does {
                     Does::Linear { .. } | Does::Switching { .. } => {
                         let input = e.ends[0].net(&view).map_or(0.0, |n| state.volts[n.0 as usize]);
-                        let limit = known::limits(&view.names(e.part)).volts;
+                        let limit = view.limits(e.part).volts;
                         if let Some(limit) = limit.filter(|l| input.abs() > 1.02 * l) {
                             let text = format!(
                                 "{} gets {} V, and is made for {} V at most",
@@ -399,7 +398,36 @@ impl Bench<'_> {
                             );
                             add(Some(e.part), None, text);
                         }
-                        let rating = ecad_intent::regulator_amps(view.footprint(e.part));
+                        let works = view.works(e.part);
+                        if let Some(from) = works.input.map(|i| i.up).filter(|v| input.abs() < *v) {
+                            let text = format!(
+                                "{} gets {} V, and only starts from {} V on",
+                                view.name(e.part),
+                                three(input),
+                                three(from)
+                            );
+                            add(Some(e.part), None, text);
+                        }
+                        // What a chip turns on is up to its program.
+                        let is_told = |n: &NetId| {
+                            let others = view.on(*n).iter().filter(|r| r.part != e.part);
+                            others.clone().count() > 0
+                                && others.clone().all(|r| view.part_kind(r.part) != Kind::Chip)
+                        };
+                        if let (Some(on), [net]) = (works.enable, &self.enables(e)[..])
+                            && let volts = state.volts[net.0 as usize]
+                            && volts < on.up
+                            && is_told(net)
+                        {
+                            let text = format!(
+                                "{} stays off, as its enable pin gets {} V and needs {} V",
+                                view.name(e.part),
+                                three(volts),
+                                three(on.up)
+                            );
+                            add(Some(e.part), Some(*net), text);
+                        }
+                        let rating = view.rating(e.part);
                         if let Some(rating) = rating.filter(|&r| second > r) {
                             let text = format!(
                                 "{} has to give {}, and it can give {}",

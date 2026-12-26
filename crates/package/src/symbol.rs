@@ -336,9 +336,12 @@ impl<'p> Plan<'p> {
             "(rectangle (start -{x} {top}) (end {x} {low}) (stroke (width 0.254) (type default)) \
              (fill (type background)))"
         );
-        for &(pin, x, y, angle, is_hidden) in &self.pins {
-            // Only one of several pins at the same place takes part in electrical checks.
-            let is_same = is_hidden && pin.kind != Kind::NoConnect;
+        for (i, &(pin, x, y, angle, is_hidden)) in self.pins.iter().enumerate() {
+            // Only one of several pins at the same place takes part in electrical checks, and only
+            // one of several outputs with one name: outside they are joined, which is no short.
+            let is_out = matches!(pin.kind, Kind::Output | Kind::PowerOut);
+            let is_again = is_out && self.pins[..i].iter().any(|p| p.0.name == pin.name);
+            let is_same = is_again || is_hidden && pin.kind != Kind::NoConnect;
             let kind = if is_same { Kind::Passive } else { pin.kind };
             let (x, y, length) = (mm(x), mm(y), mm(self.length));
             let _ =

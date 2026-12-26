@@ -12,7 +12,8 @@ pub enum Sure {
     Both,
     OnlyTable,
     OnlyDrawing,
-    /// The drawing has its number, and a table without numbers has its name.
+    /// The drawing has its number, and a table without numbers has its name. Or another drawing shows
+    /// the same.
     Named,
     /// They differ. The drawing was taken; this is what the table says.
     Differ(String),
@@ -84,12 +85,15 @@ fn told(about: &str) -> Option<Kind> {
     let (into, out) = (first.find("INPUT"), first.find("OUTPUT"));
     Some(match (into, out) {
         _ if has(&["NO CONNECT", "NOT CONNECTED"]) => Kind::NoConnect,
+        // `3-State Output: Enable Input`
+        _ if has(&["ENABLE INPUT", "OUTPUT ENABLE", "OUTPUT: ENABLE"]) => Kind::Input,
         _ if has(&["INPUT/OUTPUT", "BIDIRECTIONAL", "BI-DIRECTIONAL", "I/O"]) => Kind::Both,
         _ if has(&["OPEN DRAIN", "OPEN-DRAIN", "OPEN COLLECTOR"]) => Kind::OpenCollector,
         _ if has(&["GROUND"]) && is_short => Kind::PowerIn,
         _ if has(&["SUPPLY"]) && is_short && out.is_none() => Kind::PowerIn,
         (Some(i), Some(o)) if i < o => Kind::Input,
         (Some(_), None) => Kind::Input,
+        (_, Some(_)) if has(&["3-STATE", "TRI-STATE", "THREE-STATE"]) => Kind::TriState,
         (_, Some(_)) => Kind::Output,
         _ => return None,
     })
@@ -114,12 +118,18 @@ fn split(name: &str) -> (String, Vec<String>) {
     (name, Vec::new())
 }
 
+/// `~{CS}`, `/CS` and `CS#` without what says that they are active when low.
+fn bare(name: &str) -> &str {
+    let inside = name.strip_prefix("~{").and_then(|t| t.strip_suffix('}'));
+    inside.unwrap_or(name).trim_start_matches('/').trim_end_matches('#')
+}
+
 /// Whether two names are the same pin. Tables and drawings both leave out some of many uses.
 fn is_same(row: &RawPin, drawn: &str) -> bool {
     let (name, whole) = (drawn, plain(drawn));
     // One row for `VDDVx`, or for `GPx`.
-    let any = row.name.strip_suffix('x').filter(|s| s.len() > 1 && !s.contains('/'));
-    if let Some(rest) = any.and_then(|s| drawn.strip_prefix(s))
+    let any = bare(&row.name).strip_suffix('x').filter(|s| !s.is_empty() && !s.contains('/'));
+    if let Some(rest) = any.and_then(|s| bare(drawn).strip_prefix(s))
         && (1..=3).contains(&rest.len())
         && rest.bytes().all(|b| b.is_ascii_digit())
     {
@@ -188,8 +198,9 @@ fn by_name(told: &[Told], number: &str, drawn: &str) -> (Pin, Sure) {
     let mine = plain(drawn);
     let all = || told.iter().flat_map(|t| t.names.iter().map(move |n| (t, n)));
     let found = all().find(|(_, n)| plain(n) == mine && !mine.is_empty());
-    let found =
-        found.or_else(|| all().find(|(t, n)| plain(n).len() > 1 && is_same(&row(t, n), drawn)));
+    let found = found.or_else(|| {
+        all().find(|(t, n)| (plain(n).len() > 1 || n.ends_with('x')) && is_same(&row(t, n), drawn))
+    });
     match found {
         // The drawing tells `INA+` from `INA-`, which look alike without their signs.
         Some((t, _)) => (from_row(number, &row(t, &clean(drawn))), Sure::Named),
@@ -214,7 +225,9 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
                 Some(row) if drawn.is_empty() => (from_row(number, row), Sure::OnlyTable),
                 Some(row) if is_same(row, drawn) => {
                     let mut pin = from_row(number, row);
-                    if pin.name.ends_with('x') {
+                    // Lines above names are easier lost than made up.
+                    let has_line = plain(drawn) == plain(&row.name) && !row.name.contains("~{");
+                    if pin.name.ends_with('x') || has_line && drawn.contains("~{") {
                         pin.name = clean(drawn);
                     }
                     (pin, Sure::Both)
@@ -278,15 +291,242 @@ fn names_of(p: &Part) -> Vec<String> {
 
 /// Reads all parts of a data sheet.
 pub fn read(pages: &[crate::Page]) -> Vec<Part> {
-    let (lists, told) = crate::pins::read(pages);
-    let drawings: Vec<Pinout> =
+    let (lists, mut told) = crate::pins::read(pages);
+    told.extend(crate::pins::identified(pages));
+    let mut drawings: Vec<Pinout> =
         pages.iter().enumerate().flat_map(|(i, p)| crate::pinout::all(p, i + 1)).collect();
+    for (_, name) in drawings.iter_mut().flat_map(|d| &mut d.pins) {
+        // Small letters leave room: `1 A 1`.
+        let pieces: Vec<&str> = name.split(' ').collect();
+        if pieces.len() > 1 && name.len() < 8 && pieces.iter().all(|p| p.len() < 3) {
+            *name = pieces.concat();
+        }
+    }
     let mut out = parts(&lists, &told, &drawings);
+    let truth = crate::truth::read(pages);
+    out.iter_mut().for_each(|p| confirm(p, &truth, pages, &drawings));
+    out.iter_mut().for_each(ports);
+    for (pin, _) in out.iter_mut().flat_map(|p| &mut p.pins) {
+        pin.name = tidy(&pin.name);
+        for name in &mut pin.alternates {
+            *name = tidy(name);
+        }
+        if let Some(name) = without_words(&pin.name) {
+            pin.name = name.to_owned();
+        }
+    }
+    out.iter_mut().for_each(kinds);
     let text = metal_text(pages);
     for part in &mut out {
         connect_metal(part, &text);
     }
     out
+}
+
+/// `Strobe 1G` and `Select Input A` are the pins 1G and A.
+fn without_words(name: &str) -> Option<&str> {
+    let (words, last) = name.rsplit_once(' ')?;
+    let is_word = |w: &str| w.len() > 3 && w.chars().all(|c| c.is_ascii_alphabetic());
+    let is_name = last.len() < 7
+        && last.chars().any(|c| c.is_ascii_uppercase())
+        && !last.chars().any(|c| c.is_ascii_lowercase());
+    (words.split(' ').all(is_word) && is_name).then_some(last)
+}
+
+/// The name as it is written elsewhere: cells of tables break names anywhere, and a line over a
+/// name has many forms.
+fn tidy(name: &str) -> String {
+    let mut name = name.trim().to_owned();
+    // A line drawn with letters.
+    if let Some((line, rest)) = name.split_once(' ')
+        && line.len() > 2
+        && line.bytes().all(|b| b == b'_')
+    {
+        name = format!("~{{{rest}}}");
+    }
+    name = name.replace("~{/", "/~{").replace(" /", "/").replace("/ ", "/");
+    // `VCC_DCD C`
+    let is_code = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || "_/".contains(c);
+    if name.contains('_') && name.chars().all(|c| c == ' ' || is_code(c)) {
+        name.retain(|c| c != ' ');
+    }
+    // `COM7/S EG3`, but not `E/A OUT`.
+    if let Some((first, rest)) = name.split_once('/')
+        && first.len() > 2
+        && rest.chars().nth(1) == Some(' ')
+    {
+        name = format!("{first}/{}", rest.replacen(' ', "", 1));
+    }
+    // `/CS` and `R-/W`
+    if name.matches('/').count() == 1
+        && let Some((first, rest)) = name.split_once('/')
+        && (first.is_empty() || first.ends_with('-'))
+        && rest.starts_with(|c: char| c.is_alphabetic())
+        && rest.chars().all(char::is_alphanumeric)
+    {
+        name = format!("{first}~{{{rest}}}");
+    }
+    // The line ends a little early: `~{RESE}T`.
+    if let Some(at) = name.find('}')
+        && let Some(from) = name.find("~{")
+        && at > from + 4
+        && name[at + 1..].starts_with(|c: char| c.is_ascii_uppercase())
+        && !name[at + 2..].starts_with(|c: char| c.is_alphanumeric())
+    {
+        name.remove(at);
+        name.insert(at + 1, '}');
+    }
+    name
+}
+
+/// What the name or the words about a pin say wrongly for a schematic.
+fn kinds(part: &mut Part) {
+    let names: Vec<String> = part.pins.iter().map(|p| plain(&p.0.name)).collect();
+    let count = |start: &str, is_whole: bool| {
+        names.iter().filter(|n| if is_whole { *n == start } else { n.starts_with(start) }).count()
+    };
+    let is_numbered = |n: &str, start: &str| {
+        n.strip_prefix(start)
+            .is_some_and(|r| r.len() < 3 && r.bytes().all(|b| b.is_ascii_alphanumeric()))
+    };
+    // `NC` beside `COM` is the contact of a switch that is closed at rest, not an unused pin.
+    let is_switch = count("COM", false) > 0 && (count("NO", false) > 0 || count("NC", false) > 0);
+    let is_single = count("COM", true) == 1 && count("NO", true) == 1 && count("NC", true) == 1;
+    for ((pin, _), name) in part.pins.iter_mut().zip(&names) {
+        let is_contact = is_switch
+            && !pin.name.contains('.')
+            && ["COM", "NO", "NC"]
+                .iter()
+                .any(|s| is_numbered(name, s) && (name != "NC" || is_single));
+        // The end of a coil is driven by the part, or by transistors beside it.
+        let is_coil = ["PHASE", "LX", "SW"].iter().any(|s| is_numbered(name, s))
+            && matches!(pin.kind, Kind::Input | Kind::Output);
+        let first = pin.description.trim_start().to_lowercase();
+        let is_channel = ["source", "drain"].iter().any(|w| first.starts_with(w))
+            && !matches!(pin.kind, Kind::PowerIn | Kind::PowerOut);
+        let is_supply = ["VO", "OUT", "LDO"].iter().any(|s| name.starts_with(s))
+            && ["regulat", "output voltage", "power output", "ldo output"]
+                .iter()
+                .any(|w| first.contains(w));
+        if is_supply && pin.kind == Kind::Output {
+            pin.kind = Kind::PowerOut;
+        }
+        // `C4` of a guess can be anything.
+        let letters = name.chars().filter(|c| c.is_alphabetic()).count();
+        let is_guess = !pin.is_kind_given
+            && letters < 2
+            && name
+                .starts_with(|c: char| c.is_alphabetic() && !"qy".contains(c.to_ascii_lowercase()))
+            && matches!(pin.kind, Kind::Input | Kind::Output | Kind::TriState);
+        if is_contact || is_coil || is_channel || is_guess {
+            pin.kind = Kind::Passive;
+            pin.side = None;
+        }
+    }
+}
+
+/// The ports of controllers, `P05` and `PA3`, go both ways where the sheet says nothing else.
+fn ports(part: &mut Part) {
+    let is_port = |name: &str| {
+        let Some(rest) = name.split('/').next().and_then(|n| n.strip_prefix('P')) else {
+            return false;
+        };
+        let digits = rest.trim_start_matches(|c: char| c.is_ascii_uppercase());
+        (2..5).contains(&rest.len())
+            && rest.len() - digits.len() < 2
+            && !digits.is_empty()
+            && digits.bytes().all(|b| b.is_ascii_digit() || b == b'_')
+    };
+    if part.pins.iter().filter(|p| is_port(&p.0.name)).count() < 10 {
+        return;
+    }
+    // `D10 / P1_2` has the port last.
+    for (pin, _) in &mut part.pins {
+        let mut all: Vec<String> = pin.name.split('/').map(|n| n.trim().to_owned()).collect();
+        if let Some(at) = all.iter().position(|n| is_port(n)).filter(|_| all.len() > 1) {
+            pin.name = all.remove(at);
+            all.retain(|n| !n.is_empty());
+            pin.alternates.splice(0..0, all);
+        }
+        // One line can go over several names.
+        let one = |n: &String| match n.strip_prefix("~{").and_then(|t| t.strip_suffix('}')) {
+            Some(t) if t.contains([' ', '/']) => {
+                t.split([' ', '/']).filter(|t| !t.is_empty()).map(|t| format!("~{{{t}}}")).collect()
+            }
+            _ => vec![n.clone()],
+        };
+        pin.alternates = pin.alternates.iter().flat_map(one).collect();
+    }
+    // What was read can be the kind of one of its uses: `Timer output`. The usual kind of `P40` in
+    // other libraries is that of other parts.
+    let is_open = |p: &Pin| p.kind == Kind::Passive || !p.is_kind_given || !p.alternates.is_empty();
+    for (pin, _) in part.pins.iter_mut().filter(|p| is_open(&p.0)) {
+        if is_port(&pin.name) {
+            pin.kind = Kind::Both;
+            pin.side = None;
+        }
+    }
+}
+
+/// Logic parts often have no list of pins. The table of functions names them once more, and the
+/// supply has to be on another page too.
+fn confirm(part: &mut Part, truth: &[Told], pages: &[crate::Page], drawings: &[Pinout]) {
+    let is_elsewhere = |name: &str| {
+        let others = pages.iter().enumerate().filter(|(i, _)| !part.pages.contains(&(i + 1)));
+        others.flat_map(|(_, p)| &p.words).any(|w| w.text.eq_ignore_ascii_case(name))
+    };
+    // Another drawing of the part, for another package, a part with the same pins, or in a circuit.
+    let mine: Vec<(String, String)> =
+        part.pins.iter().map(|(p, _)| (p.number.clone(), plain(&p.name))).collect();
+    let same = |d: &&Pinout| -> usize {
+        let is_mine = |(n, name): &&(String, String)| {
+            !name.is_empty() && mine.iter().any(|(m, own)| m == n && *own == plain(name))
+        };
+        d.pins.iter().filter(is_mine).count()
+    };
+    let count = mine.iter().filter(|p| p.0 != "EP").count();
+    let alike: Vec<&Pinout> =
+        drawings.iter().filter(|d| d.pins.len() == count && same(d) * 2 > count).collect();
+    let is_again = |number: &str, name: &str| {
+        let mut at: Vec<(usize, kurbo::Point)> = Vec::new();
+        for d in &alike {
+            let has = d.pins.iter().any(|(n, m)| n == number && plain(m) == plain(name));
+            let is_new = !at.iter().any(|(p, a)| *p == d.page && (*a - d.at).hypot() < 20.0);
+            if has && is_new {
+                at.push((d.page, d.at));
+            }
+        }
+        !name.is_empty() && at.len() > 1
+    };
+    // Logic parts have their supply at the last pin and the ground at the last of the first side.
+    let is_two = part.sides.is_some_and(|s| s[1] == 0);
+    let is_usual = |number: &str, name: &str| {
+        let name = name.to_uppercase();
+        is_two
+            && (number == count.to_string() && ["VCC", "VDD"].contains(&name.as_str())
+                || number == (count / 2).to_string() && ["GND", "VSS"].contains(&name.as_str()))
+    };
+    for (pin, sure) in part.pins.iter_mut().filter(|p| p.1 == Sure::OnlyDrawing) {
+        if let Some(t) = crate::truth::find(truth, &pin.name) {
+            *sure = Sure::Named;
+            let known = Kind::read(&t.kind).or_else(|| told(&t.about));
+            if pin.description.is_empty() {
+                pin.description.clone_from(&t.about);
+            }
+            // The name alone is only a guess: `A2` can be an address or an output.
+            if known.is_some() && !matches!(pin.kind, Kind::PowerIn | Kind::NoConnect) {
+                let about = std::mem::take(&mut pin.description);
+                *pin = Pin::with_kind(&pin.number, &pin.name, known);
+                pin.description = about;
+            }
+        } else if pin.kind == Kind::PowerIn
+            && (is_elsewhere(&pin.name) || is_usual(&pin.number, &pin.name))
+        {
+            *sure = Sure::Named;
+        } else if is_again(&pin.number, &pin.name) {
+            *sure = Sure::Named;
+        }
+    }
 }
 
 /// What the sheet says about where the metal area below the part goes.
@@ -296,7 +536,8 @@ fn metal_text(pages: &[crate::Page]) -> Vec<String> {
         let lines = crate::outline::lines(page);
         for (i, (_, line)) in lines.iter().enumerate() {
             let low = line.to_lowercase();
-            let is_metal = ["exposed", "thermal pad", "die pad", "epad", "heat sink"].iter();
+            let is_metal =
+                ["exposed", "thermal pad", "metal pad", "die pad", "epad", "heat sink"].iter();
             if is_metal.clone().any(|w| low.contains(w)) {
                 // A sentence goes on in the next lines.
                 let more = lines[i..].iter().take(3).map(|l| l.1.as_str());
@@ -309,6 +550,11 @@ fn metal_text(pages: &[crate::Page]) -> Vec<String> {
 
 /// Gives the metal area the name of the pin that it has to be connected to.
 fn connect_metal(part: &mut Part, text: &[String]) {
+    for (pin, _) in part.pins.iter_mut().filter(|p| p.0.number == "EP") {
+        if !pin.name.contains(char::is_alphanumeric) {
+            pin.name = "EP".to_owned();
+        }
+    }
     let names: Vec<String> = part.pins.iter().map(|p| p.0.name.clone()).collect();
     let find = |t: &String| {
         let words: Vec<&str> = t.split_whitespace().collect();
@@ -319,9 +565,36 @@ fn connect_metal(part: &mut Part, text: &[String]) {
         let to = at + words[at..].iter().take(12).position(|w| *w == "to")?;
         let near =
             words[to + 1..].iter().take(6).map(|w| w.trim_matches(['.', ',', '(', ')', ';']));
-        let mut near = near.map(|w| if w.eq_ignore_ascii_case("ground") { "GND" } else { w });
-        near.find_map(|w| names.iter().find(|n| !w.is_empty() && plain(n) == plain(w)).cloned())
+        // `Ground` is the only pin that is one, where none has the name `GND`.
+        let mut ground = names.iter().filter(|n| {
+            let n = n.to_uppercase();
+            n.ends_with("GND") || n.ends_with("VSS") || n == "V-"
+        });
+        let only = ground.next().filter(|a| ground.all(|b| b == *a));
+        let ground = only.map_or("GND", |n| n.as_str());
+        let mut near = near.map(|w| if w.eq_ignore_ascii_case("ground") { ground } else { w });
+        near.find_map(|w| {
+            // `SGND` can be one of the names in `PGND/SGND`.
+            let is_it = |n: &&String| !w.is_empty() && plain(n) == plain(w);
+            let has_it = |n: &&String| w.len() > 2 && n.split('/').any(|n| plain(n) == plain(w));
+            names.iter().find(is_it).or_else(|| names.iter().find(has_it)).cloned()
+        })
     };
+    let is_loose = |t: &String| {
+        let low = t.to_lowercase();
+        let from = ["pad", "slug", "paddle"].iter().filter_map(|w| low.find(w)).min();
+        from.is_some_and(|at| {
+            let near: String = low[at..].chars().take(100).collect();
+            ["not electrically connected", "not internally connected"]
+                .iter()
+                .any(|w| near.contains(w))
+        })
+    };
+    if text.iter().any(is_loose) {
+        // Nothing inside: it only has to be soldered.
+        part.metal = Some("EP".to_owned());
+        return;
+    }
     let Some(name) = text.iter().find_map(find) else { return };
     let same = part.pins.iter().find(|p| p.0.name == name && p.0.number != "EP");
     let kind = same.map(|p| p.0.kind);

@@ -1,8 +1,9 @@
 //! The libraries that are part of the program.
 
-use ecad_library::pack::{PackedLibrary, built_in};
+use ecad_library::pack::{PackedLibrary, built_in, of_kicad};
 use ecad_library::search::{Query, Searchable};
 use ecad_library::{Libraries, LibraryError, Places, Scope};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 fn libraries() -> Libraries {
@@ -220,4 +221,37 @@ fn footprints_are_found_the_way_people_type() {
             ("micro sd", "Connector_Card:microSD"),
         ],
     );
+}
+
+/// Our own parts have to be whole: a footprint that exists, a pad for each pin and a pin for each
+/// pad, and a courtyard.
+#[test]
+fn parts_from_data_sheets_fit_together() {
+    let all = built_in();
+    let theirs = of_kicad();
+    let own = &all.symbols[theirs.symbols.len()..];
+    let packages = &all.footprints[theirs.footprints.len()..];
+    assert!(own.iter().map(|l| l.parts.len()).sum::<usize>() > 1_000);
+    // Numbers of the pins or pads, each once.
+    let numbers = |text: &str, head: &str, key: &str| -> BTreeSet<String> {
+        let one = |p: &str| {
+            let at = p.find(key)? + key.len();
+            Some(p[at..].split('"').next()?.to_owned())
+        };
+        text.split(head).skip(1).filter_map(one).filter(|n| !n.is_empty()).collect()
+    };
+    let mut pads = HashMap::new();
+    for library in packages {
+        for (part, text) in library.parts.iter().zip(all.texts(library).unwrap()) {
+            assert!(text.contains("F.CrtYd"), "{} has no courtyard", part.name);
+            pads.insert(format!("{}:{}", library.name, part.name), numbers(&text, "(pad ", "\""));
+        }
+    }
+    for library in own {
+        for (part, text) in library.parts.iter().zip(all.texts(library).unwrap()) {
+            let pins = numbers(&text, "(pin ", "(number \"");
+            let pads = pads.get(&part.info.footprint).unwrap_or_else(|| panic!("{}", part.name));
+            assert_eq!(pins, *pads, "{} in {}", part.name, part.info.footprint);
+        }
+    }
 }

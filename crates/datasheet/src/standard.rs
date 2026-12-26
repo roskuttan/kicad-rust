@@ -1,6 +1,7 @@
 //! The sizes of packages that a standard fixes (JEDEC). Many data sheets only name the package.
 
 use crate::outline::Outline;
+use crate::sold::Sold;
 use ecad_package::{Form, Size};
 use std::collections::BTreeMap;
 
@@ -25,7 +26,22 @@ struct Standard {
 
 const TWO: Form = Form::TwoSides;
 
-const ALL: [Standard; 13] = [
+const ALL: [Standard; 14] = [
+    Standard {
+        name: "MO-194",
+        families: &["TVSOP"],
+        form: TWO,
+        body: [4.3, 4.5],
+        span: [6.2, 6.6],
+        pitch: 0.4,
+        width: [0.13, 0.23],
+        lead: [0.45, 0.75],
+        thick: [0.09, 0.2],
+        gap: [0.05, 0.15],
+        height: 1.2,
+        lengths: &[(14, 3.6), (16, 3.6), (20, 5.0), (24, 5.0), (48, 9.7), (56, 11.3)],
+        off: 0.1,
+    },
     Standard {
         name: "MS-012",
         families: &["SOIC", "SOP"],
@@ -231,9 +247,95 @@ pub fn find(family: &str, pins: u32) -> Option<Outline> {
     // 16 pins come in a narrow and in a wide SOIC.
     let (s, None) = (all.next()?, all.next()) else { return None };
     let (_, long) = s.lengths.iter().find(|(n, _)| *n == pins)?;
+    let mut out = with(s, family, pins, *long);
+    out.doubts.push(format!(
+        "the sheet has no sizes, so those of the standard JEDEC {} were taken",
+        s.name
+    ));
+    Some(out)
+}
+
+/// The package that a maker's list describes: the body and the pitch are from there, and what the
+/// list leaves out is from the standard with that body.
+pub fn sized(sold: &Sold) -> Option<Outline> {
+    let (family, form) = crate::outline::family(&sold.kind)?;
+    let (long, wide, pins) = (sold.length, sold.width, sold.pins);
+    if !(long > 0.0 && wide > 0.0 && sold.pitch > 0.0 && pins > 2) {
+        return None;
+    }
+    if form == Form::FourSides {
+        return flat(family, sold);
+    }
+    let near = |a: f64, b: f64, room: f64| (a - b).abs() < room;
+    // A short part can be wider than it is long.
+    let fits = |s: &&Standard| {
+        let body = (s.body[0] + s.body[1]) / 2.0;
+        let usual = s.lengths.iter().find(|l| l.0 == pins);
+        let is_body = |across: f64, along: f64| {
+            near(across, body, 0.16) && usual.is_none_or(|l| near(along, l.1, s.off + 0.35))
+        };
+        s.form == form
+            && near(sold.pitch, s.pitch, 0.04)
+            && (is_body(wide, long) || is_body(long, wide))
+    };
+    let mut all = ALL.iter().filter(fits);
+    let (s, None) = (all.next()?, all.next()) else { return None };
+    let along = if near(wide, (s.body[0] + s.body[1]) / 2.0, 0.16) { long } else { wide };
+    let row = f64::from(pins.div_ceil(2) - 1) * s.pitch;
+    (pins % 2 == 0 && row < along && along - row < 3.5 * s.pitch + 1.0)
+        .then(|| with(s, family, pins, along))
+}
+
+/// A flat package with leads at four sides, by JEDEC MS-026.
+fn flat(family: &str, sold: &Sold) -> Option<Outline> {
+    let width = match (sold.pitch * 100.0).round() as u32 {
+        40 => [0.13, 0.23],
+        50 => [0.17, 0.27],
+        65 => [0.22, 0.38],
+        80 => [0.30, 0.45],
+        100 => [0.35, 0.50],
+        _ => return None,
+    };
+    // Thicker ones are older and have longer leads.
+    if sold.height > 1.7 || !sold.pins.is_multiple_of(4) || sold.length != sold.width {
+        return None;
+    }
+    let row = f64::from(sold.pins / 4 - 1) * sold.pitch;
+    if row > sold.width - 0.8 || sold.width - row > 4.5 {
+        return None;
+    }
+    let size = |[min, max]: [f64; 2]| Size::between(min, max);
+    let (body, span) = (Size::exact(sold.width), Size::exact(sold.width + 2.0));
+    let sizes = [
+        ("body", vec![body; 2]),
+        ("span", vec![span; 2]),
+        ("pitch", vec![Size::exact(sold.pitch)]),
+        ("width", vec![size(width)]),
+        ("lead", vec![size([0.45, 0.75])]),
+        ("thick", vec![size([0.09, 0.2])]),
+        ("gap", vec![size([0.05, 0.15])]),
+        (
+            "height",
+            vec![Size::exact(if sold.height > 0.0 && sold.height < 1.3 { 1.2 } else { 1.6 })],
+        ),
+    ];
+    Some(Outline {
+        family: family.to_owned(),
+        title: "JEDEC MS-026".to_owned(),
+        code: sold.code.clone(),
+        pins: sold.pins,
+        form: Form::FourSides,
+        letters: BTreeMap::new(),
+        sizes: sizes.into(),
+        doubts: Vec::new(),
+        page: 0,
+    })
+}
+
+fn with(s: &Standard, family: &str, pins: u32, long: f64) -> Outline {
     let size = |[min, max]: [f64; 2]| Size::between(min, max);
     let mut sizes: BTreeMap<&'static str, Vec<Size>> = BTreeMap::new();
-    sizes.insert("body", vec![size(s.body), Size::within(*long, s.off)]);
+    sizes.insert("body", vec![size(s.body), Size::within(long, s.off)]);
     sizes.insert("pitch", vec![Size::exact(s.pitch)]);
     sizes.insert("height", vec![Size::exact(s.height)]);
     if s.form == Form::Through {
@@ -246,7 +348,7 @@ pub fn find(family: &str, pins: u32) -> Option<Outline> {
         sizes.insert("thick", vec![size(s.thick)]);
         sizes.insert("gap", vec![size(s.gap)]);
     }
-    Some(Outline {
+    Outline {
         family: family.to_owned(),
         title: format!("JEDEC {}", s.name),
         code: String::new(),
@@ -254,10 +356,7 @@ pub fn find(family: &str, pins: u32) -> Option<Outline> {
         form: s.form,
         letters: BTreeMap::new(),
         sizes,
-        doubts: vec![format!(
-            "the sheet has no sizes, so those of the standard JEDEC {} were taken",
-            s.name
-        )],
+        doubts: Vec::new(),
         page: 0,
-    })
+    }
 }

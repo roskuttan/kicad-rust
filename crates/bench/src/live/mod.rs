@@ -747,6 +747,13 @@ pub fn work_of(names: &str, pins: &[(&str, &str, PinKind)]) -> Option<&'static s
         };
         pins.iter().map(leg).collect()
     };
+    if let Some(way) = ecad_library::facts(&names).and_then(|f| f.way.as_deref()) {
+        let is_regulator =
+            ["linear", "buck", "boost", "buckboost", "invert", "switch", "charger"].contains(&way);
+        if is_regulator {
+            return Some("regulator");
+        }
+    }
     let known = known::chip(&names).map(|k| k.kind);
     Some(match known {
         _ if ecad_mcu::Chip::of(&names).is_some() => "program",
