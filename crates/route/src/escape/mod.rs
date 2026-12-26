@@ -109,6 +109,8 @@ pub struct Escaped {
     pub went_farther: bool,
     /// The distance that most of these nets keep.
     gap: Nm,
+    /// Whether the user has chosen the width, and the via.
+    is_wished: [bool; 2],
     /// How the board differs from what it was when the router was made.
     pub changes: Changes,
 }
@@ -214,6 +216,7 @@ impl Router<'_> {
         (out.widths, out.via, out.pitch) = (chip.widths, chip.via, chip.pitch);
         (out.usual, out.room, out.least) = (chip.usual, chip.room, chip.least);
         (out.reach, out.gap) = (chip.reach, chip.gap);
+        out.is_wished = [wish.width.is_some(), wish.via.is_some()];
         let mut solver = Solver::new(chip.field(self), &chip.jobs);
         solver.run(until);
         let node = self.lay(&chip, &mut solver);

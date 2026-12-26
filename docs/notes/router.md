@@ -10,8 +10,9 @@
 - Parts that move take their tracks along, and others make way: in the window (M, R, F; T leaves the tracks) and as `ecad move BOARD U1 to 120.5,80`, see below.
 - Tracks and pairs that are wider than a pad get narrower there (`neck.rs`).
 - Length tuning has its own note: [length-tuning](length-tuning.md).
-- Next: BGA fanout.
-- Most votes in KiCad's tracker: thick tracks that enter pads smartly (#8027, done), several tracks side by side (#2186, done), dragging pairs (#2005, done), pushing while parts are placed or dragged (#5291, #4214, done), dragging several tracks (#15766, done), BGA fanout (#9568).
+- All pads of a chip can be led out at once: in the window (X, or the button at a chosen chip) and as `ecad fanout BOARD U1`, see below.
+- Next: whole buses at once when a big chip moves.
+- Most votes in KiCad's tracker: thick tracks that enter pads smartly (#8027, done), several tracks side by side (#2186, done), dragging pairs (#2005, done), pushing while parts are placed or dragged (#5291, #4214, done), dragging several tracks (#15766, done), BGA fanout (#9568, done).
 - Not done: filling areas again after a track in the window; new teardrops after a drag; tracks that get narrower in the middle, such as between two pins; vias that are pushed out of the area of their net; tuning the length of a pair's line again after a drag.
 
 ## Pairs
@@ -86,6 +87,24 @@
 - Half of the moves take 1 to 29 ms, by the board; 9 in 10 under 10 ms to 1.5 s. What is left open is mostly dense: chips with 60 to 160 pads in full memory buses, where time runs out (100 pads: 106 open after 1.5 s, 22 after 15 s).
 - KiCad 11 checked 87 of these boards: nothing new is too close or touches. It finds the same open connections, and one more between two poured areas.
 - Next here: fewer searches for big chips, such as leading a whole bus at once.
+
+## Pads led out
+- `Router::escape` (`escape/`) leads pads of one part out: supplies with a via to the copper that fills a layer, all others with a track past the last pads. Pads with a track already, and those connected to nothing, stay as they are. It is for BGAs, but also for pads in rows and connectors.
+- `lattice.rs`: lines between the pads, turned like the part, so that tracks and vias of these sizes fit. `board.rs`: sizes, distances, layers and jobs; a job is a net, or one pad of a supply. `solve.rs`: all look for a way at once and places that two want get dearer (PathFinder); then `settle` (none in the way of another), `rescue` (whoever has none takes the best and the others look again), `share` (supplies join a via of their net), `polish`. `mask.rs`: areas in front of openings of the solder mask, taken away again at the end.
+- Sizes come from the project. Only where they don't fit they get smaller, down to what rules allow, and `words.rs` says so. In rows two tracks side by side have to fit between the pads (`side_by_side`).
+- If pads stay open, it tries again farther out by a row of vias each time, as long as that helps. If the user gave `beyond`, it stays with that.
+- Each pad that stays open is named with its net and the reason (`Why`). `ideas` really tries what may help, on a router of its own, and only what leaves fewer open is told: vias in pads, or a wish taken back.
+- Vias in small pads have to be filled and capped. That is written into boards of KiCad 10 and later; for older ones it says to tell the factory.
+- In the window (`crates/app/src/fanout.rs`): it runs beside the window, shows the result before it counts, rings open pads, and Enter puts it on the board.
+- Trap: a pad without a net has net 0 in the router, which `is_some`. Two of them are not connected.
+- Trap: tracks may end anywhere in a pad, so `has_track` looks at copper, not at joints.
+- Checked with `crates/route/tests/escapes.rs` (`chips_of_real_boards` needs boards; its header names the settings), then KiCad 11 with areas filled anew, before and after:
+  - vme-wren without its tracks: the FPGA with 784 balls has 622 that need a way, all come out in 3 to 4 s on 6 layers; 16 of 19 pairs stay together. Two more chips there come out whole.
+  - 23 more parts on 8 demo boards without tracks (fine chips with pins at the edge, connectors with 699 and 560 pads): all whole, the largest in 10 s, the others in 4 s or less.
+  - Made-up BGAs of 6 by 6 to 20 by 20 at 0.65 to 1 mm: all whole. 10 by 10 at 0.5 mm: 36 of 100, as no via fits between the balls; 84 with vias in pads.
+  - KiCad finds nothing new too close, no shorts and no new openings of the mask over two nets. New are the open ends, on vme-wren 3 pairs out of their gap and 4 uncoupled for too long, and on the Jetson board one narrow place in a filled area.
+  - `ecad route` goes on from the ends: StickHub 221 of 221 with 57 vias in all (82 without), the Coldfire board 529 of 529 with 514 (348 without). So on boards with two layers the autorouter alone may need fewer vias.
+- Next here: blind and buried vias, several chips at once with their buses side by side.
 
 ## The tool in the window
 - `crates/app/src/routing.rs` is the tool, `lane.rs` the router on its own thread, `advice.rs` asks `ecad-advice`, one job at a time. The lane keeps asks that are not answered, so nothing is lost if its thread has just ended; steps that are out of date are skipped; a frame waits up to 4 ms for the answer.

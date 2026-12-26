@@ -555,8 +555,8 @@ impl<'a> Solver<'a> {
             }
             for &v in &vias {
                 let line = Segment { a: l.at(v), b: l.at(v) };
-                for layer in 0..self.field.layers {
-                    let half = other.widths[layer] / 2;
+                for (layer, width) in other.widths.iter().enumerate() {
+                    let half = width / 2;
                     if half > 0 {
                         let need = (own.via / 2 + half + gaps.copper)
                             .max(own.drill / 2 + half + gaps.hole);

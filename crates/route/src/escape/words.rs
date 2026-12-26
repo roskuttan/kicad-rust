@@ -90,23 +90,27 @@ impl Escaped {
                 true => format!("tracks {} mm wide", format_mm(near)),
                 false => format!("tracks {} mm wide at the pads and {} mm on the other layers", format_mm(near), format_mm(inner)),
             };
-            out.push(if near == usual && inner == usual {
+            out.push(if self.is_wished[0] {
+                format!("{sizes}, as you chose")
+            } else if near == usual && inner == usual {
                 format!("{sizes}, as the project asks for these nets")
             } else if near.max(inner) <= usual {
                 format!("{sizes}, as {} mm has no room between the pads", format_mm(usual))
             } else {
-                sizes
+                format!("{sizes}, as the project asks for some of these nets")
             });
         }
         if self.vias > 0 {
             let size = |(d, h)| format!("{} mm with a hole of {} mm", format_mm(d), format_mm(h));
             let sizes = format!("vias of {}", size(self.via));
-            out.push(if self.via == self.usual.1 {
+            out.push(if self.is_wished[1] {
+                format!("{sizes}, as you chose")
+            } else if self.via == self.usual.1 {
                 format!("{sizes}, as the project asks for these nets")
             } else if self.via.0 < self.usual.1.0 {
                 format!("{sizes}, as {} mm leaves no room between the pads for them and for tracks", format_mm(self.usual.1.0))
             } else {
-                sizes
+                format!("{sizes}, as the project asks for some of these nets")
             });
             let filled = self.changes.added.iter().filter(|a| a.is_filled).count();
             if filled > 0 {

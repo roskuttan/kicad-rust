@@ -581,18 +581,18 @@ impl View<'_> {
         self.caption("If you want it otherwise");
         let width = wish.width.unwrap_or(out.widths[0]);
         if let Some(to) = self.size("Track width", wish.width.is_some(), &say(width)) {
-            new.width = to.map_or(None, |up| step(&WIDTHS, width, up).or(wish.width));
+            new.width = to.and_then(|up| step(&WIDTHS, width, up).or(wish.width));
         }
         let via = wish.via.unwrap_or(out.via);
         let bare = say(via.0);
         let bare = bare.split(' ').next().unwrap_or("");
         if let Some(to) = self.size("Via", wish.via.is_some(), &format!("{bare} / {}", say(via.1))) {
-            new.via = to.map_or(None, |up| step(&VIAS, via, up).or(wish.via));
+            new.via = to.and_then(|up| step(&VIAS, via, up).or(wish.via));
         }
         let beyond = wish.beyond.map_or("Auto".to_owned(), &say);
         if let Some(to) = self.size("Past the last pads", wish.beyond.is_some(), &beyond) {
             let now = wish.beyond.unwrap_or(out.pitch * 3 / 2);
-            new.beyond = to.map_or(None, |up| step(&BEYOND, now, up).or(wish.beyond));
+            new.beyond = to.and_then(|up| step(&BEYOND, now, up).or(wish.beyond));
         }
         let row = self.rest.cut_top(theme::ROW).inset(theme::PADDING, 0.0);
         if self.ui.check("vias in pads", row, "Vias may stand in the pads", wish.vias_in_pads) {

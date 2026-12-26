@@ -301,6 +301,7 @@ fn wishes_count_and_ideas_help() {
     let sizes = Escape { width: Some(120_000), via: Some((450_000, 200_000)), ..Escape::default() };
     let out = new().escape(&pads, &sizes, time);
     assert_eq!((out.widths, out.via), ([120_000; 2], (450_000, 200_000)));
+    assert_eq!(out.says(&board).iter().filter(|s| s.ends_with("as you chose")).count(), 2);
     assert_eq!(out.open().count(), 0);
 }
 
