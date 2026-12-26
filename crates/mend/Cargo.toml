@@ -1,0 +1,22 @@
+[package]
+name = "ecad-mend"
+description = "Repairs mistakes on a board, and proves that nothing else got worse"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-autoroute.workspace = true
+ecad-board.workspace = true
+ecad-compute.workspace = true
+ecad-connect.workspace = true
+ecad-drc.workspace = true
+ecad-fill.workspace = true
+ecad-geom.workspace = true
+ecad-rules.workspace = true
+ecad-sexpr.workspace = true
+ecad-shape.workspace = true
+
+[lints]
+workspace = true

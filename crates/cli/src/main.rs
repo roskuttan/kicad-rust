@@ -16,6 +16,7 @@ mod import;
 mod info;
 mod intent;
 mod make;
+mod mend;
 mod names;
 mod print;
 mod join;
@@ -224,6 +225,10 @@ ecad: tools for KiCad boards and schematics
       --why                     say for each part why it goes there
       --all                     also move connectors and holes that are on the board
       --both-sides  --count LAYOUTS  --effort TIMES  --seed NUMBER
+  ecad mend BOARD [-o FILE]     repair what breaks the design rules, where tracks and vias can do
+                                that, and tell what stays and why. No repair causes a new mistake
+      --try                     only tell what it would do
+      --seconds NUMBER          stop then, with what is good so far
   ecad route BOARD [-o FILE]    make all connections that are missing, and pour the zones
       --again                   take the old tracks off first, but for locked ones
       --seconds NUMBER          stop then, with what is good so far
@@ -308,6 +313,7 @@ fn main() -> ExitCode {
         ["names", board, options @ ..] => names::run(board, options),
         ["why", board, places @ ..] => why::run(board, places),
         ["arrange", board, options @ ..] => arrange::run(board, options),
+        ["mend", board, options @ ..] => mend::run(board, options),
         ["route", board, options @ ..] => route::run(board, options),
         ["track", board, words @ ..] => track::run(board, words),
         ["drag", board, words @ ..] => drag::run(board, words),
