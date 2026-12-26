@@ -139,7 +139,8 @@ impl Parts {
             let has = |bit: u32| user >> bit & 1 != 0;
             let command = if has(31) { self.get(base::FLASH + 0x20) as u8 } else { 0 };
             let length = (self.get(base::FLASH + 0x1C) >> 26) + 1;
-            let at = if has(30) { address >> (32 - length.min(32)) } else { 0 };
+            // The address stands there as it is; bits of the length beyond it are the mode of the flash.
+            let at = if has(30) { near } else { 0 };
             let out = if has(27) { self.words(out_count) } else { Vec::new() };
             let count = if has(28) { in_count } else { 0 };
             let answer = self.tell_flash(command, at, &out, count, now, space);
