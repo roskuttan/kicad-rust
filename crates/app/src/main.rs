@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
 const HELP: &str = "\
-ecad-app: opens a KiCad project, board or schematic in a window
+Falkonda: opens a KiCad project, board or schematic in a window
 
   ecad-app [--look] [FILE.kicad_pro | FILE.kicad_pcb | FILE.kicad_sch]
   ecad-app --install | --remove
@@ -52,8 +52,8 @@ fn put_in_menu(open: bool) -> Result<(), window::Error> {
     }
     let data = install::data_folder().ok_or("there is no home folder")?;
     let program = install::install(&std::env::current_exe()?, &data)
-        .map_err(|e| format!("ecad could not be installed in {}: {e}", data.display()))?;
-    println!("ecad is in the app menu now.");
+        .map_err(|e| format!("Falkonda could not be installed in {}: {e}", data.display()))?;
+    println!("Falkonda is in the app menu now.");
     if open {
         Command::new(program).spawn()?;
     }
@@ -62,7 +62,7 @@ fn put_in_menu(open: bool) -> Result<(), window::Error> {
 
 fn take_from_menu() -> Result<(), window::Error> {
     let data = install::data_folder().ok_or("there is no home folder")?;
-    install::remove(&data).map_err(|e| format!("ecad could not be removed: {e}"))?;
-    println!("ecad is gone from the app menu. Your designs and settings stay.");
+    install::remove(&data).map_err(|e| format!("Falkonda could not be removed: {e}"))?;
+    println!("Falkonda is gone from the app menu. Your designs and settings stay.");
     Ok(())
 }

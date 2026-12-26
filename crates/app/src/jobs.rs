@@ -191,6 +191,7 @@ const MORE: [(&str, &[Command]); 4] = [
             Command::Units,
             Command::Colors,
             Command::Preferences,
+            Command::About,
             Command::Guide,
             Command::Search,
         ],
