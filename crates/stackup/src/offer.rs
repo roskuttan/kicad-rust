@@ -45,6 +45,9 @@ pub struct Offer {
     /// The place of the one to take.
     pub best: usize,
     pub needs: Needs,
+    /// Parts that nothing is known about, as they have no footprint yet. More layers may be right
+    /// with them.
+    pub missing: Vec<String>,
     thickness: f64,
 }
 
@@ -131,7 +134,7 @@ pub fn offer_for(needs: Needs, thickness: f64) -> Offer {
     let best = choices.iter().position(|c| c.layers() >= wanted).unwrap_or(choices.len() - 1);
     let ideal = choices[best].clone();
     let choices = choices.into_iter().map(|c| judged(&needs, c, &ideal)).collect();
-    Offer { choices, best, needs, thickness }
+    Offer { choices, best, needs, missing: Vec::new(), thickness }
 }
 
 /// Says what speaks for and against a choice.

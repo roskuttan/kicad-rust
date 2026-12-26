@@ -1,7 +1,7 @@
 //! A board with a memory, USB and an antenna on which nobody set up anything.
 
 use ecad_board::{BLANK, Board, Layer};
-use ecad_classes::{Plan, Scope, plan};
+use ecad_classes::{Plan, Scope, keep, plan};
 use ecad_roles::Roles;
 use ecad_rules::{NoShapes, Rules, Size};
 use ecad_stackup::{offer, with_layers};
@@ -124,5 +124,15 @@ fn stores_what_kicad_reads() {
     plan(&board, Scope::Open).store(&path).unwrap();
     assert!(std::fs::read_to_string(&project).unwrap() == text, "the project changed");
     assert!(std::fs::read_to_string(path.with_extension("kicad_dru")).unwrap() == rules, "the rules changed");
+    // The same comes of a board that tried it on first.
+    std::fs::remove_file(&project).unwrap();
+    std::fs::remove_file(path.with_extension("kicad_dru")).unwrap();
+    let mut board = board;
+    made.try_on(&mut board);
+    assert!(!project.exists());
+    keep(&mut board, &path).unwrap();
+    assert!(board.beside.settings.is_none());
+    assert!(std::fs::read_to_string(&project).unwrap() == text, "the project is another one");
+    assert!(std::fs::read_to_string(path.with_extension("kicad_dru")).unwrap() == rules, "the rules are others");
     std::fs::remove_dir_all(folder).unwrap();
 }

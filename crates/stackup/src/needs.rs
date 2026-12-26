@@ -80,7 +80,7 @@ impl Needs {
             need(4, 2, format!("{} has {} pins that only whole layers can supply", f.reference, f.pads));
         }
         let is_fast = buses.iter().any(|b| b.is_fast());
-        let room = Room::of(board, roles, &rules, is_fast);
+        let room = Room::of(board, roles, &rules, |net| intent.nets[net].bus.is_fast());
         let full = (1..).map(|n| 2 * n).find(|&n| room.is_enough(n)).unwrap_or(2);
         if full > 2 {
             let n = room.signals + room.supplies;

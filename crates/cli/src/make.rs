@@ -48,9 +48,10 @@ pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
     let (built, is_stopped) = follow(seconds, |watch| {
         ecad_finish::build_with(&design, board, &libraries, wish, &compute, watch)
     });
-    let built = built?;
+    let mut built = built?;
+    std::fs::write(&path, built.board.doc.write(Default::default()))?;
+    ecad_classes::keep(&mut built.board, &path)?;
     let board = &built.board;
-    std::fs::write(&path, board.doc.write(Default::default()))?;
     println!(
         "{} {}: {} parts, {} tracks and {} vias",
         if is_new { "made" } else { "changed" },
@@ -60,6 +61,7 @@ pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
         board.vias.len(),
     );
     built.layers.iter().for_each(|l| println!("  {l}"));
+    built.signals.told().iter().for_each(|l| println!("  {l}"));
     built.update.notes.iter().filter(|n| n.kind.is_error()).for_each(|n| println!("  {n}"));
 
     if mistakes > 0 {

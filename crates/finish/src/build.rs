@@ -5,6 +5,7 @@ use crate::ready::{marked, ready};
 use ecad_arrange::{Options, place_and_route_with};
 use ecad_autoroute::route;
 use ecad_board::{Board, EditError};
+use ecad_classes::Plan;
 use ecad_compute::{Compute, Watch};
 use ecad_library::Libraries;
 use ecad_roles::Drawn;
@@ -24,6 +25,9 @@ pub struct Built {
     pub doubts: Vec<Doubt>,
     /// How many copper layers a new board got and why.
     pub layers: Option<String>,
+    /// How wide the tracks of its fast signals are and why, and which of them are equally long. The
+    /// board goes by it already; [`ecad_classes::keep`] writes it to the project once it is saved.
+    pub signals: Plan,
 }
 
 /// How a board is made, for those who want something else than usual.
@@ -70,7 +74,7 @@ pub fn build_with(
     let variants = design.variants();
     let update = ecad_update::apply(&mut board, &components, &variants, libraries, wish.update)?;
 
-    let mut layers = None;
+    let (mut layers, mut signals) = (None, Plan::default());
     let nodes = board.footprints.iter().map(|f| f.node);
     let new: HashSet<NodeId> = nodes.filter(|n| !there.contains(n)).collect();
     if !new.is_empty() {
@@ -89,6 +93,7 @@ pub fn build_with(
             None => ready.board.clone(),
         };
         layers = ready.layers.clone();
+        signals = ready.signals.clone();
         (wish.show)(&board);
     }
     if board.footprints.iter().any(|f| !f.pads.is_empty()) {
@@ -112,11 +117,11 @@ pub fn build_with(
         all.push(Doubt { about: About::Schematic, text, nodes: Vec::new() });
     }
     all.extend(doubts(&board, false));
-    Ok(Built { board, update, doubts: all, layers })
+    Ok(Built { board, update, doubts: all, layers, signals })
 }
 
 /// Parts for which there was no footprint.
-fn missing_parts(update: &Report) -> Vec<&str> {
+pub(crate) fn missing_parts(update: &Report) -> Vec<&str> {
     use ecad_update::NoteKind::{FootprintNotFound, NoFootprint};
     let notes = update.notes.iter();
     let missing = notes.filter(|n| matches!(n.kind, NoFootprint | FootprintNotFound { .. }));

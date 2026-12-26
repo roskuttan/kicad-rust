@@ -19,10 +19,17 @@ const TWO_LAYERS: Smallest = Smallest { width: 127_000, gap: 127_000 };
 const MORE_LAYERS: Smallest = Smallest { width: 100_000, gap: 100_000 };
 
 /// The smallest track and gap that may be used.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct Smallest {
     pub width: Nm,
     pub gap: Nm,
+}
+
+impl Smallest {
+    pub(crate) fn of(board: &Board) -> Smallest {
+        let layers = board.layers.iter().filter(|l| l.layer.is_copper()).count();
+        if layers > 2 { MORE_LAYERS } else { TWO_LAYERS }
+    }
 }
 
 /// Nets that get tracks of the same impedance.
@@ -82,10 +89,8 @@ impl Line {
         let Some(fit) = &self.fit else {
             return "no usual track has the impedance here: the next plane is too far away".to_owned();
         };
-        let mm = |nm: Nm| f64::from(nm) / 1e6;
-        let gap = fit.gap.map(|g| format!(" with {:.3} mm between them", mm(g))).unwrap_or_default();
         let over = fit.over.and_then(|l| Some(format!(", as {} is {:.3} mm away", name(l), height(l)?)));
-        format!("{:.3} mm wide{gap} gives {:.1} Ω{}", mm(fit.width), fit.ohms, over.unwrap_or_default())
+        format!("{} gives {:.1} Ω{}", fit.size(), fit.ohms, over.unwrap_or_default())
     }
 }
 
@@ -99,7 +104,7 @@ pub(crate) fn classes(
 ) -> (Vec<Class>, Vec<NetId>, Option<Smallest>) {
     let mut layers: Vec<Layer> = board.layers.iter().map(|l| l.layer).filter(|l| l.is_copper()).collect();
     layers.sort_by_key(|l| l.copper_depth());
-    let smallest = if layers.len() > 2 { MORE_LAYERS } else { TWO_LAYERS };
+    let smallest = Smallest::of(board);
 
     let mut kept = Vec::new();
     let mut sorted: BTreeMap<(Bus, bool, u32), Vec<NetId>> = BTreeMap::new();

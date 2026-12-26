@@ -11,7 +11,7 @@ use std::error::Error;
 use std::path::Path;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    println!("{:28} layers  cm² signals supply ground pads%F pads%B  mm/mm² estimate", "board");
+    println!("{:28} layers  cm² signals fast supply ground pads%F pads%B  mm/mm² estimate", "board");
     for path in std::env::args().skip(1) {
         let board = Board::open(Path::new(&path))?;
         let roles = Roles::with_hints(&board, &Drawn::default());
@@ -32,10 +32,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         let room = needs.room;
         let filled = [2, 4, 6, 8, 10, 12].map(|n| format!("{:.2}", room.filled(n))).join(" ");
         println!(
-            "{:28} {copper:6} {:5.0} {:7} {:6} {:6} {:6.0} {:6.0} {:7.2} {:.2} {:.2} [{filled}] {}: {}",
+            "{:28} {copper:6} {:5.0} {:7} {:4} {:6} {:6} {:6.0} {:6.0} {:7.2} {:.2} {:.2} [{filled}] {}: {}",
             Path::new(&path).file_stem().unwrap_or_default().to_string_lossy(),
             area / 100.0,
             count(NetKind::Signal),
+            room.fast,
             count(NetKind::Supply),
             count(NetKind::Ground),
             covered(Layer::F_CU),

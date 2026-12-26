@@ -19,6 +19,7 @@ use ecad_rules::Rules;
 use ecad_shape::Places;
 use std::io;
 use std::path::Path;
+use write::Ours;
 
 /// What the fast signals of a board should get.
 #[derive(Clone, Debug, Default)]
@@ -32,6 +33,8 @@ pub struct Plan {
     /// The smallest track and gap in the settings of the board are larger than what is needed, but
     /// makers of boards can do these.
     pub smallest: Option<Smallest>,
+    /// What makers of boards can do at least.
+    least: Smallest,
     /// Of signals through vias, in picoseconds for each millimetre.
     via_delay: f64,
     names: Vec<String>,
@@ -68,10 +71,24 @@ pub fn plan_with(board: &Board, rules: &Rules, advisor: &Advisor, scope: Scope) 
         (h + sheet.height, s + sheet.height * sheet.permittivity.sqrt())
     });
     let via_delay = if height > 0.0 { ecad_signal::FASTEST * slow / height } else { 0.0 };
-    Plan { classes, groups, kept, smallest, via_delay, names: board.nets.clone() }
+    Plan { classes, groups, kept, smallest, least: Smallest::of(board), via_delay, names: board.nets.clone() }
 }
 
 impl Plan {
+    /// Each class and group in one line, with the reason.
+    pub fn told(&self) -> Vec<String> {
+        let sizes = |c: &Class| {
+            let mut sizes: Vec<String> = c.lines.iter().filter_map(|l| Some(l.fit.as_ref()?.size())).collect();
+            sizes.dedup();
+            sizes.sort_unstable();
+            sizes.dedup();
+            sizes.join(" or ")
+        };
+        let classes = self.classes.iter().map(|c| format!("{}. Tracks {} wide", c.why(), sizes(c)));
+        let groups = self.groups.iter().map(|g| format!("{}: equally long within {} ps, as {}", g.name, g.most, g.why));
+        classes.chain(groups).collect()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.classes.is_empty() && self.groups.is_empty()
     }
@@ -79,21 +96,10 @@ impl Plan {
     /// Writes it to the project and the rules next to a board. What other people wrote there stays,
     /// and what an earlier plan wrote goes.
     pub fn store(&self, board: &Path) -> io::Result<()> {
-        ecad_project::change_file(board, |json| self.change_settings(json))?;
-        let file = board.with_extension("kicad_dru");
-        let old = match std::fs::read_to_string(&file) {
-            Ok(text) => Some(text),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
-        };
-        match self.change_rules(old.as_deref()) {
-            Some(new) if Some(&new) != old.as_ref() => std::fs::write(file, new),
-            _ => Ok(()),
-        }
+        Ours::of(self).store(board)
     }
 
-    /// Lets a board go by the plan without writing any file. Set [`Board::beside`] back once it is
-    /// stored or dropped.
+    /// Lets a board go by the plan without writing any file, until [`keep`] writes them.
     pub fn try_on(&self, board: &mut Board) {
         let mut json = match &board.beside.settings {
             Some(text) => serde_json::from_str(text).ok(),
@@ -101,12 +107,24 @@ impl Plan {
             None => ecad_project::settings_beside(&board.path),
         }
         .unwrap_or_else(|| serde_json::json!({}));
-        self.change_settings(&mut json);
+        let ours = Ours::of(self);
         let old = board.beside.rules.as_deref().map(str::to_owned).or_else(|| {
             let is_file = !board.path.as_os_str().is_empty();
             is_file.then(|| std::fs::read_to_string(board.path.with_extension("kicad_dru")).ok())?
         });
-        let rules = self.change_rules(old.as_deref()).or(old).map(Into::into);
+        let rules = ours.change_rules(old.as_deref()).or(old).map(Into::into);
+        ours.change_settings(&mut json);
         board.beside = Beside { settings: Some(json.to_string().into()), rules };
     }
+}
+
+/// Writes what a board tried on to the files next to it, which are to be those of `path`. From then
+/// on it goes by them. To be called when the board itself is saved.
+pub fn keep(board: &mut Board, path: &Path) -> io::Result<()> {
+    if let Some(settings) = &board.beside.settings {
+        let settings = serde_json::from_str(settings).unwrap_or_default();
+        Ours::read(&settings, board.beside.rules.as_deref().unwrap_or_default()).store(path)?;
+        board.beside = Beside::default();
+    }
+    Ok(())
 }

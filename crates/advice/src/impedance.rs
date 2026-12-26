@@ -54,6 +54,15 @@ pub struct Fit {
     pub over: Option<Layer>,
 }
 
+impl Fit {
+    /// For people, such as "0.121 mm with 0.125 mm between the lines".
+    pub fn size(&self) -> String {
+        let mm = |nm: Nm| f64::from(nm) / 1e6;
+        let gap = self.gap.map(|g| format!(" with {:.3} mm between the lines", mm(g)));
+        format!("{:.3} mm{}", mm(self.width), gap.unwrap_or_default())
+    }
+}
+
 /// Where sizes come from.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Reason {

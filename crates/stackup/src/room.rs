@@ -12,13 +12,12 @@ const LARGER: f64 = 1.6;
 /// finished boards.
 const LENGTH: f64 = 0.2;
 /// How much of the free room tracks and vias may take on boards of two layers, of four, and of more.
-/// With the parts where people put them, the autorouter connected two boards on two layers that were
-/// 0.17 and 0.25 full, and left connections open on two of 0.19 and 0.32. With four layers these
-/// came out, 0.13 and 0.22 full.
-const FULL: [f64; 3] = [0.17, 0.22, 0.15];
-/// The last of these for fast signals, which keep away from others. Finished boards of 6 to 12
-/// layers have 0.05 to 0.08.
-const FULL_FAST: f64 = 0.1;
+/// With the parts where people put them, the autorouter connected boards on two layers that were
+/// 0.14 to 0.17 full and one of 0.30, and left some open on three of 0.20 to 0.35. With four layers it did
+/// those of up to 0.23, and not one of 0.29.
+const FULL: [f64; 3] = [0.17, 0.23, 0.15];
+/// How much more room fast signals take, as they keep away from others.
+const APART: f64 = 2.0;
 /// How much larger than usual a board becomes before it gets more layers instead: more than two,
 /// more than four, and even more, which costs the most.
 const GROWTH: [f64; 3] = [1.25, 1.6, 2.0];
@@ -32,10 +31,10 @@ pub struct Room {
     pub area: f64,
     /// Whether that is drawn, and so can't grow.
     pub is_drawn: bool,
-    /// Whether there are signals that have to keep away from others.
-    pub is_fast: bool,
     /// Connections between the pins of signals.
     pub signals: usize,
+    /// Those of them that have to keep away from others.
+    pub fast: usize,
     /// The same of supplies, which need tracks too as long as they have no layer.
     pub supplies: usize,
     /// How much of the front and of the back the pads take, in square millimetres.
@@ -47,7 +46,7 @@ pub struct Room {
 }
 
 impl Room {
-    pub fn of(board: &Board, roles: &Roles, rules: &Rules, is_fast: bool) -> Room {
+    pub fn of(board: &Board, roles: &Roles, rules: &Rules, is_fast: impl Fn(usize) -> bool) -> Room {
         let mm = |nm: Nm| nm as f64 / f64::from(MM);
         let square = |nm: f64| nm / (f64::from(MM) * f64::from(MM));
         let drawn = board.shapes.iter().any(|s| s.layers.contains(Layer::EDGE));
@@ -64,9 +63,9 @@ impl Room {
         let is_drawn = drawn > 1.0;
         let area = if is_drawn { drawn } else { (courtyards.sum::<f64>() * LARGER).max(100.0) };
 
-        let count = |kind: NetKind| -> usize {
-            let nets = roles.nets.iter().filter(|n| n.kind == kind);
-            nets.map(|n| n.pads.len().saturating_sub(1)).sum()
+        let count = |kind: NetKind, fits: &dyn Fn(usize) -> bool| -> usize {
+            let nets = roles.nets.iter().enumerate().filter(|(i, n)| n.kind == kind && fits(*i));
+            nets.map(|(_, n)| n.pads.len().saturating_sub(1)).sum()
         };
         // The sizes of most signals.
         let mut sizes: Vec<[Nm; 3]> = (0..board.nets.len() as u32)
@@ -86,9 +85,9 @@ impl Room {
         Room {
             area,
             is_drawn,
-            is_fast,
-            signals: count(NetKind::Signal),
-            supplies: count(NetKind::Supply),
+            signals: count(NetKind::Signal, &|_| true),
+            fast: count(NetKind::Signal, &is_fast),
+            supplies: count(NetKind::Supply, &|_| true),
             pads: [on(Layer::F_CU), on(Layer::B_CU)],
             pitch: mm(width + gap),
             via: mm(via + gap),
@@ -108,7 +107,7 @@ impl Room {
     fn filled_on(&self, area: f64, layers: usize) -> f64 {
         // From four layers on, supplies have a layer or areas of their own.
         let connections = (self.signals + if layers < 4 { self.supplies } else { 0 }) as f64;
-        let length = LENGTH * area.sqrt() * connections;
+        let length = LENGTH * area.sqrt() * (connections + self.fast as f64 * (APART - 1.0));
         let taken = length * self.pitch + VIAS * connections * self.via * self.via;
         let outer = self.pads.iter().map(|p| (area - p).max(0.1 * area)).sum::<f64>();
         taken / (outer + area * (Room::tracks(layers) - 2) as f64)
@@ -117,7 +116,7 @@ impl Room {
     /// The least size, in square millimetres, on which everything can be connected with so many
     /// copper layers. Not less than what the parts take.
     pub fn least_area(&self, layers: usize) -> f64 {
-        let most = if layers > 4 && self.is_fast { FULL_FAST } else { FULL[Room::step(layers)] };
+        let most = FULL[Room::step(layers)];
         let sizes = std::iter::successors(Some(self.area), |a| Some(a * 1.02));
         sizes.take(300).find(|a| self.filled_on(*a, layers) <= most).unwrap_or(f64::INFINITY)
     }
