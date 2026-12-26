@@ -3,6 +3,7 @@
 use ecad_board::{Board, LayerSet, NetId};
 use ecad_connect::{Anchor, Place, missing, pieces};
 use ecad_drc::{Kind, Severity};
+use ecad_roles::Roles;
 use ecad_rules::Item;
 use ecad_sexpr::NodeId;
 use ecad_shape::closed::{FaultKind, board_area};
@@ -24,6 +25,8 @@ pub struct Doubt {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum About {
+    /// Circuits that have to be isolated, above all the mains, are too close to others.
+    Isolation,
     /// Something of the schematic is not on the board.
     Schematic,
     Outline,
@@ -121,6 +124,10 @@ fn broken_rules(board: &Board, told: &[NodeId], outline_is_told: bool) -> (usize
 pub fn doubts(board: &Board, old: bool) -> Vec<Doubt> {
     let mut out = Vec::new();
     let mut add = |about, text: String, nodes: Vec<NodeId>| out.push(Doubt { about, text, nodes });
+    // The only ones that can kill come first.
+    for l in ecad_isolation::lacks(board, &Roles::of(board)) {
+        add(About::Isolation, l.text, l.nodes);
+    }
     let edge = board_area(board, CURVES);
     if let Some(fault) = edge.faults.first() {
         let what = match fault.kind {

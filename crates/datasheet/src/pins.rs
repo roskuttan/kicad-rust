@@ -74,7 +74,9 @@ fn parts(t: &str) -> Option<(&str, u32)> {
 /// The numbers in a cell such as `1, 4-6`. `None` if anything else is in it.
 fn numbers(text: &str) -> Option<Vec<String>> {
     let text = text.trim().trim_end_matches('.');
-    if METAL.contains(&text.to_uppercase().as_str()) {
+    // `EPAD33` beside 32 pins.
+    let stem = text.trim_end_matches(|c: char| c.is_ascii_digit()).to_uppercase();
+    if METAL.contains(&text.to_uppercase().as_str()) || ["EP", "EPAD"].contains(&&*stem) {
         return Some(vec!["EP".to_owned()]);
     }
     let spaced = text.replace(" to ", "-").replace("~", "-").replace(" and ", ",");

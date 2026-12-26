@@ -9,6 +9,8 @@ use ecad_board::{Board, Footprint, Layer, PadKind, Zone};
 use ecad_poly::PolySet;
 use ecad_shape::closed::{board_area, courtyard};
 use ecad_space::Height;
+use std::io;
+use std::path::Path;
 
 /// The text variables for the front and for the back.
 pub const VARIABLES: [&str; 2] = ["MAX_HEIGHT_FRONT", "MAX_HEIGHT_BACK"];
@@ -52,6 +54,20 @@ pub fn limits(board: &Board) -> Vec<Limit> {
         }
     }
     out
+}
+
+/// Says in the project how tall parts may be on a side, or that they may be as tall as they are.
+pub fn limit(page: &Path, side: usize, mm: Option<f64>) -> io::Result<()> {
+    ecad_project::change_file(page, |json| {
+        if !json["text_variables"].is_object() {
+            json["text_variables"] = serde_json::json!({});
+        }
+        let Some(all) = json["text_variables"].as_object_mut() else { return };
+        match mm {
+            Some(mm) => _ = all.insert(VARIABLES[side].into(), serde_json::json!(mm.to_string())),
+            None => _ = all.remove(VARIABLES[side]),
+        }
+    })
 }
 
 /// How far a part reaches up from its own side, and from the other one.

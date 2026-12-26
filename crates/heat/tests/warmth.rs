@@ -353,3 +353,15 @@ fn a_map_tells_what_its_cells_do_and_is_clear_beside_the_board() {
     }
     assert!(front.warmest.unwrap().1 > back.warmest.unwrap().1);
 }
+
+/// A converter of 1 W in a case of 19.5 by 6 mm: sheets give about 130 degrees for each watt.
+#[test]
+fn a_potted_module_loses_warmth_over_its_case() {
+    let b = board(
+        r#"(footprint "Converter_DCDC:Module_SIP-7" (layer "F.Cu") (at 0 0)
+        (fp_rect (start -10 -3.25) (end 10 3.25) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd"))
+        (pad "1" thru_hole circle (at -7 0) (size 1.5 1.5) (drill 0.8) (layers "*.Cu"))
+        (pad "2" thru_hole circle (at -5 0) (size 1.5 1.5) (drill 0.8) (layers "*.Cu")))"#,
+    );
+    near(Paths::of(&b.footprints[0]).air.unwrap(), 133.0, 0.03);
+}

@@ -176,7 +176,11 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     let rows = bench.inputs.iter().filter(|i| options.all || most.amps[i.element][0].abs() > 1e-5);
     let rows: Vec<Vec<String>> = rows.map(|i| {
         let from = i.part.map_or("nothing found that feeds it".to_owned(), part);
-        let guess = if i.is_guess { " (a guess)" } else { "" };
+        let guess = match (i.is_mains, i.is_guess) {
+            (true, _) => " (the mains, on average)",
+            (_, true) => " (a guess)",
+            _ => "",
+        };
         let at = |s: &State| amps(-s.amps[i.element][0]);
         vec![
             net(i.net).to_owned(),

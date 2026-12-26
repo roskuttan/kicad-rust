@@ -596,6 +596,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-antenna"
+version = "0.1.0"
+dependencies = [
+ "ecad-advice",
+ "ecad-board",
+ "ecad-fields",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-shape",
+ "ecad-signal",
+ "ecad-sim",
+ "ecad-wave",
+]
+
+[[package]]
 name = "ecad-app"
 version = "0.1.0"
 dependencies = [
@@ -628,6 +646,7 @@ dependencies = [
  "ecad-helper",
  "ecad-intent",
  "ecad-library",
+ "ecad-mend",
  "ecad-migrate",
  "ecad-neat",
  "ecad-outline",
@@ -684,6 +703,7 @@ dependencies = [
  "ecad-space",
  "ecad-tune",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]
@@ -783,6 +803,7 @@ name = "ecad-casing"
 version = "0.1.0"
 dependencies = [
  "earcut",
+ "ecad-barcode",
  "ecad-geom",
  "ecad-package",
  "ecad-solid",
@@ -832,6 +853,7 @@ name = "ecad-cli"
 version = "0.1.0"
 dependencies = [
  "ecad-advice",
+ "ecad-antenna",
  "ecad-arrange",
  "ecad-autoroute",
  "ecad-bench",
@@ -855,6 +877,7 @@ dependencies = [
  "ecad-helper",
  "ecad-intent",
  "ecad-library",
+ "ecad-mend",
  "ecad-migrate",
  "ecad-neat",
  "ecad-outline",
@@ -879,6 +902,8 @@ dependencies = [
  "ecad-trace",
  "ecad-tune",
  "ecad-update",
+ "ecad-vna",
+ "ecad-wave",
  "png",
  "rayon",
  "serde_json",
@@ -1056,6 +1081,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-fields"
+version = "0.1.0"
+dependencies = [
+ "ecad-sim",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-fill"
 version = "0.1.0"
 dependencies = [
@@ -1098,6 +1131,7 @@ dependencies = [
  "ecad-guide",
  "ecad-heat",
  "ecad-intent",
+ "ecad-isolation",
  "ecad-library",
  "ecad-paper",
  "ecad-poly",
@@ -1210,6 +1244,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-isolation"
+version = "0.1.0"
+dependencies = [
+ "ecad-bench",
+ "ecad-board",
+ "ecad-classes",
+ "ecad-drc",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-project",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "serde_json",
+]
+
+[[package]]
 name = "ecad-legacy"
 version = "0.1.0"
 dependencies = [
@@ -1232,6 +1284,23 @@ dependencies = [
 [[package]]
 name = "ecad-mcu"
 version = "0.1.0"
+
+[[package]]
+name = "ecad-mend"
+version = "0.1.0"
+dependencies = [
+ "ecad-autoroute",
+ "ecad-board",
+ "ecad-compute",
+ "ecad-connect",
+ "ecad-drc",
+ "ecad-edit",
+ "ecad-fill",
+ "ecad-geom",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+]
 
 [[package]]
 name = "ecad-migrate"
@@ -1634,6 +1703,22 @@ dependencies = [
  "ecad-schematic",
  "ecad-sexpr",
  "ecad-shape",
+]
+
+[[package]]
+name = "ecad-vna"
+version = "0.1.0"
+dependencies = [
+ "ecad-advice",
+ "ecad-antenna",
+ "ecad-board",
+ "ecad-channel",
+ "ecad-geom",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sim",
+ "ecad-wave",
+ "rayon",
 ]
 
 [[package]]

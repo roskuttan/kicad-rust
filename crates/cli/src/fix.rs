@@ -1,4 +1,4 @@
-use ecad_arrange::tall::{VARIABLES, limits};
+use ecad_arrange::tall::{limit, limits};
 use ecad_arrange::{FIELD, Wish, broken};
 use ecad_board::Board;
 use ecad_schematic::Design;
@@ -105,16 +105,7 @@ pub fn heights(path: &str, options: &[&str]) -> crate::Outcome {
             FREE => None,
             v => Some(v.trim_end_matches("mm").parse::<f64>().ok().filter(|v| (0.0..1000.0).contains(v)).ok_or(format!("{v} is no height"))?),
         };
-        ecad_project::change_file(path, |json| {
-            if !json["text_variables"].is_object() {
-                json["text_variables"] = serde_json::json!({});
-            }
-            let Some(all) = json["text_variables"].as_object_mut() else { return };
-            match mm {
-                Some(mm) => _ = all.insert(VARIABLES[side].into(), serde_json::json!(mm.to_string())),
-                None => _ = all.remove(VARIABLES[side]),
-            }
-        })?;
+        limit(path, side, mm)?;
     }
     let file = path.with_extension("kicad_pcb");
     let board = if file.exists() { Board::open(&file)? } else { Board::open_as(&file, ecad_board::BLANK)? };

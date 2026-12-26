@@ -17,7 +17,7 @@ mod stack;
 pub use body::{Body, Face, Hole, Mesh};
 pub use find::Finder;
 pub use heights::{Height, heights};
-pub use look::Look;
+pub use look::{Look, usual_masks};
 pub use parts::{Part, Room, Source};
 pub use place::Place;
 pub use shelf::Shelf;

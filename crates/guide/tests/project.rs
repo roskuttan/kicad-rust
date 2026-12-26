@@ -4,7 +4,7 @@ use ecad_board::Board;
 use ecad_guide::{Act, Change, Level, Path, Stage, State, course};
 use ecad_schematic::{Design, Nets, Page};
 
-const SYMBOLS: &str = r#"
+const SYMBOLS: &str = r##"
 (symbol "Device:R" (property "Reference" "R" (at 0 0 0)) (property "Value" "R" (at 0 0 0))
   (symbol "R_1_1"
     (pin passive line (at 0 3.81 270) (length 1.27) (name "~") (number "1"))
@@ -13,11 +13,17 @@ const SYMBOLS: &str = r#"
   (symbol "LED_1_1"
     (pin passive line (at -3.81 0 0) (length 2.54) (name "K") (number "1"))
     (pin passive line (at 3.81 0 180) (length 2.54) (name "A") (number "2"))))
+(symbol "Test:Chip" (property "Reference" "U" (at 0 0 0))
+  (symbol "Chip_1_1" (pin power_in line (at 0 0 0) (length 0) (name "VCC") (number "1"))))
+(symbol "power:+BATT" (power) (property "Reference" "#PWR" (at 0 0 0)) (property "Value" "+BATT" (at 0 0 0))
+  (symbol "+BATT_1_1" (pin power_in line (at 0 0 90) (length 0) (hide yes) (name "+BATT") (number "1"))))
+(symbol "power:PWR_FLAG" (power) (property "Reference" "#FLG" (at 0 0 0)) (property "Value" "PWR_FLAG" (at 0 0 0))
+  (symbol "PWR_FLAG_1_1" (pin power_out line (at 0 0 90) (length 0) (name "") (number "1"))))
 (symbol "Connector:Conn_01x02_Pin" (property "Reference" "J" (at 0 0 0))
   (symbol "Conn_01x02_Pin_1_1"
     (pin passive line (at 5.08 0 180) (length 3.81) (name "Pin_1") (number "1"))
     (pin passive line (at 5.08 -2.54 180) (length 3.81) (name "Pin_2") (number "2"))))
-"#;
+"##;
 
 /// A part whose pin 1 is at a place in millimetres.
 fn part(id: &str, name: &str, value: &str, at: (f64, f64), footprint: &str) -> String {
@@ -243,4 +249,34 @@ fn the_board_is_behind_once_wires_change() {
 fn checks_and_files_come_last() {
     let p = path(&design(&[]), None).checked(Vec::new(), 0);
     assert_eq!(p.step(Stage::Make).state, State::Ahead);
+}
+
+/// A chip with one supply pin at 110/50, and nothing else on its net but what the items add.
+fn chip() -> String {
+    part("Test:Chip", "U1", "guard", (110.0, 50.0), "")
+}
+
+#[test]
+fn power_may_come_through_a_resistor_or_from_outside() {
+    let feeds = |items: &[String]| {
+        let tips = path(&design(items), None);
+        !tips.steps.iter().flat_map(|s| &s.tips).any(|t| t.key == "no-supply")
+    };
+    // R1 from J1 to the chip. Its pins are at 60/46.19 and 60/53.81.
+    let resistor = part("Device:R", "R1", "470", (60.0, 50.0), "");
+    let jack = part(CONNECTOR, "J1", "Battery", (40.0, 50.0), "");
+    let through = wire([(60.0, 53.81), (110.0, 50.0)]);
+    let to_jack = wire([(45.08, 50.0), (60.0, 46.19)]);
+    let named = part("power:+BATT", "#PWR1", "+BATT", (60.0, 46.19), "");
+    let flag = part("power:PWR_FLAG", "#FLG1", "PWR_FLAG", (110.0, 50.0), "");
+    let base = vec![chip(), resistor, through];
+    let with = |more: &[&String]| {
+        let more = more.iter().map(|&s| s.clone());
+        base.iter().cloned().chain(more).collect::<Vec<_>>()
+    };
+    assert!(!feeds(&base));
+    assert!(feeds(&with(&[&jack, &to_jack, &named])));
+    // A line of a plug that is only pulled up feeds nobody.
+    assert!(!feeds(&with(&[&jack, &to_jack])));
+    assert!(feeds(&with(&[&flag])));
 }

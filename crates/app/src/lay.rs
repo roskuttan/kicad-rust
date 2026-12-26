@@ -1,17 +1,18 @@
 //! Finds places for all parts in the background, and lets one choose between the best layouts. The
-//! router tries them meanwhile, so that each one comes with its tracks.
+//! router tries them meanwhile, so that each one comes with its tracks. A board that somebody has
+//! laid tracks on stays as it is until one of them is picked.
 
 use crate::app::{App, Command};
-use crate::document::{Goal, Target};
+use crate::document::{Goal, Target, track_length};
 use crate::layers::chosen;
 use crate::mini::Mini;
 use crate::theme;
-use crate::ui::{Area, Side, id, text};
+use crate::ui::{Area, Side, Ui, id, text};
 use ecad_arrange::{Options, Proposal, arrange, old_tracks, try_out_with};
 use ecad_autoroute::Outcome;
 use ecad_board::{Board, EditError};
 use ecad_compute::Compute;
-use ecad_finish::{Ready, marked, ready};
+use ecad_finish::{About, Doubt, Ready, doubts, marked, ready};
 use ecad_roles::Drawn;
 use ecad_sexpr::NodeId;
 use std::collections::HashSet;
@@ -44,6 +45,35 @@ struct Layout {
     placed: Made,
     /// Once the router has tried it.
     routed: Option<Routed>,
+    /// What is wrong with it, once that is known.
+    doubts: Option<Vec<Doubt>>,
+    /// Millimetres of track and vias that people laid and that have to go for it.
+    lost: (f64, usize),
+}
+
+/// The board as it was, if it had tracks already.
+struct Own {
+    size: [f64; 2],
+    mini: Option<Mini>,
+    length: f64,
+    vias: usize,
+    doubts: Option<Vec<Doubt>>,
+    /// It is the one on the screen.
+    is_on: bool,
+}
+
+impl Own {
+    /// `None` if nothing on this board would be missed.
+    fn of(board: &Board) -> Option<Own> {
+        (!board.tracks.is_empty()).then(|| Own {
+            size: size_of(board),
+            mini: Mini::of_board(board),
+            length: board.tracks.iter().map(track_length).sum::<f64>() / 1e6,
+            vias: board.vias.len(),
+            doubts: None,
+            is_on: true,
+        })
+    }
 }
 
 struct Routed {
@@ -83,7 +113,11 @@ struct Trial {
     watch: Arc<ecad_compute::Watch>,
     /// The same layouts, the best one first.
     result: Answer,
+    checks: Option<Checks>,
 }
+
+/// What is wrong with the layouts, one after the other, and with the board as it was.
+type Checks = Receiver<(Option<usize>, Vec<Doubt>)>;
 
 impl Drop for Trial {
     fn drop(&mut self) {
@@ -94,17 +128,32 @@ impl Drop for Trial {
 struct Choice {
     /// Shown until the board changes.
     version: usize,
+    own: Option<Own>,
     all: Vec<Layout>,
     layers: Option<String>,
+    /// The parts that are not where they are wanted.
+    unmet: Vec<String>,
+    /// Those that are, though others are there.
+    on_others: Vec<String>,
     chosen: usize,
     /// Somebody chose it, so it stays the chosen one.
     is_picked: bool,
     /// Whether the board gets the tracks as well, as soon as they are known.
     with_tracks: bool,
     trial: Option<Trial>,
+    checks: Option<Checks>,
 }
 
 impl Choice {
+    fn proposal(&self) -> &Proposal {
+        &self.all[self.chosen].proposal
+    }
+
+    /// Whether the board is still as it was.
+    fn is_own(&self) -> bool {
+        self.own.as_ref().is_some_and(|o| o.is_on)
+    }
+
     fn board(&self) -> &Board {
         let l = &self.all[self.chosen];
         l.routed.as_ref().filter(|_| self.with_tracks).map_or(&l.placed.board, |r| &r.made.board)
@@ -128,7 +177,8 @@ impl Layouts {
 
     /// Whether the board of this version has its parts where we put all of them.
     pub(crate) fn made(&self, version: usize) -> bool {
-        self.gets_tracks && self.choice.as_ref().is_some_and(|c| c.version == version)
+        self.gets_tracks
+            && self.choice.as_ref().is_some_and(|c| c.version == version && !c.is_own())
     }
 }
 
@@ -160,9 +210,26 @@ fn work(own: &Ready, options: &Options, watch: &Watch) -> Result<Vec<Layout>, Ed
 
 fn layout(own: &Ready, proposal: Proposal, routed: Option<Routed>) -> Result<Layout, EditError> {
     let placed = made(own, &proposal, None)?;
-    let edge = ecad_shape::closed::board_area(&placed.board, 10_000).area.bounds();
-    let (w, h) = edge.size();
-    Ok(Layout { size: [w as f64 / 1e6, h as f64 / 1e6], placed, proposal, routed })
+    let left: HashSet<NodeId> = placed.board.tracks.iter().map(|t| t.node).collect();
+    let gone = own.board.tracks.iter().filter(|t| !left.contains(&t.node));
+    let left_vias: HashSet<NodeId> = placed.board.vias.iter().map(|v| v.node).collect();
+    let vias = own.board.vias.iter().filter(|v| !left_vias.contains(&v.node)).count();
+    let lost = (gone.map(track_length).sum::<f64>() / 1e6, vias);
+    Ok(Layout { size: size_of(&placed.board), placed, proposal, routed, doubts: None, lost })
+}
+
+/// Width and height in millimetres.
+fn size_of(board: &Board) -> [f64; 2] {
+    let (w, h) = ecad_shape::closed::board_area(board, 10_000).area.bounds().size();
+    [w as f64 / 1e6, h as f64 / 1e6]
+}
+
+/// What is wrong with a board once its copper areas are filled anew.
+fn faults(mut board: Board) -> Vec<Doubt> {
+    let poured = ecad_fill::refill(board.clone());
+    // If that fails, the areas are found to be wrong.
+    let _ = board.edit("Fill", |e| poured.store(e));
+    doubts(&board, false)
 }
 
 /// Lets the router find out which layout is the best one.
@@ -192,6 +259,39 @@ fn try_all(
 fn is_same(a: &Proposal, b: &Proposal) -> bool {
     let places = |p: &Proposal| p.moves.iter().map(|m| (m.node, m.to)).collect::<Vec<_>>();
     a.outline == b.outline && places(a) == places(b)
+}
+
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// One of the boards to choose from. Says whether it was picked, and where its words go.
+fn field(ui: &mut Ui, key: u64, row: Area, is_chosen: bool, mini: &Option<Mini>) -> (bool, Area) {
+    let r = ui.sense(key, row);
+    if is_chosen || r.hovered {
+        ui.fill(row, 0.0, if is_chosen { theme::PRESSED } else { theme::HOVER });
+    }
+    if is_chosen {
+        ui.fill(Area { w: 3.0, ..row }, 0.0, ui.light);
+    }
+    let mut inner = row.inset(theme::PADDING, 8.0);
+    if let Some(mini) = mini {
+        mini.draw(ui, inner.cut_left(116.0));
+    }
+    inner.cut_left(12.0);
+    inner.cut_top(4.0);
+    (r.clicked && !is_chosen, inner)
+}
+
+/// Whether the board is right, apart from open connections, as those are said already.
+fn verdict(ui: &mut Ui, mut at: Area, doubts: &Option<Vec<Doubt>>) {
+    let Some(doubts) = doubts else { return };
+    let is_wrong = doubts.iter().any(|d| d.about != About::Connections);
+    let (words, color) = match is_wrong {
+        true => ("Has mistakes", theme::WARNING),
+        false => ("No mistakes", theme::QUIET),
+    };
+    ui.text(at.cut_top(STEP), Side::Left, words, text(theme::SMALL, color));
 }
 
 impl App {
@@ -237,18 +337,21 @@ impl App {
             let (board, watch) = (doc.board.clone(), Arc::new(Watch::default()));
             let (send_tried, tried) = channel();
             let routing = Arc::new(ecad_compute::Watch::default());
-            let trial = Some(Trial { watch: routing.clone(), result: tried });
+            let (send_checked, checks) = channel();
+            let trial = Some(Trial { watch: routing.clone(), result: tried, checks: Some(checks) });
             let running =
                 Running { board: Arc::downgrade(&board), watch: watch.clone(), result, trial };
             let design = self.halves().find_map(|d| d.pages.as_ref()).map(|p| p.design.clone());
             let (compute, wake) = (self.compute.clone(), self.wake.clone());
             let is_new = only.is_none();
+            let is_missed = is_new && !board.tracks.is_empty();
             // Its own thread, as the work itself spreads over the pool.
             std::thread::spawn(move || {
                 let drawn = design.map_or_else(Drawn::default, |d| Drawn::of(&d));
                 // The board is to be free again before anyone looks at the result.
                 let own = Board::clone(&board);
                 drop(board);
+                let was = is_missed.then(|| own.clone());
                 let wish = chosen(&own);
                 let own = if is_new { marked(own) } else { own };
                 let own = match ready(own, &drawn, is_new, wish) {
@@ -267,10 +370,23 @@ impl App {
                     return;
                 }
                 wake();
-                if !all.is_empty()
-                    && !routing.is_stopped()
-                    && send_tried.send(try_all(&own, all, &compute, &routing).map(found)).is_ok()
-                {
+                if all.is_empty() || routing.is_stopped() {
+                    return;
+                }
+                let tried = try_all(&own, all, &compute, &routing);
+                let routed = tried.iter().flatten().filter_map(|l| l.routed.as_ref());
+                let boards: Vec<Board> = routed.map(|r| r.made.board.clone()).collect();
+                if send_tried.send(tried.map(found)).is_err() {
+                    return;
+                }
+                wake();
+                let layouts = boards.into_iter().enumerate().map(|(i, b)| (Some(i), b));
+                for (i, b) in was.map(|b| (None, b)).into_iter().chain(layouts) {
+                    let found = compute.pool.install(|| faults(b));
+                    // Nobody waits for it once the choice is made.
+                    if send_checked.send((i, found)).is_err() {
+                        return;
+                    }
                     wake();
                 }
             });
@@ -279,9 +395,16 @@ impl App {
         }
         let Some(running) = &self.layouts.running else {
             let version = doc.versions.now();
-            if self.layouts.choice.as_ref().is_some_and(|c| c.version != version) {
-                self.layouts.choice = None;
+            if let Some(c) = self.layouts.choice.as_mut().filter(|c| c.version != version) {
+                match &mut c.own {
+                    // An undo leads back to the board as it was, and the others are still there.
+                    Some(own) if !own.is_on && c.version == version + 1 => {
+                        (own.is_on, c.is_picked, c.version) = (true, true, version);
+                    }
+                    _ => self.layouts.choice = None,
+                }
             }
+            self.look_at_doubts();
             return self.look_at_trial();
         };
         if !std::ptr::eq(running.board.as_ptr(), Arc::as_ptr(&doc.board)) {
@@ -304,17 +427,41 @@ impl App {
                 self.tell("There is nothing that may move".to_owned(), false);
             }
             Ok(Found { all, layers }) => {
+                let own = Own::of(&doc.board).filter(|_| self.layouts.gets_tracks);
                 let choice = Choice {
-                    version: 0,
+                    version: doc.versions.now(),
+                    own,
                     all,
                     layers,
+                    unmet: Vec::new(),
+                    on_others: Vec::new(),
                     chosen: 0,
                     is_picked: false,
                     with_tracks: self.layouts.gets_tracks,
                     trial,
+                    checks: None,
                 };
+                if choice.is_own() {
+                    self.layouts.choice = Some(choice);
+                    return;
+                }
                 self.take_layout(choice, false);
                 self.run(Command::Fit);
+            }
+        }
+    }
+
+    /// Takes what is wrong with the layouts.
+    fn look_at_doubts(&mut self) {
+        let Some(choice) = &mut self.layouts.choice else { return };
+        let Some(checks) = &choice.checks else { return };
+        while let Ok((i, found)) = checks.try_recv() {
+            let place = match i {
+                Some(i) => choice.all.get_mut(i).map(|l| &mut l.doubts),
+                None => choice.own.as_mut().map(|o| &mut o.doubts),
+            };
+            if let Some(place) = place {
+                *place = Some(found);
             }
         }
     }
@@ -332,7 +479,7 @@ impl App {
             Err(TryRecvError::Disconnected) => Err("this program has a fault there".to_owned()),
             Ok(tried) => tried.map_err(|e| e.to_string()),
         };
-        choice.trial = None;
+        choice.checks = choice.trial.take().and_then(|mut t| t.checks.take());
         let all = match tried {
             Ok(found) => found.all,
             Err(e) => return self.tell(format!("The layouts could not be routed: {e}"), true),
@@ -342,7 +489,7 @@ impl App {
         let same = all.iter().position(|l| is_same(&l.proposal, before)).unwrap_or(0);
         choice.chosen = if choice.is_picked { same } else { 0 };
         choice.all = all;
-        if !choice.with_tracks && choice.chosen == same {
+        if choice.is_own() || (!choice.with_tracks && choice.chosen == same) {
             self.layouts.choice = Some(choice);
             return;
         }
@@ -355,7 +502,8 @@ impl App {
 
     /// Whether the tracks of the layout on the board are known, but not on it. Then they come.
     pub(crate) fn take_known_tracks(&mut self) -> bool {
-        let is_known = |c: &mut Choice| !c.with_tracks && c.all[c.chosen].routed.is_some();
+        let is_known =
+            |c: &mut Choice| !c.is_own() && !c.with_tracks && c.all[c.chosen].routed.is_some();
         let Some(mut choice) = self.layouts.choice.take_if(is_known) else {
             // The router is wanted for this one alone now.
             if let Some(choice) = &mut self.layouts.choice {
@@ -371,13 +519,23 @@ impl App {
     /// Goes on with one of the layouts, in place of the one before.
     fn take_layout(&mut self, mut choice: Choice, instead: bool) {
         self.drop_tool();
-        if instead {
+        if instead && !choice.is_own() {
             self.run(Command::Undo);
+        }
+        if let Some(own) = &mut choice.own {
+            own.is_on = false;
         }
         let Some(doc) = &mut self.doc else { return };
         let old = Board::clone(&doc.board);
         doc.take_board(choice.board().clone().in_place_of(old, "Place parts"));
         choice.version = doc.versions.now();
+        let moved: Vec<NodeId> = choice.proposal().moves.iter().map(|m| m.node).collect();
+        let unmet = ecad_arrange::wish::misplaced(&doc.board).into_iter();
+        let name = |n: NodeId| doc.board.footprints.iter().find(|f| f.node == n);
+        let names = unmet.filter(|b| moved.contains(&b.node)).filter_map(|b| name(b.node));
+        choice.unmet = names.map(|f| f.reference().to_owned()).collect();
+        let names = choice.proposal().on_others.iter().filter_map(|n| name(*n));
+        choice.on_others = names.map(|f| f.reference().to_owned()).collect();
         self.layouts.choice = Some(choice);
         self.after_change();
         self.notice = None;
@@ -402,6 +560,31 @@ impl App {
         }
     }
 
+    /// Goes back to the board as it was, with the layouts still there to choose from.
+    pub fn keep_own_layout(&mut self) {
+        let is_other = |c: &mut Choice| c.own.is_some() && !c.is_own();
+        let Some(mut choice) = self.layouts.choice.take_if(is_other) else { return };
+        self.drop_tool();
+        self.run(Command::Undo);
+        let Some(doc) = &self.doc else { return };
+        if let Some(own) = &mut choice.own {
+            own.is_on = true;
+        }
+        (choice.is_picked, choice.version) = (true, doc.versions.now());
+        self.layouts.choice = Some(choice);
+        self.after_change();
+        self.run(Command::Fit);
+        self.notice = None;
+    }
+
+    /// Whether the board is still as it was while there are layouts to choose from, and whether it
+    /// is known what is wrong with each of them.
+    pub fn layouts_wait(&self) -> Option<(bool, bool)> {
+        let c = self.layouts.choice.as_ref()?;
+        let is_known = c.own.as_ref().is_none_or(|o| o.doubts.is_some());
+        Some((c.is_own(), is_known && c.all.iter().all(|l| l.doubts.is_some())))
+    }
+
     pub(crate) fn layouts_panel(&mut self, area: Area) {
         let mut rest = area.inset(theme::PADDING, 10.0);
         let title = text(theme::TITLE, theme::TEXT).semibold();
@@ -424,11 +607,59 @@ impl App {
         };
         let mut row = rest.cut_top(theme::BUTTON);
         let done = self.ui.main_button("Done", row.cut_right(72.0));
-        let head = if choice.all.len() > 1 { "Choose a layout" } else { "All parts are placed" };
-        self.ui.text(row, Side::Left, head, title);
-        let words = choice.layers.as_deref().map(|l| self.ui.wrapped(l, rest.w, 3, quiet));
-        for line in words.iter().flatten() {
-            self.ui.text(rest.cut_top(STEP), Side::Left, line, quiet);
+        let head = match (choice.all.len(), choice.proposal().moves.len()) {
+            (2.., _) => "Choose a layout".to_owned(),
+            (_, 1) if !self.layouts.gets_tracks => "1 part is placed".to_owned(),
+            (_, n) if !self.layouts.gets_tracks => format!("{n} parts are placed"),
+            _ => "All parts are placed".to_owned(),
+        };
+        self.ui.text(row, Side::Left, &head, title);
+        let (keys, is_all) = (self.keys_for(Command::Arrange), self.layouts.gets_tracks);
+        let mut said = Vec::new();
+        for (names, what) in
+            [(&choice.unmet, "No room"), (&choice.on_others, "Something is in the way")]
+        {
+            let names = names.join(", ");
+            match is_all {
+                _ if names.is_empty() => {}
+                true => said.push(format!("{what} where they are wanted: {names}")),
+                false => said.push(format!(
+                    "{what} for {names} at that place while the others stay. {keys} places all anew."
+                )),
+            }
+        }
+        let is_own = choice.is_own();
+        let l = &choice.all[choice.chosen];
+        let mut plain = None;
+        let known = match &choice.own {
+            Some(own) if is_own => {
+                said.clear();
+                plain = Some("Your board stays as it is until you pick another one".to_owned());
+                &own.doubts
+            }
+            own => {
+                let (mm, vias) = l.lost;
+                if own.is_some() && mm > 0.0 {
+                    let vias = count(vias, "via", "vias");
+                    plain = Some(format!("Your {mm:.0} mm of track and {vias} go for this one"));
+                }
+                &l.doubts
+            }
+        };
+        // Without its tracks nothing but these is wrong with it.
+        let is_whole = is_own || choice.with_tracks;
+        said.extend(known.iter().flatten().filter(|_| is_whole).map(|d| d.text.clone()));
+        for words in said {
+            let warning = text(theme::SMALL, theme::WARNING);
+            for line in self.ui.wrapped(&words, rest.w, 3, warning) {
+                self.ui.text(rest.cut_top(STEP), Side::Left, &line, warning);
+            }
+        }
+        let words = choice.layers.as_deref().filter(|_| !is_own);
+        for words in plain.as_deref().into_iter().chain(words) {
+            for line in self.ui.wrapped(words, rest.w, 3, quiet) {
+                self.ui.text(rest.cut_top(STEP), Side::Left, &line, quiet);
+            }
         }
         rest.cut_top(8.0);
         let mut switch = false;
@@ -445,51 +676,50 @@ impl App {
             let part = done as f32 / total.max(1) as f32;
             self.ui.fill(Area { w: line.w * part.min(1.0), ..line }, 2.0, self.ui.light);
             rest.cut_top(8.0);
-        } else if choice.all[choice.chosen].routed.is_some() {
+        } else if !is_own && l.routed.is_some() {
             let row = rest.cut_top(24.0);
             switch = self.ui.check("with tracks", row, "With its tracks", choice.with_tracks);
             rest.cut_top(8.0);
         }
-        let (mut pick, mut go) = (None, None);
+        let (mut pick, mut go, mut keep) = (None, None, false);
         let place = Area { x: area.x, w: area.w, ..rest };
         let doc = self.doc.as_ref();
         self.ui.scrolled("layouts", place, |ui, at| {
             let mut y = at.y;
+            let name = text(theme::BODY, theme::TEXT).medium();
+            let warning = text(theme::SMALL, theme::WARNING);
+            if let Some(own) = &choice.own {
+                let row = Area::new(at.x, y, at.w, PICTURE);
+                y += PICTURE;
+                let (clicked, mut inner) = field(ui, id("own layout"), row, is_own, &own.mini);
+                keep = clicked;
+                ui.text(inner.cut_top(20.0), Side::Left, "Yours", name);
+                let [w, h] = own.size;
+                let size = format!("{w:.0} × {h:.0} mm");
+                ui.text(inner.cut_top(STEP), Side::Left, &size, quiet);
+                let words = format!("{:.0} mm, {}", own.length, count(own.vias, "via", "vias"));
+                ui.text(inner.cut_top(STEP), Side::Left, &words, quiet);
+                verdict(ui, inner, &own.doubts);
+            }
             for (i, l) in choice.all.iter().enumerate() {
                 let row = Area::new(at.x, y, at.w, PICTURE);
                 y += PICTURE;
-                let r = ui.sense(id(("layout", i)), row);
-                let is_chosen = i == choice.chosen;
-                if is_chosen || r.hovered {
-                    let color = if is_chosen { theme::PRESSED } else { theme::HOVER };
-                    ui.fill(row, 0.0, color);
-                }
-                if is_chosen {
-                    ui.fill(Area { w: 3.0, ..row }, 0.0, ui.light);
-                }
-                if r.clicked && !is_chosen {
+                let made = l.routed.as_ref().map_or(&l.placed, |r| &r.made);
+                let is_chosen = !is_own && i == choice.chosen;
+                let (clicked, mut inner) = field(ui, id(("layout", i)), row, is_chosen, &made.mini);
+                if clicked {
                     pick = Some(i);
                 }
-                let mut inner = row.inset(theme::PADDING, 8.0);
-                let made = l.routed.as_ref().map_or(&l.placed, |r| &r.made);
-                if let Some(mini) = &made.mini {
-                    mini.draw(ui, inner.cut_left(116.0));
-                }
-                inner.cut_left(12.0);
-                inner.cut_top(12.0);
                 let [w, h] = l.size;
                 let size = format!("{w:.0} × {h:.0} mm");
-                let name = text(theme::BODY, theme::TEXT).medium();
                 ui.text(inner.cut_top(20.0), Side::Left, &size, name);
-                let warning = text(theme::SMALL, theme::WARNING);
                 if let Some(r) = &l.routed {
                     let (words, style) = match r.open {
                         0 => (format!("All {} connected", r.wanted), quiet),
                         n => (format!("{n} of {} open", r.wanted), warning),
                     };
                     ui.text(inner.cut_top(STEP), Side::Left, &words, style);
-                    let vias = if r.vias == 1 { "via" } else { "vias" };
-                    let words = format!("{:.0} mm, {} {vias}", r.length, r.vias);
+                    let words = format!("{:.0} mm, {}", r.length, count(r.vias, "via", "vias"));
                     ui.text(inner.cut_top(STEP), Side::Left, &words, quiet);
                 } else {
                     let track = format!("About {:.0} mm of track", l.proposal.report.length);
@@ -499,12 +729,16 @@ impl App {
                 if bad > 0 {
                     let words = format!("{bad} without room");
                     ui.text(inner.cut_top(STEP), Side::Left, &words, warning);
+                } else {
+                    verdict(ui, inner, &l.doubts);
                 }
+            }
+            if is_own {
+                return y - at.y;
             }
             let head = Area::new(at.x, y + 8.0, at.w, 24.0).inset(theme::PADDING, 0.0);
             ui.text(head, Side::Left, "Why each part is where it is", quiet);
             y += 34.0;
-            let l = &choice.all[choice.chosen];
             for (i, m) in l.proposal.moves.iter().enumerate().filter(|(_, m)| !m.reason.is_empty())
             {
                 let w = at.w - 2.0 * theme::PADDING - 44.0;
@@ -533,6 +767,8 @@ impl App {
         });
         if done {
             self.layouts.choice = None;
+        } else if keep {
+            self.keep_own_layout();
         } else if switch {
             if let Some(mut choice) = self.layouts.choice.take() {
                 choice.with_tracks = !choice.with_tracks;

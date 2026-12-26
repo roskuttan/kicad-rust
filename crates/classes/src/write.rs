@@ -49,6 +49,51 @@ fn list<'a>(json: &'a mut Value, key: &str) -> &'a mut Vec<Value> {
     list.as_array_mut().expect("just made")
 }
 
+/// Puts net classes and what nets are in them into the content of a `.kicad_pro` file, in place of those
+/// that `is_ours` knows by their names.
+pub fn set_classes(json: &mut Value, is_ours: &dyn Fn(&str) -> bool, new: Vec<Value>, new_patterns: Vec<Value>) {
+    if !json.is_object() {
+        *json = json!({});
+    }
+    let nets = &mut json["net_settings"];
+    bring_up_to_date(nets);
+    let classes = list(nets, "classes");
+    classes.retain(|c| !c["name"].as_str().is_some_and(is_ours));
+    let last = classes.iter().filter_map(|c| c["priority"].as_i64()).filter(|&p| p < i64::from(i32::MAX)).max();
+    let first = last.map_or(0, |p| p + 1);
+    classes.extend(new.into_iter().zip(first..).map(|(mut class, priority)| {
+        class["priority"] = priority.into();
+        class
+    }));
+    let patterns = list(nets, "netclass_patterns");
+    patterns.retain(|p| !p["netclass"].as_str().is_some_and(is_ours));
+    patterns.extend(new_patterns);
+}
+
+/// The new content of a `.kicad_dru` file with these rules between two lines that mark them, in place of
+/// those that were there. `None` if there is nothing to write and no file.
+pub fn set_block(old: Option<&str>, [begin, end]: [&str; 2], rules: &str) -> Option<String> {
+    let mut rest = old.unwrap_or_default().to_owned();
+    if let Some(start) = rest.find(begin) {
+        let after = rest[start..].find(end).map_or(rest.len(), |e| start + e + end.len());
+        rest.replace_range(start..after, "");
+    }
+    if rules.is_empty() {
+        return old.map(|_| rest);
+    }
+    // Later rules win, so ours come first.
+    let version = "(version 1)";
+    let (head, tail) = match rest.find(version) {
+        Some(at) => (rest[..at].to_owned() + version, rest[at + version.len()..].trim_start().to_owned()),
+        None => (version.to_owned(), rest.trim_start().to_owned()),
+    };
+    let mut out = format!("{head}\n\n{begin}\n{rules}{end}\n");
+    if !tail.is_empty() {
+        let _ = write!(out, "\n{tail}");
+    }
+    Some(out)
+}
+
 /// All that we write into the files of a project.
 #[derive(Default)]
 pub(crate) struct Ours {
@@ -117,22 +162,7 @@ impl Ours {
 
     /// Changes the content of a `.kicad_pro` file. What an earlier plan wrote there goes.
     pub(crate) fn change_settings(self, json: &mut Value) {
-        if !json.is_object() {
-            *json = json!({});
-        }
-        let nets = &mut json["net_settings"];
-        bring_up_to_date(nets);
-        let classes = list(nets, "classes");
-        classes.retain(|c| !c["name"].as_str().is_some_and(is_ours));
-        let last = classes.iter().filter_map(|c| c["priority"].as_i64()).filter(|&p| p < i64::from(i32::MAX)).max();
-        let first = last.map_or(0, |p| p + 1);
-        classes.extend(self.classes.into_iter().zip(first..).map(|(mut class, priority)| {
-            class["priority"] = priority.into();
-            class
-        }));
-        let patterns = list(nets, "netclass_patterns");
-        patterns.retain(|p| !p["netclass"].as_str().is_some_and(is_ours));
-        patterns.extend(self.patterns);
+        set_classes(json, &is_ours, self.classes, self.patterns);
 
         let profiles = &mut json["tuning_profiles"];
         list(profiles, PROFILES);
@@ -165,25 +195,7 @@ impl Ours {
 
     /// The new content of a `.kicad_dru` file. `None` if there is nothing to write and no file.
     pub(crate) fn change_rules(&self, old: Option<&str>) -> Option<String> {
-        let mut rest = old.unwrap_or_default().to_owned();
-        if let Some(start) = rest.find(BEGIN) {
-            let end = rest[start..].find(END).map_or(rest.len(), |e| start + e + END.len());
-            rest.replace_range(start..end, "");
-        }
-        if self.rules.is_empty() {
-            return old.map(|_| rest);
-        }
-        // Later rules win, so ours come first.
-        let version = "(version 1)";
-        let (head, tail) = match rest.find(version) {
-            Some(at) => (rest[..at].to_owned() + version, rest[at + version.len()..].trim_start().to_owned()),
-            None => (version.to_owned(), rest.trim_start().to_owned()),
-        };
-        let mut out = format!("{head}\n\n{BEGIN}\n{}{END}\n", self.rules);
-        if !tail.is_empty() {
-            let _ = write!(out, "\n{tail}");
-        }
-        Some(out)
+        set_block(old, [BEGIN, END], &self.rules)
     }
 
     /// Writes it to the project and the rules next to a board.

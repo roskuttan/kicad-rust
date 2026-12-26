@@ -416,12 +416,13 @@ impl Engine {
         for device in &self.devices {
             device.limit_step(&self.sim, &mut longest);
         }
-        // The first order bears steps that get longer quickly, as long as they are far from the error
-        // that is allowed. This error goes with the square of the step.
+        // Both orders bear steps that get longer quickly, as long as they are far from the error
+        // that is allowed. That of the first order goes with the square of the step.
         let most = match self.sim.order {
-            1 => (0.1 * (longest * step).sqrt()).clamp(2.0 * step, self.growth * step),
-            _ => 2.0 * step,
+            1 => 0.1 * (longest * step).sqrt(),
+            _ => 0.1 * longest,
         };
+        let most = most.clamp(2.0 * step, self.growth * step);
         longest.min(most)
     }
 
@@ -509,11 +510,6 @@ impl Engine {
         if self.sim.time > self.sim.breaks.times[0] {
             self.sim.breaks.next();
         }
-    }
-
-    /// Lets go of how the equations were solved so far, after a large change of a part.
-    pub fn forget(&mut self) {
-        self.factors = None;
     }
 
     /// Takes one step in time, a shorter one if need be.

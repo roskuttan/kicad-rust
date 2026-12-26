@@ -21,23 +21,24 @@ const fn rgb(r: u8, g: u8, b: u8, a: f32) -> [f32; 4] {
 
 const MASK: f32 = 0.83;
 
-/// The names that KiCad offers, and how its 3D viewer shows them.
+/// The names that KiCad offers, as such boards look when they come from the factory. Green and black
+/// are measured in a photo.
 const MASKS: [(&str, [f32; 4]); 16] = [
-    ("Green", rgb(20, 51, 36, MASK)),
+    ("Green", rgb(3, 78, 48, MASK)),
     ("Light Green", rgb(91, 168, 12, MASK)),
     ("Saturated Green", rgb(13, 104, 11, MASK)),
-    ("Red", rgb(181, 19, 21, MASK)),
+    ("Red", rgb(152, 14, 20, MASK)),
     ("Light Red", rgb(210, 40, 14, MASK)),
     ("Red/Orange", rgb(239, 53, 41, MASK)),
-    ("Blue", rgb(2, 59, 162, MASK)),
+    ("Blue", rgb(6, 48, 132, MASK)),
     ("Light Blue 1", rgb(54, 79, 116, MASK)),
     ("Light Blue 2", rgb(61, 85, 130, MASK)),
     ("Green/Blue", rgb(21, 70, 80, MASK)),
-    ("Black", rgb(11, 11, 11, MASK)),
-    ("White", rgb(245, 245, 245, MASK)),
-    ("Purple", rgb(32, 2, 53, MASK)),
+    ("Black", rgb(11, 13, 16, MASK)),
+    ("White", rgb(226, 227, 224, MASK)),
+    ("Purple", rgb(52, 14, 84, MASK)),
     ("Light Purple", rgb(119, 31, 91, MASK)),
-    ("Yellow", rgb(194, 195, 0, MASK)),
+    ("Yellow", rgb(200, 158, 8, MASK)),
     ("User defined", rgb(128, 128, 128, MASK)),
 ];
 const SILKS: [(&str, [f32; 4]); 7] = [
@@ -60,6 +61,12 @@ const COPPER: [f32; 4] = rgb(184, 115, 50, 1.0);
 const GOLD: [f32; 4] = rgb(191, 156, 59, 1.0);
 const SILVER: [f32; 4] = rgb(213, 213, 213, 1.0);
 const TIN: [f32; 4] = rgb(176, 176, 176, 1.0);
+
+/// The colours that every maker has, by the names that KiCad knows, and how they look.
+pub fn usual_masks() -> impl Iterator<Item = (&'static str, [f32; 4])> {
+    let usual = ["Green", "Red", "Yellow", "Blue", "White", "Black", "Purple"];
+    usual.into_iter().filter_map(|u| MASKS.iter().find(|m| m.0 == u).copied())
+}
 
 impl Look {
     pub fn new(board: &Board) -> Look {

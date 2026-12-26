@@ -198,3 +198,25 @@ fn a_schematic_gives_several_boards_to_choose_from() {
     // Nothing is left of tries that were not worth it.
     assert_eq!(fs::read_dir(&to).unwrap().count(), all.len());
 }
+
+/// Ground beside the mains comes before all other doubts.
+#[test]
+fn no_files_without_a_word_about_the_mains() {
+    let pad = |number: &str, net: &str, x: i32| {
+        format!(r#"(pad "{number}" smd rect (at {x} 0) (size 1 1) (layers "F.Cu") (net "{net}") (pinfunction "{number}") (pintype "passive"))"#)
+    };
+    let part = |lib: &str, name: &str, y: i32, pads: String| {
+        format!(
+            r#"(footprint "{lib}" (layer "F.Cu") (at 0 {y}) (property "Reference" "{name}" (at 0 0) (layer "F.SilkS"))
+            (property "Value" "{name}" (at 0 0) (layer "F.Fab")) {pads})"#
+        )
+    };
+    let text = format!(
+        r#"(kicad_pcb (version 20260206) (generator "test") (layers (0 "F.Cu" signal) (2 "B.Cu" signal)) {}{})"#,
+        part("TerminalBlock:TerminalBlock_1x02", "J1", 0, pad("1", "/AC_L", 0) + &pad("2", "/AC_N", 8)),
+        part("Connector:PinHeader_1x02", "J2", 3, pad("1", "+5V", 0) + &pad("2", "GND", 8)),
+    );
+    let doubts = ecad_finish::doubts(&Board::parse(text).unwrap(), false);
+    assert_eq!(doubts[0].about, About::Isolation);
+    assert!(doubts[0].text.contains("(mains)"), "{}", doubts[0].text);
+}

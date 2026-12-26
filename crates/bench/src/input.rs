@@ -2,6 +2,7 @@
 
 use crate::cell::USUAL;
 use crate::element::{Curve, Does, Element, End};
+use crate::module::Takes;
 use crate::stand::{Builder, is_supply};
 use crate::view::{Rails, View, is_called};
 use ecad_board::NetId;
@@ -21,6 +22,8 @@ pub struct Input {
     pub is_guess: bool,
     /// How many cells of a battery that can be charged are in a row. None if it is something else.
     pub cells: u32,
+    /// Whether these are the mains, taken as a voltage that stays.
+    pub is_mains: bool,
 }
 
 /// Resistors up to this many ohms still pass power on.
@@ -33,6 +36,8 @@ const LOSES: f64 = 0.3;
 
 /// The resistance of a supply with its cable, in ohms.
 const CABLE: f64 = 0.01;
+/// That of the mains up to a plug.
+const WIRES: f64 = 0.4;
 /// That of a cell with its contacts and what is inside.
 const CELL: f64 = 0.08;
 
@@ -200,6 +205,8 @@ struct Behind {
     /// The least that its regulators need.
     least: f64,
     has_amplifiers: bool,
+    /// Whether something there is made for the mains.
+    is_mains: bool,
 }
 
 fn behind(b: &Builder, rails: &Rails, rail: u32) -> Behind {
@@ -216,8 +223,14 @@ fn behind(b: &Builder, rails: &Rails, rail: u32) -> Behind {
     while ways.iter().any(|&(from, to, _)| found.contains(&from) && found.insert(to)) {}
     let on = |end: End| end.net(v).is_some_and(|n| found.contains(&rails.of(n)));
     let volts = found.iter().find_map(|&r| rails.volts[r as usize]);
-    let mut out = Behind { volts, least: 0.0, has_amplifiers: false };
+    let mut out = Behind { volts, least: 0.0, has_amplifiers: false, is_mains: false };
     for e in &b.elements {
+        let is_fed = matches!(e.does, Does::Switching { .. }) && on(e.ends[0]);
+        if let Some(own) = is_fed.then(|| v.module(e.part)).flatten() {
+            out.volts = out.volts.or(Some(own.told.takes.usual()));
+            out.is_mains |= own.told.takes == Takes::Mains;
+            continue;
+        }
         let least = match e.does {
             Does::Linear { volts, drop, .. } if on(e.ends[0]) => volts.abs() + drop.max(0.2) + 0.3,
             Does::Switching { volts, is_up: false, .. } if on(e.ends[0]) => volts.abs() + 1.0,
@@ -236,7 +249,7 @@ fn behind(b: &Builder, rails: &Rails, rail: u32) -> Behind {
 /// The voltage that a rail probably has. `text` tells about the part that brings it.
 fn guess(b: &Builder, rails: &Rails, rail: u32, entry: Option<(Kind, &str)>) -> f64 {
     let v = &b.view;
-    let Behind { volts, least, has_amplifiers } = behind(b, rails, rail);
+    let Behind { volts, least, has_amplifiers, .. } = behind(b, rails, rail);
     let called = |words: &[&str]| {
         rails.nets[rail as usize].iter().any(|&n| is_called(&v.net_name(n).to_uppercase(), words))
     };
@@ -340,7 +353,12 @@ impl Builder<'_> {
         rails.learn(v.net(r), volts);
         let element = self.elements.len();
         let is_battery = v.part(r.part).kind == Kind::Battery || is_cell(&v, r);
-        let ohms = if is_battery { CELL } else { CABLE };
+        let is_mains = behind(self, rails, rail).is_mains;
+        let ohms = match (is_battery, is_mains) {
+            (true, _) => CELL,
+            (_, true) => WIRES,
+            _ => CABLE,
+        };
         self.add(r.part, Does::Source { volts, ohms }, [End::Pad(r), v.ground(r.part)]);
         let (net, part) = (rails.main(&v, rail), Some(r.part));
         let cells = if is_battery && battery_volts(&about) == USUAL {
@@ -348,7 +366,7 @@ impl Builder<'_> {
         } else {
             0
         };
-        inputs.push(Input { element, net, part, volts, is_guess: told.is_none(), cells });
+        inputs.push(Input { element, net, part, volts, is_guess: told.is_none(), cells, is_mains });
     }
 
     /// Connects power at every connector that seems to bring it. `is_last`: whatever still has none
@@ -449,6 +467,7 @@ impl Builder<'_> {
                 volts,
                 is_guess: told.is_none(),
                 cells: 0,
+                is_mains: behind(self, rails, rail).is_mains,
             });
             fed.insert(rail);
             spread(self, rails, &mut fed);

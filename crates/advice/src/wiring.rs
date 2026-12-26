@@ -2,13 +2,13 @@
 //! around them, holes, and pads.
 
 use crate::Advisor;
-use crate::around::{self, Around};
+use crate::around::{self, Around, at_place};
 use crate::impedance::snap;
 use crate::mm;
-use crate::run::{Run, points, runs};
+use crate::run::{Run, part, points, runs};
 use crate::sheet::between;
 use crate::picture::Hole;
-use ecad_board::{Board, Layer, NetId, Track, Unconnected};
+use ecad_board::{Board, Layer, NetId, Unconnected};
 use ecad_geom::{MM, Nm, Pt};
 use ecad_roles::{NetKind, PadRef};
 use ecad_signal::Place;
@@ -86,6 +86,8 @@ const LEAST: f64 = 20_000.0;
 const MOST: f64 = 1_500_000.0;
 /// Two tracks at a smaller angle count as side by side: the sine of 3 degrees.
 const ASKEW: f64 = 0.052;
+/// A path without a plane counts as one of its own if it is at least this long, in millimetres.
+const WHILE: f64 = 2.0;
 /// How far the hole that carries the current back may be, in millimetres.
 const BACK: f64 = 10.0;
 /// More of them than this change nothing.
@@ -191,32 +193,47 @@ impl Advisor {
         let mut places: Vec<(Run, Option<Around>)> = Vec::new();
         for &net in nets {
             let tracks = &self.picture.tracks[net.0 as usize];
-            let first = places.len();
             for run in runs(tracks) {
-                let around = Around::of(&self.picture, &self.lines.stack, &run);
-                places.push((run, around));
-            }
-            let of: HashMap<_, usize> = places[first..]
-                .iter()
-                .enumerate()
-                .flat_map(|(i, (run, _))| run.tracks.iter().map(move |&t| (t, first + i)))
-                .collect();
-            let cut = |t: &Track| {
-                let (layer, run) = (self.picture.place(t.layer)?, *of.get(&t.node)?);
-                Some((points(t), layer, run, t.width))
-            };
-            for (points, layer, run, width) in tracks.iter().filter_map(cut) {
-                let pieces = points.windows(2).filter(|p| p[0] != p[1]);
-                segments.extend(pieces.map(|p| Segment {
-                    net,
-                    layer,
-                    a: p[0],
-                    b: p[1],
-                    width,
-                    run,
-                    coupled: Vec::new(),
-                    cuts: Vec::new(),
-                }));
+                let pieces = self.pieces(&run);
+                let first = places.len();
+                for &(from, to) in &pieces {
+                    let points = if pieces.len() == 1 { run.points.clone() } else { part(&run.points, from, to) };
+                    let piece = Run { points, length: to - from, ..run.clone() };
+                    let around = Around::of(&self.picture, &self.lines.stack, &piece);
+                    places.push((piece, around));
+                }
+                let of: HashMap<_, _> = tracks.iter().map(|t| (t.node, t)).collect();
+                let Some(layer) = self.picture.place(run.layer) else { continue };
+                // The tracks follow each other as the points of the run do.
+                let mut here = run.points[0];
+                let mut done = 0.0;
+                for t in run.tracks.iter().filter_map(|t| of.get(t)) {
+                    let mut way = points(t);
+                    if way[0] != here {
+                        way.reverse();
+                    }
+                    here = way[way.len() - 1];
+                    for p in way.windows(2).filter(|p| p[0] != p[1]) {
+                        let length = mm(p[0], p[1]);
+                        for (i, &(from, to)) in pieces.iter().enumerate() {
+                            let (a, b) = ((from - done).max(0.0), (to - done).min(length));
+                            if b - a < 1e-3 && pieces.len() > 1 {
+                                continue;
+                            }
+                            segments.push(Segment {
+                                net,
+                                layer,
+                                a: if a <= 0.0 { p[0] } else { between(p[0], p[1], a / length) },
+                                b: if b >= length { p[1] } else { between(p[0], p[1], b / length) },
+                                width: t.width,
+                                run: first + i,
+                                coupled: Vec::new(),
+                                cuts: Vec::new(),
+                            });
+                        }
+                        done += length;
+                    }
+                }
             }
         }
         let mut spots = Spots::default();
@@ -253,6 +270,49 @@ impl Advisor {
         wiring.barrels.iter_mut().flat_map(|b| &mut b.taps).for_each(|t| t.1 = new(t.1));
         wiring.joints.iter_mut().for_each(|j| j.spot = new(j.spot));
         wiring
+    }
+
+    /// Where a path has a plane over or under it, and where it has none for a while: from and to, in
+    /// millimetres along it. One piece if it is the same all the way.
+    fn pieces(&self, run: &Run) -> Vec<(f64, f64)> {
+        let whole = vec![(0.0, run.length)];
+        let Some(layer) = self.picture.place(run.layer) else { return whole };
+        if run.length < WHILE {
+            return whole;
+        }
+        let count = (run.length / 0.1).ceil() as usize;
+        let each = run.length / count as f64;
+        let has_plane = |i: usize| {
+            let at = at_place(&run.points, (i as f64 + 0.5) * each);
+            let filled = |p: Pt| (0..self.picture.layers.len()).any(|l| l != layer && self.is_filled(l, p));
+            at.is_some_and(|(p, _)| filled(p))
+        };
+        let mut pieces: Vec<(f64, f64, bool)> = Vec::new();
+        for i in 0..count {
+            let (from, to, has) = (i as f64 * each, (i + 1) as f64 * each, has_plane(i));
+            match pieces.last_mut() {
+                Some(last) if last.2 == has => last.1 = to,
+                _ => pieces.push((from, to, has)),
+            }
+        }
+        // Short ones are gaps in the plane, or bridges between two of them.
+        while pieces.len() > 1 {
+            let length = |p: &(f64, f64, bool)| p.1 - p.0;
+            let short = (0..pieces.len()).min_by(|&a, &b| length(&pieces[a]).total_cmp(&length(&pieces[b])));
+            let Some(i) = short.filter(|&i| length(&pieces[i]) < WHILE) else { break };
+            let gone = pieces.remove(i);
+            if i > 0 {
+                pieces[i - 1].1 = gone.1;
+            } else {
+                pieces[0].0 = gone.0;
+            }
+            pieces.dedup_by(|b, a| {
+                let is_same = a.2 == b.2;
+                a.1 = if is_same { b.1 } else { a.1 };
+                is_same
+            });
+        }
+        pieces.into_iter().map(|p| (p.0, p.1)).collect()
     }
 
     /// The holes of some nets, without what they are joined to.

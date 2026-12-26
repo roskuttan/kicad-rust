@@ -8,6 +8,7 @@ mod marks;
 mod programs;
 mod run;
 mod scope;
+mod turns;
 
 pub use run::{Shine, Shown, Worker};
 pub use scope::Seen;
@@ -99,6 +100,10 @@ pub struct Live {
     whole: Vec<list::List>,
     /// The chip in the list of which more is told.
     told_of: Option<u32>,
+    /// The motor of which all is shown that can be set.
+    told_motor: Option<u32>,
+    /// How far each motor had turned in the picture before this one.
+    turned: Vec<(u32, f64)>,
     /// Lights that have shone, which come first in the list.
     shone: Vec<usize>,
     /// Where things are in the list, in pixels, by their names.
@@ -131,6 +136,8 @@ impl Default for Live {
             project: PathBuf::new(),
             whole: Vec::new(),
             told_of: None,
+            told_motor: None,
+            turned: Vec::new(),
             shone: Vec::new(),
             places: Vec::new(),
         }
@@ -163,6 +170,7 @@ impl Live {
                 self.shone.push(i);
             }
         }
+        self.turned = self.shown.motors.iter().map(|m| (m.part, m.turns)).collect();
         self.shown = shown;
     }
 
@@ -476,7 +484,7 @@ impl App {
     }
 
     /// A box on the board as an area of the window, in points.
-    fn on_screen(&self, r: Rect) -> Area {
+    pub(crate) fn on_screen(&self, r: Rect) -> Area {
         let k = f64::from(self.ui.scale);
         let at = |p: Pt| self.camera.to_screen([f64::from(p.x), f64::from(p.y)]).map(|v| v / k);
         let ([ax, ay], [bx, by]) = (at(r.min), at(r.max));
@@ -545,6 +553,7 @@ impl App {
         }
 
         self.draw_screens(&doc, &live.shown.screens, design);
+        self.draw_motors(&doc, &live, design);
         let pointer = self.ui.input.pointer.filter(|p| design.has(*p) && is_free);
         let mut near = self.draw_marks(&doc, &live.shown.marks, design, pointer);
         for (i, hand) in live.shown.hands.clone().iter().enumerate() {

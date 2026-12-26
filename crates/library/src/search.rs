@@ -195,6 +195,11 @@ impl Word {
             Some(_) => Some(300),
             None => None,
         };
+        // Parts of our own have their order numbers among the keywords. Such a number says the
+        // package too, so it comes before a name that only begins alike.
+        if self.is_number && s.keywords.split_whitespace().any(|k| k == self.text) {
+            best = Some(990);
+        }
         if self.is_number {
             let same = |n: &str| n.bytes().zip(w.bytes()).all(|(a, b)| a == b || a == b'x');
             if s.is_open && same(name) {

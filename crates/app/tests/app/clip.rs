@@ -34,7 +34,7 @@ impl Person {
         self.wait(0.5);
     }
 
-    fn file(&self) -> String {
+    pub fn file(&self) -> String {
         match &self.doc().pages {
             Some(p) => p.page().doc.write(Style::Normal),
             None => self.doc().board.doc.write(Style::Normal),

@@ -4,7 +4,7 @@ use crate::mesh::{Mesh, NONE, outline};
 use crate::solve::{Solver, Web};
 use ecad_board::{Board, Layer, NetId};
 use ecad_geom::{MM, Nm, Pt, Rect, pt};
-use ecad_poly::{Fit, PolySet, edges};
+use ecad_poly::{Fit, PolySet, Segment, edges};
 use ecad_roles::PadRef;
 use ecad_rules::Item;
 use ecad_shape::item::{Outlines, pad_copper};
@@ -196,6 +196,24 @@ impl<'a> Picture<'a> {
         }
         out.simplify();
         (out, narrowest)
+    }
+
+    /// How near the copper of some nets comes to that of all others on the same layer, and where. `None`
+    /// if they share no layer.
+    pub fn gap(&self, nets: &[NetId]) -> Option<(Nm, Layer, Pt)> {
+        let all: Vec<Item<'a>> = Item::all(self.board).collect();
+        let is_own = |i: &Item| i.net().is_some_and(|n| nets.contains(&n));
+        let (own, others): (Vec<Item>, Vec<Item>) = all.into_iter().partition(is_own);
+        let of = |layer: Layer| {
+            let sides = |items: &[Item<'a>]| -> Vec<Segment> {
+                self.copper(items, layer).0.rings().flat_map(|r| edges(r)).collect()
+            };
+            let (own, others) = (sides(&own), sides(&others));
+            let nearest = |a: &Segment| others.iter().map(|b| a.distance_sq(b)).min();
+            let best = own.par_iter().filter_map(|a| Some((nearest(a)?, a.a))).min_by_key(|b| b.0)?;
+            Some((((best.0 as f64).sqrt()) as Nm, layer, best.1))
+        };
+        self.stack.copper.iter().filter_map(|c| of(c.layer)).min_by_key(|g| g.0)
     }
 
     /// The copper of a net at a temperature. `None` if there is none.
@@ -542,5 +560,29 @@ impl Sheet {
         let part = f64::from(PLACES) * f64::from(MM);
         let found = (0..PLACES).filter_map(|i| self.mesh.at(at(i))).map(|n| currents[n as usize]);
         found.map(|[x, y]| (y * dx - x * dy) / part).sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_smallest_gap() {
+        let track = |net: u32, y: f64| {
+            format!(r#"(segment (start 0 {y}) (end 10 {y}) (width 1) (layer "F.Cu") (net {net}))"#)
+        };
+        let board = Board::parse(format!(
+            r#"(kicad_pcb (version 20240108) (generator "test") (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+            (net 0 "") (net 1 "L") (net 2 "N") (net 3 "GND") {} {} {})"#,
+            track(1, 0.0),
+            track(2, 3.0),
+            track(3, 7.0)
+        ))
+        .unwrap();
+        let net = |name: &str| NetId(board.nets.iter().position(|n| &**n == name).unwrap() as u32);
+        let gap = |nets: &[NetId]| Picture::new(&board).gap(nets).unwrap().0;
+        assert!((gap(&[net("L")]) - 2 * MM).abs() < 100);
+        assert!((gap(&[net("L"), net("N")]) - 3 * MM).abs() < 100);
     }
 }

@@ -3,6 +3,7 @@
 use crate::cell::LEAST;
 use crate::element::{Curve, Does, End};
 use crate::heat::resistor_watts;
+use crate::module::Takes;
 use crate::{Bench, Grade, Losses, Mostly, Noise, Quiet, Reached, State, Story, Work, amps, three};
 use ecad_board::{Layer, NetId};
 use ecad_heat::{Body, Warmth};
@@ -43,6 +44,10 @@ const HOT: f64 = 110.0;
 const OWN: f64 = 0.01;
 /// From here on a board itself is too hot, in °C. Plain ones are made for 105 to 130.
 const HOT_BOARD: f64 = 100.0;
+
+/// The least way from the mains to copper that people can touch, in millimetres. IEC 62368-1 asks for it
+/// at 250 V, with usual dirt and the plain board material.
+const FROM_MAINS: f64 = 5.0;
 
 /// Parts take this much more than they are made for, if it is only for a moment.
 const MOMENT: f64 = 1.1;
@@ -85,6 +90,55 @@ impl Bench<'_> {
         let takers = self.takers(net);
         let limits = takers.iter().filter_map(|&(part, limit)| Some((part, limit?)));
         limits.min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// The nets that are at the mains: those at the pins of modules, and all behind fuses, filters and
+    /// switches.
+    fn mains(&self) -> Vec<NetId> {
+        let view = self.view();
+        let own = (0..self.parts.len() as u32).filter_map(|p| view.module(p));
+        let own = own.filter(|m| m.told.takes == Takes::Mains);
+        let mut out: Vec<NetId> = own.flat_map(|m| m.input.map(|r| view.net(r))).collect();
+        let passes = |does: &Does| {
+            use Does::*;
+            matches!(does, Resistor { .. } | Switch { .. } | Capacitor { .. } | Coil { .. } | Diode(_))
+        };
+        let is_live = |n: &NetId| *n != NetId::NONE && view.roles.kind(*n) != NetKind::Ground;
+        out.retain(is_live);
+        loop {
+            let before = out.len();
+            for e in self.elements.iter().filter(|e| passes(&e.does)) {
+                let nets: Vec<NetId> = e.ends.iter().filter_map(|end| end.net(&view)).collect();
+                if nets.iter().any(|n| out.contains(n)) {
+                    let more = nets.into_iter().filter(is_live).filter(|n| !out.contains(n));
+                    let more: Vec<NetId> = more.collect();
+                    out.extend(more);
+                }
+            }
+            if out.len() == before {
+                return out;
+            }
+        }
+    }
+
+    /// Whether copper is too near to the mains.
+    pub fn mains_note(&self) -> Option<Note> {
+        let nets = self.mains();
+        let &first = nets.first()?;
+        let (gap, layer, at) = ecad_copper::Picture::new(self.board).gap(&nets)?;
+        let mm = |v: i32| f64::from(v) / f64::from(ecad_geom::MM);
+        if mm(gap) >= FROM_MAINS {
+            return None;
+        }
+        let text = format!(
+            "Danger: other copper is only {} mm away from the mains, at {:.0}, {:.0} on {}. For mains of \
+             230 V, {FROM_MAINS} mm or more is usual to what people can touch. Don't plug this board in.",
+            three(mm(gap)),
+            mm(at.x),
+            mm(at.y),
+            layer.name()
+        );
+        Some(Note { part: None, net: Some(first), during: None, is_bad: true, text })
     }
 
     /// Supplies that are far from quiet where a chip needs them.
