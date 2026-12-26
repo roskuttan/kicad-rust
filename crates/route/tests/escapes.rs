@@ -177,7 +177,7 @@ fn made_up(count: usize, pitch: f64, ball: f64, layers: usize, turn: f64) -> Boa
     let list: String = nets.iter().enumerate().map(|(i, n)| format!("(net {i} \"{n}\")\n")).collect();
     let r = radius + 2.0;
     let text = format!(
-        r#"(kicad_pcb (version 20241229) (generator "test") (general (thickness 1.6)) (paper "A3")
+        r#"(kicad_pcb (version 20250901) (generator "test") (general (thickness 1.6)) (paper "A3")
         (layers (0 "F.Cu" signal) {inner} (2 "B.Cu" signal) (5 "F.SilkS" user) (1 "F.Mask" user) (3 "B.Mask" user) (25 "Edge.Cuts" user) (31 "F.CrtYd" user))
         (setup (pad_to_mask_clearance 0)) {list}
         (footprint "t:BGA" (layer "F.Cu") (at 100 100 {turn}) (property "Reference" "U1" (at 0 0) (layer "F.SilkS") (hide yes)) (attr smd) {balls})

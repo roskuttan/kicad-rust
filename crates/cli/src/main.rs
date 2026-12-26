@@ -11,6 +11,7 @@ mod erc;
 mod eye;
 mod vna;
 mod fab;
+mod fanout;
 mod files;
 mod fill;
 mod fix;
@@ -301,6 +302,14 @@ ecad: tools for KiCad boards and schematics
       --around                  don't push anything
       --anyway                  also if a track has no room or something gets too close
       -o FILE  --try            save it there, or nothing
+  ecad fanout BOARD PART...     lead all pads of a chip out, or only some, such as U1.A3: supplies
+                                down to the copper that fills a layer, the rest past the last pads.
+                                Says what has no way out, why, and what would help
+      --layers F.Cu,In2.Cu      tracks only there; if left out, on all that are no planes
+      --width MM  --via D/HOLE  other sizes than what fits best, such as --via 0.45/0.2
+      --in-pads                 vias may stand in the pads; the factory has to fill and cap them
+      --beyond MM               how far tracks go past the last pads
+      -o FILE  --try            save it there, or nothing
   ecad tune BOARD [NET...]      make tracks as long as the rules of the board and its fast pairs
                                 need, or only those nets, all as long as the longest of them.
                                 Names may have * and ?, and leave out the sheet and bus, as in \"DQ?\"
@@ -368,6 +377,7 @@ fn main() -> ExitCode {
         ["track", board, words @ ..] => track::run(board, words),
         ["drag", board, words @ ..] => drag::run(board, words),
         ["move", board, words @ ..] => shift::run(board, words),
+        ["fanout", board, words @ ..] => fanout::run(board, words),
         ["tune", board, words @ ..] => tune::run(board, words),
         ["intent", board] => intent::run(board),
         ["widths", board, options @ ..] => widths::run(board, options),

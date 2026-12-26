@@ -5,12 +5,13 @@
 mod board;
 mod lattice;
 mod solve;
+mod words;
 
 use crate::chain::Chain;
 use crate::item::{Item, Kinds, Layers, Net};
 use crate::line::Line;
 use crate::optimize::{Effort, Optimizer};
-use crate::changes::Changes;
+use crate::changes::{Changes, Copper};
 use crate::places::Place;
 use crate::router::Router;
 use crate::seg::seg;
@@ -62,9 +63,31 @@ pub enum Why {
     Full,
 }
 
+/// Another way to lead the same pads out, which was tried and leaves fewer of them open.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Idea {
+    pub what: What,
+    pub wish: Escape,
+    /// So many stay open with it.
+    pub open: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum What {
+    ViasInPads,
+    /// Sizes and layers that fit best, not those that were asked for.
+    OwnVia,
+    OwnWidth,
+    AllLayers,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Escaped {
     pub pads: Vec<(Place, Fate)>,
+    /// The width and the via that most nets have elsewhere on the board.
+    pub usual: (Nm, (Nm, Nm)),
+    /// The diameter of the largest via that has room beside the pads.
+    pub room: Nm,
     /// Where tracks may run.
     pub layers: Vec<Layer>,
     /// The width of most tracks on the layer of the pads, and on the others.
@@ -97,6 +120,39 @@ struct Ball {
     layer: i16,
 }
 
+/// Looks for what would help the pads that stay open: vias in pads, or what the user has chosen
+/// left to the program. Each is tried on a router of its own. The best comes first.
+pub fn ideas<'b>(
+    new: impl Fn() -> Router<'b>,
+    pads: &[Place],
+    wish: &Escape,
+    open: usize,
+    patience: Duration,
+) -> Vec<Idea> {
+    let other = |what: What| {
+        let mut wish = wish.clone();
+        let is_new = match what {
+            What::ViasInPads => !std::mem::replace(&mut wish.vias_in_pads, true),
+            What::OwnVia => wish.via.take().is_some(),
+            What::OwnWidth => wish.width.take().is_some(),
+            What::AllLayers => wish.layers.take().is_some(),
+        };
+        is_new.then_some((what, wish))
+    };
+    let mut out = Vec::new();
+    if open > 0 {
+        // What costs nothing comes before what the factory wants more money for.
+        for (what, wish) in [What::OwnVia, What::OwnWidth, What::AllLayers, What::ViasInPads].into_iter().filter_map(other) {
+            let left = new().escape(pads, &wish, patience).open().count();
+            if left < open {
+                out.push(Idea { what, wish, open: left });
+            }
+        }
+    }
+    out.sort_by_key(|i| i.open);
+    out
+}
+
 impl Router<'_> {
     /// Leads pads out, and keeps what came out. It takes no longer than about `patience`.
     pub fn escape(&mut self, pads: &[Place], wish: &Escape, patience: Duration) -> Escaped {
@@ -116,6 +172,7 @@ impl Router<'_> {
         let chip = Chip::new(self, balls, wish);
         out.layers = chip.layers.iter().filter_map(|&l| self.layers.layer(l)).collect();
         (out.widths, out.via, out.pitch) = (chip.widths, chip.via, chip.pitch);
+        (out.usual, out.room) = (chip.usual, chip.room);
         let mut solver = Solver::new(chip.field(self), &chip.jobs);
         solver.run(until);
         let node = self.lay(&chip, &mut solver);
@@ -147,6 +204,11 @@ impl Router<'_> {
         drop(solver);
         self.world.remove_doubles(node);
         out.changes = self.changes_at(node);
+        for a in &mut out.changes.added {
+            if let Copper::Via(v) = &a.copper {
+                a.is_filled = chip.is_in_small_pad(self, v.position, v.size_on(v.top), v.drill);
+            }
+        }
         if !out.changes.is_empty() {
             self.commit(node);
         }
@@ -162,15 +224,22 @@ impl Router<'_> {
         if !item.net.is_some() || item.traits.free_pad || !item.routable {
             return Err(Fate::Alone);
         }
-        let joint = self.world.joint_of(ROOT, item.pos, item);
-        if joint.is_some_and(|j| j.links.iter().any(|&l| self.world.kind(l).any_of(Kinds::TRACK.or(Kinds::VIA)))) {
-            return Err(Fate::Before);
-        }
-        if item.layers.is_several() {
-            // It is on all layers already.
+        // One with a hole is on all layers already.
+        if item.layers.is_several() || self.has_track(item) {
             return Err(Fate::Before);
         }
         Ok(Ball { place, net: item.net, at: item.pos, layer: item.layers.start })
+    }
+
+    /// Whether a track or via of its net touches a pad. It may end anywhere in it.
+    fn has_track(&self, pad: &Item) -> bool {
+        let layer = pad.layers.start;
+        let (shape, bounds) = (pad.shape_on(layer), pad.shape.bounds());
+        self.world.placed().filter(|id| !id.is_hole()).map(|id| self.world.item(id)).any(|item| {
+            let is_copper = item.is_track() || item.via.is_some();
+            let is_near = is_copper && item.net == pad.net && !item.traits.is_virtual && item.layers.has(layer);
+            is_near && item.shape.bounds().touches(&bounds) && item.shape_on(layer).touches(shape, 0)
+        })
     }
 
     /// Puts all ways on a branch. What the board does not allow after all looks for another way.

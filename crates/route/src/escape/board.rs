@@ -37,6 +37,10 @@ pub struct Chip {
     pub pitch: Nm,
     pub has_via_room: bool,
     vias_in_pads: bool,
+    /// The width and the via that most of these nets have elsewhere.
+    pub usual: (Nm, (Nm, Nm)),
+    /// The diameter of the largest via that has room beside the pads.
+    pub room: Nm,
 }
 
 /// From one pad to the nearest other one, as it usually is.
@@ -111,6 +115,15 @@ impl Chip {
             nets[i].push(ball.net);
             kind_of.insert(code(ball.net), i);
         }
+        router.wish = Default::default();
+        router.wish.as_connected = false;
+        let of_class: Vec<_> = balls.iter().map(|b| {
+            let id = router.items_of(&[b.place]).first().copied();
+            let s = router.sizes_for(b.at, id, b.net, layer);
+            (s.width, (s.via_diameter, s.via_drill))
+        }).collect();
+        let times = |v: &(Nm, (Nm, Nm))| of_class.iter().filter(|o| *o == v).count();
+        let usual_sizes = of_class.iter().max_by_key(|v| times(v)).copied().unwrap_or_default();
         router.wish = old_wish;
         let two = |all: &Vec<Net>| [all[0], all.get(1).copied().unwrap_or(all[0])];
         let gaps = router.gaps(&kinds, &nets.iter().map(two).collect::<Vec<_>>(), at[0], layer);
@@ -163,6 +176,8 @@ impl Chip {
             pitch,
             has_via_room,
             vias_in_pads: wish.vias_in_pads,
+            usual: usual_sizes,
+            room: room_beside(&room, gap),
         };
         chip.add_jobs(router, &kind_of, &of_parts);
         chip
@@ -256,6 +271,15 @@ fn part_of(place: Place) -> Option<u32> {
     }
 }
 
+/// The diameter of the largest via that keeps its distance in the middle of four pads.
+fn room_beside(room: &Room, gap: Nm) -> Nm {
+    if !room.is_grid {
+        return 0;
+    }
+    let across = f64::from(room.pitch) / std::f64::consts::SQRT_2;
+    ((across as Nm - room.pad / 2 - gap) * 2).max(0)
+}
+
 type Merged = (Vec<Kind>, Vec<Vec<Gaps>>, Vec<Vec<Net>>);
 
 /// Makes one of kinds that do not differ, as each of them costs time.
@@ -309,10 +333,10 @@ impl Router<'_> {
         // Some more room for tracks between vias is worth a smaller via.
         let (mut via, mut fits) = ((own.via_diameter, own.via_drill), true);
         if room.is_grid {
-            let across = (f64::from(room.pitch) / std::f64::consts::SQRT_2) as Nm;
+            let largest = room_beside(room, gap);
             let inner = if layers > 2 { 1 } else { layers - 1 };
             let is_in_pads = |v: &(Nm, Nm)| v.1 <= room.pad && room.pitch - v.0.max(room.pad / 2 + v.0 / 2) >= gap;
-            let is_between_pads = |v: &(Nm, Nm)| across - room.pad / 2 - v.0 / 2 >= gap;
+            let is_between_pads = |v: &(Nm, Nm)| v.0 <= largest;
             let is_beside_pads = |v: &(Nm, Nm)| if wish.vias_in_pads { is_in_pads(v) } else { is_between_pads(v) };
             let has_lane = |v: &(Nm, Nm)| room.pitch - v.0 - 2 * gap >= least(inner);
             let all = if wish.via.is_some() { vec![via] } else { self.vias_down_from(ball, via) };
@@ -492,6 +516,17 @@ fn shared(old: u32, new: u32) -> u32 {
 }
 
 impl Chip {
+    /// Whether a via takes the solder of a small pad with it if it is not filled.
+    pub fn is_in_small_pad(&self, router: &Router, at: Pt, size: Nm, drill: Nm) -> bool {
+        let hole = Shape::Circle { center: at, radius: drill / 2 };
+        self.balls.iter().filter(|b| b.at.distance(at) < f64::from(self.pitch)).any(|b| {
+            router.items_of(&[b.place]).into_iter().map(|id| router.world.item(id)).any(|item| {
+                let is_large = item.side.is_some_and(|s| i64::from(s) * 2 > i64::from(size) * 5);
+                item.hole.is_none() && !is_large && item.shape_on(b.layer).touches(&hole, 0)
+            })
+        })
+    }
+
     /// What the board leaves free for a kind.
     fn fixed(&self, router: &Router, kind: usize) -> Fixed {
         use super::solve::DIRS;
