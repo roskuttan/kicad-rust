@@ -128,7 +128,7 @@ fn coupled(a: &[Pt], b: &[Pt], apart: Nm) -> f64 {
 }
 
 /// How far a point is from the edge of a box, in a direction.
-fn way_out(bounds: &Rect, p: Pt, dir: Pt) -> Nm {
+pub fn way_out(bounds: &Rect, p: Pt, dir: Pt) -> Nm {
     let v = dir.vec().scaled(1.0 / dir.vec().length());
     let to = |low: Nm, high: Nm, at: Nm, v: f64| match v {
         v if v > 1e-6 => (high - at) as f64 / v,
@@ -1195,7 +1195,7 @@ impl Finder<'_, '_> {
     }
 }
 
-fn too_close_to(world: &World, node: NodeId, line: &Line) -> Vec<u64> {
+pub fn too_close_to(world: &World, node: NodeId, line: &Line) -> Vec<u64> {
     let search = Search::default();
     let mut hits: Vec<ItemId> = Vec::new();
     for side in line.chain.iter() {

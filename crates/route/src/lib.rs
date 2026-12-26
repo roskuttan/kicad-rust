@@ -5,6 +5,7 @@
 mod alike;
 mod bent;
 mod bundle;
+mod carry;
 mod chain;
 mod changes;
 mod circle;
@@ -19,11 +20,13 @@ mod hull;
 mod index;
 mod item;
 mod lay;
+mod joints;
 mod lead;
 mod line;
 mod load;
 mod mate;
 mod maze;
+mod mend;
 mod neck;
 mod optimize;
 mod pair;
@@ -35,6 +38,7 @@ mod place_pair;
 mod places;
 #[cfg(test)]
 mod probe;
+mod rejoin;
 mod ribbon;
 mod router;
 mod rules;
@@ -45,6 +49,7 @@ mod slide;
 #[cfg(test)]
 mod tests;
 mod together;
+mod tips;
 mod trail;
 mod triangle;
 mod tune;
@@ -53,11 +58,13 @@ mod walk;
 mod wide;
 mod world;
 
+pub use carry::Pose;
 pub use changes::{Added, Changes, Copper};
 pub use dir::CornerMode;
 pub use pick::{Grid, Pointer, Spot};
 pub use places::Place;
-pub use router::{Refusal, Router, Starts, Wish};
+pub use rejoin::{Rejoined, rejoin, torn};
+pub use router::{JoinEnd, Refusal, Router, Starts, Wish};
 pub use settings::{Mode, Settings, Sizes, Tidying};
 pub use tune::{
     Corners, Near, Pattern, Purpose, Reason, SavedShape, Shaped, Side, Task, Tuner, Tuning,

@@ -484,13 +484,21 @@ fn tracks_follow_a_part_and_bend() {
 }
 
 #[test]
-fn tracks_follow_a_turn_but_not_to_the_other_side() {
+fn tracks_follow_a_turn_and_to_the_other_side() {
     let mut p = Person::new();
     p.clicks(10.0, 10.0);
     p.presses(Key::Letter('r'));
     // The pad is above the part now.
     assert_eq!(p.tracks(Layer::F_CU), [[[10.0, 8.0], [12.0, 10.0]], [[12.0, 10.0], [28.0, 10.0]]]);
     p.command('z');
+    // To the other side it takes one via.
+    let before = (p.doc().board.vias.len(), p.text());
+    p.presses(Key::Letter('f'));
+    assert_eq!(p.doc().board.vias.len(), before.0 + 1);
+    p.command('z');
+    assert_eq!(p.text(), before.1);
+    // By itself it stays where it was.
+    p.app.run(Command::Follow);
     p.presses(Key::Letter('f'));
     assert_eq!(p.tracks(Layer::F_CU), [[[12.0, 10.0], [28.0, 10.0]]]);
 }

@@ -67,7 +67,7 @@ impl Default for Ways {
 }
 
 impl Ways {
-    fn settings(&self) -> Settings {
+    pub(crate) fn settings(&self) -> Settings {
         let allow_violations = self.mode == Mode::MarkObstacles;
         Settings { mode: self.mode, allow_violations, necks: self.necks, ..Settings::default() }
     }
