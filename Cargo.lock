@@ -1219,6 +1219,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-outline"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-sexpr",
+ "ecad-shape",
+]
+
+[[package]]
 name = "ecad-package"
 version = "0.1.0"
 dependencies = [
