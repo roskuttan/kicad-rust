@@ -448,6 +448,8 @@ fn scope(ui: &mut Ui, area: Area, y: &mut f32, seen: &Seen) {
         }
     }
     let plot = Plot {
+        more: Vec::new(),
+        band: None,
         words: &words,
         trace: seen.trace.clone(),
         along: seen.along,

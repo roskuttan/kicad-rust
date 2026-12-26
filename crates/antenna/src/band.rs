@@ -32,6 +32,13 @@ impl Band {
         (self.from * self.to).sqrt()
     }
 
+    /// All that are known, from the lowest to the highest frequency.
+    pub fn all() -> Vec<Band> {
+        let mut all: Vec<Band> = BY_WORD.iter().map(|b| b.1).collect();
+        all.sort_by(|a, b| a.from.total_cmp(&b.from));
+        all
+    }
+
     pub fn of(names: &[&str]) -> Option<Band> {
         let names: Vec<String> = names.iter().map(|n| n.to_uppercase()).collect();
         let fits = |words: &[&str]| words.iter().any(|w| names.iter().any(|n| n.contains(w)));

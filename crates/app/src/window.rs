@@ -247,6 +247,16 @@ impl Open {
                     };
                     self.ask(proxy, dialog, false);
                 }
+                Request::ChooseMeasured(folder) => {
+                    let dialog = rfd::AsyncFileDialog::new()
+                        .set_title("A file of a network analyzer")
+                        .add_filter("Touchstone", &["s1p", "s2p", "s4p", "ts", "S1P", "S2P", "S4P"]);
+                    let dialog = match folder {
+                        Some(folder) => dialog.set_directory(folder),
+                        None => dialog,
+                    };
+                    self.ask(proxy, dialog, false);
+                }
                 Request::ChooseScript(folder) => {
                     let dialog = rfd::AsyncFileDialog::new().set_title("Open a script");
                     self.ask(proxy, script_dialog(dialog, folder), false);

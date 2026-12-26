@@ -242,6 +242,9 @@ impl App {
         if self.power.open && self.live.open {
             self.plug_in_or_not();
         }
+        if self.power.open && self.analyzer.open {
+            self.analyzer_or_not();
+        }
         self.power.typing = None;
         if was_whole && !self.sees_all() {
             self.run(Command::Fit);
