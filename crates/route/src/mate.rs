@@ -28,7 +28,7 @@ impl World<'_> {
     }
 
     /// Where something can be joined. For a track that is an end where nothing else is.
-    fn loose_end(&self, node: NodeId, item: &Item) -> Option<Pt> {
+    pub fn loose_end(&self, node: NodeId, item: &Item) -> Option<Pt> {
         if !item.is_track() {
             return Some(item.anchor(0));
         }

@@ -414,6 +414,7 @@ pub struct App {
     pub(crate) usual: bool,
     pub auto: Auto,
     pub(crate) layouts: Layouts,
+    pub(crate) layers: crate::layers::Layers,
     pub(crate) arrival: Option<Arrival>,
     pub(crate) adding: Adding,
     pub(crate) bringing: Option<Bringing>,
@@ -476,6 +477,8 @@ pub struct App {
     /// The same in the frame before.
     pub(crate) tipped: Option<(Area, Command)>,
     pub(crate) asked: Option<Asked>,
+    /// What the reasons of the last answer were worked out from.
+    pub(crate) explained: crate::why::Before,
     pub(crate) space: bool,
     pub(crate) last_click: Option<(f64, Point)>,
     pub(crate) changed: Changed,
@@ -526,6 +529,7 @@ impl App {
             usual: false,
             auto: Auto::default(),
             layouts: Layouts::default(),
+            layers: Default::default(),
             arrival: None,
             adding: Adding::default(),
             bringing: None,
@@ -571,6 +575,7 @@ impl App {
             tip: None,
             tipped: None,
             asked: None,
+            explained: Default::default(),
             space: false,
             last_click: None,
             changed: Changed::default(),
@@ -1116,11 +1121,13 @@ impl App {
         self.hear_router();
         self.hear_matcher();
         self.look_for_advice();
+        self.hear_why();
         self.look_at_copper();
         self.save_at_last();
         self.look_at_layouts();
         self.look_at_auto();
         self.look_at_whole();
+        self.look_at_layers();
         self.finish_tidying();
         self.look_around();
         self.look_at_checks();
@@ -1587,6 +1594,7 @@ impl App {
         self.draw_mark();
         self.draw_hand();
         self.guide_marks();
+        self.why_marks();
         self.selection_box();
         self.interface(window);
         self.canvas();

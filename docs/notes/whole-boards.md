@@ -116,10 +116,11 @@ Published open hardware: satellite radios, instruments, power supplies, an FPGA 
 | vhs-rf-amp-ada4857 | 1066 / 936 | 2 / 2 | 196 / 102 | 29 / 1 | 0 / 0 | 20 at edge sockets |
 | Rocket_Motor_Controller | 6092 / 5940 | 4 / 2 | 3613 / 2530 | 465 / 143 | 0 / 0 | 37 mask bridges, 2 thermals, 3 given footprints |
 | librewave-ecp5, outline given | 1470 / 1470 | 8 / 4 | 2093 / 2195 | 684 / 292 | 2 / 0 | 2 hole distances in a pair |
+| GNSS_BOARD | 8330 / 5332 | 6 / 4 | 3381 / 2654 | 427 / 264 | 0 / 0 | 1 mask bridge (our own check) |
 
 - **Fewer vias is not all gain.** Radio boards need rows of ground vias beside their tracks and under chips. Ours lack them; that belongs to the signal guide.
 - Sockets that are soldered to the edge have their pads at the edge. The person who made vhs-rf-amp accepted the same findings in the project file.
-- The two largest had `--seconds 300`.
+- The three largest had `--seconds 300`.
 - Mask bridges are at test points and holes whose mask opening is larger than their pad: the router does not know those. The two open connections of bmps are at a chip with pins every 0.4 mm. Both passed on to the autorouter.
 - Three kinds of trouble that KiCad's demos did not show, now solved in `ecad-arrange`:
   - A footprint may draw the outline of the whole board (librewave). It was taken for a part as large as the board, and all others overlapped it.

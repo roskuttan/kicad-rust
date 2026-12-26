@@ -183,6 +183,17 @@ impl Bench<'_> {
         }
     }
 
+    /// The current that each pad takes out of its net, for all nets where that is known. Pads that
+    /// a part has for the same thing share it.
+    pub fn at_pads(&self, state: &State) -> HashMap<PadRef, f64> {
+        let shares = self.takes(state).into_iter().flat_map(|t| t.parts);
+        let each = |s: Share| {
+            let amps = s.amps / s.pads.len().max(1) as f64;
+            s.pads.into_iter().map(move |r| (r, amps))
+        };
+        shares.flat_map(each).collect()
+    }
+
     /// The nets with a current that is worth a look.
     fn takes(&self, state: &State) -> Vec<Takes> {
         let v = self.view();
