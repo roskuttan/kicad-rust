@@ -84,7 +84,7 @@
 | and on the other side | 182 of 200 | 18 | 1 | 0 |
 
 - Half of the moves take 1 to 29 ms, by the board; 9 in 10 under 10 ms to 1.5 s. What is left open is mostly dense: chips with 60 to 160 pads in full memory buses, where time runs out (100 pads: 106 open after 1.5 s, 22 after 15 s).
-- KiCad 11 checked 59 of these boards: nothing new is too close or touches, and it finds the same open connections.
+- KiCad 11 checked 87 of these boards: nothing new is too close or touches. It finds the same open connections, and one more between two poured areas.
 - Next here: fewer searches for big chips, such as leading a whole bus at once.
 
 ## The tool in the window
