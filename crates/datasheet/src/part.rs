@@ -3,7 +3,7 @@
 
 use crate::pinout::{Pinout, plain};
 use crate::pins::{PinList, RawPin, Told};
-use ecad_package::{Kind, Pin};
+use ecad_package::{Inside, Kind, Pin};
 
 /// How far a pin can be trusted.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -33,6 +33,8 @@ pub struct Part {
     pub pages: Vec<usize>,
     /// The name of the pin that the metal area below has to be connected to.
     pub metal: Option<String>,
+    /// The transistor or diode it is, for a symbol that shows it.
+    pub inside: Option<Inside>,
 }
 
 impl Part {
@@ -282,7 +284,8 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
         let title = d.title.clone();
         // A grid of balls has none at the sides.
         let sides = (d.sides != [0; 4]).then_some(d.sides);
-        let part = Part { package, title, pins, sides, pages: vec![d.page], metal: None };
+        let part =
+            Part { package, title, pins, sides, pages: vec![d.page], metal: None, inside: None };
         // The same part is often drawn again.
         if !out.iter().any(|p| p.sides == part.sides && names_of(p) == names_of(&part)) {
             out.push(part);
@@ -311,7 +314,15 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
         if out.iter().any(has_all) {
             continue;
         }
-        out.push(Part { package, title, pins, sides: None, pages: l.pages.clone(), metal: None });
+        out.push(Part {
+            package,
+            title,
+            pins,
+            sides: None,
+            pages: l.pages.clone(),
+            metal: None,
+            inside: None,
+        });
     }
     out
 }
@@ -322,6 +333,11 @@ fn names_of(p: &Part) -> Vec<String> {
 
 /// Reads all parts of a data sheet.
 pub fn read(pages: &[crate::Page]) -> Vec<Part> {
+    // Sheets of transistors and diodes have pictures that look like drawings of pins.
+    let plain = crate::legend::read(pages);
+    if !plain.is_empty() {
+        return plain;
+    }
     let (lists, mut told) = crate::pins::read(pages);
     told.extend(crate::pins::identified(pages));
     let mut drawings: Vec<Pinout> =

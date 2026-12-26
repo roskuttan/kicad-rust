@@ -7,7 +7,7 @@ use crate::page::Page;
 use crate::part::{self, Part, Sure};
 use crate::sold::{self, Sold};
 use crate::standard;
-use ecad_package::{Density, Form, Kind, Made, MadeSymbol, Pin, Symbol, match_pads};
+use ecad_package::{Density, Form, Inside, Kind, Made, MadeSymbol, Pin, Symbol, match_pads};
 
 /// A part that was made from a data sheet.
 #[derive(Clone, PartialEq, Debug)]
@@ -18,6 +18,8 @@ pub struct Ready {
     pub package: String,
     pub symbol: MadeSymbol,
     pub pins: Vec<Pin>,
+    /// The transistor or diode it is.
+    pub inside: Option<Inside>,
     /// `None` if the sizes of its package were not found.
     pub footprint: Option<Made>,
     /// What a person has to look at. Empty if everything was read twice and agrees.
@@ -319,15 +321,19 @@ fn ready(
         pins,
         footprint: footprint.as_ref().map(|f| f.name.clone()).unwrap_or_default(),
         figures: figures.to_owned(),
+        inside: part.inside,
+        description: part.inside.map_or("", Inside::about).to_owned(),
         ..Symbol::default()
     };
     let pins = symbol.pins.clone();
+    let inside = symbol.inside;
     let symbol = symbol.make().ok()?;
     Some(Ready {
         name: name.to_owned(),
         package,
         symbol,
         pins,
+        inside,
         footprint,
         open,
         pages,

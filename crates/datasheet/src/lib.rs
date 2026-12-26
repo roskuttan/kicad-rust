@@ -7,6 +7,7 @@ pub mod electrical;
 pub mod facts;
 pub mod jeita;
 pub mod labels;
+pub mod legend;
 pub mod make;
 pub mod outline;
 mod page;

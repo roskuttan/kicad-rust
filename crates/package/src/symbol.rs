@@ -1,6 +1,7 @@
 //! Makes the symbol of a part from its pins: a box with supplies at the top, grounds at the bottom,
 //! inputs at the left and outputs at the right, and what belongs together side by side.
 
+use crate::drawn::Inside;
 use crate::pins::{Kind, Pin, Side};
 use crate::{Wrong, wrong};
 use ecad_sexpr::{Doc, Style};
@@ -30,6 +31,9 @@ pub struct Symbol {
     pub datasheet: String,
     /// Electrical figures for the simulation, as `ecad_library::Facts` reads them. May be empty.
     pub figures: String,
+    /// What it is inside, if that says more than a box. The pins have to be named for it: `G`, `D`
+    /// and `S`, or `G1` for the first of several. With other names it stays a box.
+    pub inside: Option<Inside>,
 }
 
 /// A finished symbol.
@@ -60,6 +64,9 @@ impl Symbol {
                 return wrong(format!("Pin {n} is there twice, as '{other}' and as '{name}'"));
             }
         }
+        if let Some(made) = self.inside.and_then(|s| self.drawn(name, s)) {
+            return made;
+        }
         // Files write these differently in names.
         let in_file = name.replace('/', "{slash}").replace(':', "{colon}");
         let units = self.units();
@@ -87,15 +94,7 @@ impl Symbol {
         ];
         let is_needed = |f: &&(&str, &str, (f64, f64), &str)| f.0 != "Figures" || !f.1.is_empty();
         for (field, text, at, justify) in fields.iter().filter(is_needed) {
-            let (x, y) = (mm(at.0), mm(at.1));
-            let _ = write!(out, "(property {} {} (at {x} {y} 0)", quote(field), quote(text));
-            out.push_str("(effects (font (size 1.27 1.27))");
-            if justify.is_empty() {
-                out.push_str("(hide yes)");
-            } else {
-                let _ = write!(out, "(justify {justify})");
-            }
-            out.push_str("))");
+            property(&mut out, field, text, *at, justify);
         }
         for (i, (unit, plan)) in units.iter().zip(&boxes).enumerate() {
             let _ = write!(out, "(symbol {}", quote(&format!("{in_file}_{}_1", i + 1)));
@@ -109,6 +108,53 @@ impl Symbol {
         let doc = Doc::parse(out).map_err(|e| Wrong(e.to_string()))?;
         let text = doc.write(Style::Normal);
         Ok(MadeSymbol { name: name.to_owned(), text, units: units.len() })
+    }
+
+    /// The symbol with a picture of what is inside. `None` if the pins don't fit it.
+    fn drawn(&self, name: &str, inside: Inside) -> Option<Result<MadeSymbol, Wrong>> {
+        let pins: Vec<&Pin> = self.pins.iter().collect();
+        let units = inside.units(&pins)?;
+        let unused: Vec<&Pin> =
+            pins.iter().copied().filter(|p| p.kind == Kind::NoConnect).collect();
+        let in_file = name.replace('/', "{slash}").replace(':', "{colon}");
+        let mut out = String::from("(kicad_symbol_lib (version 20241209) (generator \"ecad\")");
+        let _ = write!(out, "(symbol {} (pin_names (offset 0) (hide yes))", quote(&in_file));
+        out.push_str("(exclude_from_sim no) (in_bom yes) (on_board yes)");
+        let reference =
+            if self.reference.is_empty() { inside.reference() } else { &self.reference };
+        let [(a, a_side), (b, b_side)] = inside.texts(&units);
+        let fields = [
+            ("Reference", reference, a, a_side),
+            ("Value", name, b, b_side),
+            ("Footprint", &self.footprint, (0.0, 0.0), ""),
+            ("Datasheet", &self.datasheet, (0.0, 0.0), ""),
+            ("Description", &self.description, (0.0, 0.0), ""),
+            ("ki_keywords", &self.keywords, (0.0, 0.0), ""),
+            ("Figures", &self.figures, (0.0, 0.0), ""),
+        ];
+        for (field, text, at, justify) in fields {
+            if field != "Figures" || !text.is_empty() {
+                property(&mut out, field, text, at, justify);
+            }
+        }
+        if !units.shared.is_empty() {
+            let _ = write!(out, "(symbol {}", quote(&format!("{in_file}_0_1")));
+            inside.write_shared(&mut out, &units);
+            out.push(')');
+        }
+        let count = units.own.len();
+        for i in 0..count {
+            let _ = write!(out, "(symbol {}", quote(&format!("{in_file}_{}_1", i + 1)));
+            inside.write(&mut out, &units, i, if i == 0 { &unused } else { &[] });
+            out.push(')');
+        }
+        out.push_str("))");
+        let doc = match Doc::parse(out) {
+            Ok(d) => d,
+            Err(e) => return Some(Err(Wrong(e.to_string()))),
+        };
+        let text = doc.write(Style::Normal);
+        Some(Ok(MadeSymbol { name: name.to_owned(), text, units: count }))
     }
 
     /// The parts of the symbol: one, or for a large part its supplies and groups of its signals.
@@ -143,6 +189,21 @@ impl Symbol {
         }
         units
     }
+}
+
+/// A text of the symbol. Without a side to start from it is hidden.
+fn property(out: &mut String, field: &str, text: &str, at: (f64, f64), justify: &str) {
+    let (x, y) = (mm(at.0), mm(at.1));
+    let _ = write!(out, "(property {} {} (at {x} {y} 0)", quote(field), quote(text));
+    out.push_str("(effects (font (size 1.27 1.27))");
+    match justify {
+        "" => out.push_str("(hide yes)"),
+        "center" => {}
+        side => {
+            let _ = write!(out, "(justify {side})");
+        }
+    }
+    out.push_str("))");
 }
 
 struct Unit<'p> {
@@ -407,7 +468,7 @@ fn mm(v: f64) -> String {
     format!("{}", if v == 0.0 { 0.0 } else { v })
 }
 
-fn quote(text: &str) -> String {
+pub(crate) fn quote(text: &str) -> String {
     let text = text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
     format!("\"{text}\"")
 }
