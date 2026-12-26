@@ -62,7 +62,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 
 | Area | Next |
 | --- | --- |
-| Design checks | Teardrops made anew before a refill; then refill of only some zones |
+| Design checks | Teardrops switched on and off by a command and in the window (in work); then refill of only some zones |
 | Autorouter | Pairs and equal lengths (in work), supplies planned wide, ground under fast tracks, 12-layer boards, graphics card, blind vias |
 | Router | Length tuning in the window (in work), several tracks side by side |
 | Simulation | Interference (in work: supply noise, tolerances), lost voltage in colours, digital parts |
