@@ -186,7 +186,7 @@ impl App {
     }
 
     /// Begins, unless something on the board is worth a look first.
-    fn review_whole(&mut self) {
+    pub(crate) fn review_whole(&mut self) {
         self.whole.wanted = true;
         self.review_update();
         self.whole.wanted &= self.review.is_some();

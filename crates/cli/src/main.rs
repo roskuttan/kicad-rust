@@ -172,6 +172,8 @@ ecad: tools for KiCad boards and schematics
   ecad parts share FILE.pack --licence CC0-1.0
                                 make a pack of your own parts for others, 3D files included
       --name TEXT  --credits TEXT  --library NAME ...  --from FOLDER
+  ecad parts keep SCHEMATIC     copy the parts it uses into the project, so that it opens anywhere,
+                                also in KiCad. The window does it when it saves
   ecad make SCHEMATIC           the whole way: a board with all parts placed and connected, checked,
                                 and the files for the factory
       -o BOARD  --to FOLDER     other places for them

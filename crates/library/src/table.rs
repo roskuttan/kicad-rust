@@ -1,5 +1,5 @@
-use crate::Places;
 use crate::pack::{Pack, PackedLibrary};
+use crate::{Places, kept};
 use ecad_sexpr::Doc;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,17 +32,28 @@ pub struct Library {
     pub path: Option<PathBuf>,
     /// Where it is instead, for libraries that are not files of their own.
     pub pack: Option<Arc<Pack>>,
+    /// Tells it from others of the same name on other computers, see [`crate::kept`]. Empty where
+    /// nobody knows.
+    pub origin: String,
+    /// The copies of its parts that are in the project.
+    pub(crate) kept: Option<Box<Library>>,
 }
 
 /// Tables can name other tables.
 const DEEPEST: u32 = 8;
 
-pub(crate) fn read_all(places: &Places, name: &str, warnings: &mut Vec<String>) -> Vec<Library> {
+/// The libraries of the tables, and apart from them the copies that are kept with the project.
+pub(crate) fn read_all(
+    places: &Places,
+    name: &str,
+    warnings: &mut Vec<String>,
+) -> (Vec<Library>, Vec<Library>) {
     let mut out = Vec::new();
     let own = places.project.join(name);
     if own.is_file() {
         read(places, &own, Scope::Project, 0, &mut out, warnings);
     }
+    let kept = kept::take(&mut out);
     let mut user = Vec::new();
     // Without a table of the user, KiCad starts with the one that it brings along.
     let settings = [places.settings.join(name), places.installed.join("template").join(name)];
@@ -53,7 +64,7 @@ pub(crate) fn read_all(places: &Places, name: &str, warnings: &mut Vec<String>) 
     }
     user.retain(|u: &Library| !out.iter().any(|o: &Library| o.name == u.name));
     out.extend(user);
-    out
+    (out, kept)
 }
 
 /// The library with the parts that the user added.
@@ -71,6 +82,8 @@ pub(crate) fn add_own(places: &Places, list: &mut Vec<Library>, ending: &str) {
         .filter(|(name, _)| !list.iter().any(|l| l.name == *name))
         .collect();
     own.sort_by_key(|(name, _)| (name != OWN_LIBRARY, name.to_lowercase()));
+    let number = kept::number_of(&places.own);
+    let origin = if number.is_empty() { number } else { kept::of_user(&number) };
     let at = list.iter().take_while(|l| l.scope == Scope::Project).count();
     let library = |(name, path): (String, PathBuf)| {
         let is_first = name == OWN_LIBRARY;
@@ -85,6 +98,8 @@ pub(crate) fn add_own(places: &Places, list: &mut Vec<Library>, ending: &str) {
             hidden: false,
             path: Some(path),
             pack: None,
+            origin: origin.clone(),
+            kept: None,
         }
     };
     list.splice(at..at, own.into_iter().map(library));
@@ -99,7 +114,7 @@ pub(crate) fn add_built_in(
     own: &[PackedLibrary],
 ) {
     for packed in own {
-        let library = in_pack(Scope::BuiltIn, pack, packed);
+        let library = in_pack(Scope::BuiltIn, pack, packed, kept::OF_PROGRAM);
         match list.iter_mut().find(|l| l.name == packed.name) {
             None => list.push(library),
             Some(there) if is_from_kicad(places, there) => {
@@ -111,15 +126,20 @@ pub(crate) fn add_built_in(
 }
 
 /// Adds the libraries of a pack that nothing else has.
-pub(crate) fn add_outside(list: &mut Vec<Library>, pack: &Arc<Pack>, own: &[PackedLibrary]) {
+pub(crate) fn add_outside(
+    list: &mut Vec<Library>,
+    pack: &Arc<Pack>,
+    own: &[PackedLibrary],
+    origin: &str,
+) {
     for packed in own {
         if !list.iter().any(|l| l.name == packed.name) {
-            list.push(in_pack(Scope::Outside, pack, packed));
+            list.push(in_pack(Scope::Outside, pack, packed, origin));
         }
     }
 }
 
-fn in_pack(scope: Scope, pack: &Arc<Pack>, packed: &PackedLibrary) -> Library {
+fn in_pack(scope: Scope, pack: &Arc<Pack>, packed: &PackedLibrary, origin: &str) -> Library {
     Library {
         name: packed.name.clone(),
         uri: String::new(),
@@ -130,6 +150,8 @@ fn in_pack(scope: Scope, pack: &Arc<Pack>, packed: &PackedLibrary) -> Library {
         hidden: false,
         path: None,
         pack: Some(pack.clone()),
+        origin: origin.to_owned(),
+        kept: None,
     }
 }
 
@@ -182,6 +204,8 @@ fn read(
             disabled: given("disabled"),
             hidden: given("hidden"),
             pack: None,
+            origin: String::new(),
+            kept: None,
         };
         if library.kind != "Table" {
             if !out.iter().any(|o| o.name == library.name && o.scope == scope) {

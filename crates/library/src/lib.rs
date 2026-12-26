@@ -10,6 +10,7 @@
 
 pub mod facts;
 mod footprints;
+pub mod kept;
 pub mod outside;
 pub mod pack;
 pub mod passive;
@@ -50,7 +51,8 @@ impl Libraries {
     pub fn with(places: &Places) -> Libraries {
         let mut warnings = Vec::new();
         let mut read = |name| table::read_all(places, name, &mut warnings);
-        let (mut footprints, mut symbols) = (read("fp-lib-table"), read("sym-lib-table"));
+        let (mut footprints, kept_footprints) = read("fp-lib-table");
+        let (mut symbols, kept_symbols) = read("sym-lib-table");
         table::add_own(places, &mut footprints, "pretty");
         table::add_own(places, &mut symbols, "kicad_symdir");
         if places.built_in {
@@ -62,10 +64,13 @@ impl Libraries {
             let (packs, wrong) = outside::Outside::in_own(&places.own).all();
             warnings.extend(wrong);
             for added in &packs {
-                table::add_outside(&mut footprints, &added.pack, &added.pack.footprints);
-                table::add_outside(&mut symbols, &added.pack, &added.pack.symbols);
+                let (pack, origin) = (&added.pack, added.origin());
+                table::add_outside(&mut footprints, pack, &pack.footprints, &origin);
+                table::add_outside(&mut symbols, pack, &pack.symbols, &origin);
             }
         }
+        kept::give_back(&mut footprints, kept_footprints);
+        kept::give_back(&mut symbols, kept_symbols);
         Libraries { footprints, symbols, warnings }
     }
 

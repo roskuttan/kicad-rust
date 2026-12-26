@@ -6,7 +6,7 @@ use super::scope::{SPAN, Seen, Track};
 use crate::app::Wake;
 use ecad_bench::{
     Bench, Feel, Hand, Live, Loose, Mark, Processor, Screen, Settings, Told, Touch, Turning, Work,
-    all_pins, filled, programs_near, open_firmware,
+    all_pins, filled, open_firmware, programs_near,
 };
 use ecad_board::{Board, NetId};
 use ecad_compute::Compute;
