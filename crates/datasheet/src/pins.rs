@@ -140,8 +140,8 @@ fn names(text: &str, count: usize) -> Option<Vec<String>> {
         plain = plain.replace(note, "");
     }
     // `D[7:0]`
-    if let Some((stem, rest)) = plain.split_once(['[', '<'])
-        && let Some((inner, end)) = rest.split_once([']', '>'])
+    if let Some((stem, rest)) = plain.split_once(['[', '<', '('])
+        && let Some((inner, end)) = rest.split_once([']', '>', ')'])
         && let Some((a, b)) = inner.split_once([':', '-'])
         && let (Ok(a), Ok(b)) = (a.parse::<u32>(), b.parse::<u32>())
         && a.abs_diff(b) as usize + 1 == count
@@ -158,8 +158,11 @@ fn names(text: &str, count: usize) -> Option<Vec<String>> {
     };
     let ((stem, from, end), (same, to, last)) = (split(a)?, split(b)?);
     let is_same = (stem == same || same.is_empty()) && end == last;
+    // `P00 to P07` keeps its zeros.
+    let digits = a.len() - stem.len() - end.len();
+    let wide = if a.len() == b.len() && digits > from.to_string().len() { digits } else { 0 };
     (is_same && from.abs_diff(to) as usize + 1 == count)
-        .then(|| steps(from, to).map(|n| format!("{stem}{n}{end}")).collect())
+        .then(|| steps(from, to).map(|n| format!("{stem}{n:0wide$}{end}")).collect())
 }
 
 /// What a column of a table of pins is for.
@@ -470,9 +473,25 @@ pub struct Told {
 }
 
 /// `VDD, VSS`, `D0-D7` and `D[7:0]` as single names.
-fn all_names(text: &str) -> Vec<String> {
+pub(crate) fn all_names(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for part in text.split([',', ';']).map(str::trim).filter(|p| !p.is_empty()) {
+        // `CS# (~{CS})` says it twice.
+        let twice = part.split_once(' ').filter(|(a, b)| {
+            let bare = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+            b.contains('(') && bare(a) == bare(b)
+        });
+        let part = twice.map_or(part, |t| t.0);
+        // `DQ0 to DQn`, as the parts of a family have more or fewer.
+        let open = part.split_once(" to ").and_then(|(a, b)| {
+            let stem = b.trim().strip_suffix('n')?;
+            let is_same = a.trim().trim_end_matches(|c: char| c.is_ascii_digit()) == stem;
+            (is_same && !stem.is_empty()).then(|| format!("{stem}x"))
+        });
+        if let Some(all) = open {
+            out.push(all);
+            continue;
+        }
         // A range tells itself how many it has.
         let range = (2..=128).find_map(|n| names(part, n).filter(|_| !part.contains(',')));
         match range {
@@ -520,6 +539,64 @@ pub fn told(tables: &[Table]) -> Vec<Told> {
             }
             let names = all_names(&name);
             out.push(Told { names, kind: get(1), about: get(2), page: t.page });
+        }
+    }
+    out
+}
+
+/// The page `Pin Identification` of controllers: `ANI0 to ANI14, ANI16 to ANI26: Analog input`, in
+/// two columns, with names that go on in the next line after a comma.
+pub fn identified(pages: &[crate::Page]) -> Vec<Told> {
+    let mut out = Vec::new();
+    for (i, page) in pages.iter().enumerate() {
+        let phrases = crate::pinout::phrases(page, &[]);
+        let phrases: Vec<&crate::Word> = phrases.iter().filter(|p| p.turns == 0).collect();
+        let is_title = |p: &&crate::Word| {
+            let t = p.text.to_uppercase();
+            t.ends_with("PIN IDENTIFICATION") && t.len() < 28
+        };
+        let Some(title) = phrases.iter().find(|p| is_title(p)) else { continue };
+        let below: Vec<&crate::Word> =
+            phrases.iter().filter(|p| p.base > title.base + 4.0).copied().collect();
+        let mut found = Vec::new();
+        for p in &below {
+            let Some((names, rest)) = p.text.split_once(':') else { continue };
+            let is_name = |t: &str| {
+                t.split([',', ' ']).filter(|w| !w.is_empty() && *w != "to").all(|w| {
+                    w.starts_with(|c: char| c.is_ascii_uppercase() || c == '~')
+                        && w.len() < 12
+                        && !w[1..]
+                            .contains(|c: char| c.is_ascii_lowercase() && c != 'x' && c != 'd')
+                })
+            };
+            let mut text = names.trim().to_owned();
+            let mut top = *p;
+            // What stands above belongs to it as long as it ends with a comma.
+            while let Some(above) = below.iter().find(|a| {
+                (a.from - top.from).abs() < 3.0
+                    && (0.5 * top.size..2.2 * top.size).contains(&(top.base - a.base))
+                    && a.text.ends_with(',')
+            }) {
+                text = format!("{} {text}", above.text);
+                top = above;
+            }
+            if text.is_empty() || !is_name(&text) {
+                continue;
+            }
+            let about = if rest.trim().is_empty() {
+                let right = below.iter().filter(|a| {
+                    (a.base - p.base).abs() < 2.0 && a.from > p.to && a.from - p.to < 160.0
+                });
+                right.min_by(|a, b| a.from.total_cmp(&b.from)).map_or("", |a| a.text.as_str())
+            } else {
+                rest.trim()
+            };
+            let kind = if about.starts_with("Port ") { "I/O" } else { "" };
+            let names = all_names(&text);
+            found.push(Told { names, kind: kind.to_owned(), about: about.to_owned(), page: i + 1 });
+        }
+        if found.len() > 4 {
+            out.extend(found);
         }
     }
     out
