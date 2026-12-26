@@ -94,6 +94,7 @@ impl Live {
         let state = match &w.is.does {
             Doing::Nothing => "No program".to_owned(),
             Doing::Held => "Held in reset".to_owned(),
+            Doing::Learns(done) => format!("Gets its files, {done} %"),
             Doing::Runs => format!("Runs at {}", hertz(w.is.hertz)),
             Doing::Sleeps => "Sleeps".to_owned(),
             Doing::Other => "Waits for BOOT0".to_owned(),

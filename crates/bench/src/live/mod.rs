@@ -15,6 +15,7 @@ mod logic;
 mod mark;
 mod motor;
 mod ports;
+mod python;
 mod web;
 mod wired;
 mod world;
@@ -28,6 +29,7 @@ pub use mark::{Likeness, Mark};
 pub use motor::{Sort, Turning};
 pub use ecad_chips::{Edge, Feel, Screen};
 pub use ports::Drive;
+pub use python::{Lack, Program, Script, is_python};
 
 pub(crate) use analog::amplifier;
 
@@ -129,6 +131,8 @@ pub enum Doing {
     /// It has too little supply, is held in reset, or just came out of it.
     Held,
     Runs,
+    /// Files in Python are put onto it now, and so much of them is there, in percent.
+    Learns(u8),
     Sleeps,
     /// Its pin `BOOT0` was high at the start, so it runs what its maker put in and not the program.
     Other,
@@ -248,6 +252,9 @@ pub struct Live {
     feels: Vec<(u32, Feel, usize)>,
     spins: Vec<Spin>,
     air: air::Air,
+    /// Those that put files onto processors now, and what processors said that nobody has read yet.
+    teachers: Vec<python::Teacher>,
+    left: Vec<(u32, Vec<u8>)>,
 }
 
 impl Bench<'_> {
@@ -415,6 +422,8 @@ impl Live {
             marks: plan.marks,
             spins,
             air: air::Air::default(),
+            teachers: Vec::new(),
+            left: Vec::new(),
         };
         live.watch(&[]);
         for k in 0..live.handles.len() {
@@ -558,6 +567,7 @@ impl Live {
                 None if b.is_other() => Doing::Other,
                 None if b.is_held() => Doing::Held,
                 None if b.waits() => Doing::Waits,
+                None if self.learnt(b.part).is_some() => Doing::Learns(self.learnt(b.part).unwrap_or(0)),
                 None if b.sleeps() => Doing::Sleeps,
                 None => Doing::Runs,
             },
@@ -689,8 +699,21 @@ impl Live {
     /// What a processor said over its serial port since the last time.
     pub fn said(&mut self, part: u32) -> Vec<u8> {
         let now = self.time();
-        let brain = self.host.world.brains.iter_mut().find(|b| b.part == part);
-        brain.map_or(Vec::new(), |b| b.said(now))
+        if self.teachers.iter().any(|t| t.part == part) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        self.left.retain_mut(|(p, text)| {
+            let is_it = *p == part;
+            if is_it {
+                out.append(text);
+            }
+            !is_it
+        });
+        if let Some(brain) = self.host.world.brains.iter_mut().find(|b| b.part == part) {
+            out.extend(brain.said(now));
+        }
+        out
     }
 
     /// Types something to the serial port of a processor.
@@ -735,9 +758,13 @@ impl Live {
         let end = start + seconds;
         let mut result = Ok(());
         while result.is_ok() {
-            let until = self.until_air(end);
+            let mut until = self.until_air(end);
+            if !self.teachers.is_empty() {
+                until = until.min(self.time() + python::LOOKS);
+            }
             result = self.stretch(until, &mut last);
             self.carry();
+            self.teach();
             if until >= end {
                 break;
             }

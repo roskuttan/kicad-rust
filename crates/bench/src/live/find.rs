@@ -1,5 +1,6 @@
 //! Finds programs near a project, where the usual tools leave them.
 
+use super::python::is_python;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -12,7 +13,7 @@ const MANY: usize = 20_000;
 /// Whether a file can be a program, by its name.
 pub fn is_program(path: &Path) -> bool {
     let end = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
-    matches!(end.as_deref(), Some("hex" | "ihex" | "elf" | "bin"))
+    matches!(end.as_deref(), Some("hex" | "ihex" | "elf" | "bin" | "py"))
 }
 
 /// Whether a file goes into the flash beside a program, by its name.
@@ -32,6 +33,16 @@ fn runs(path: &Path) -> bool {
     let file = std::fs::File::open(path);
     let is_read = file.is_ok_and(|mut f| f.read_exact(&mut head).is_ok());
     is_read && (head[0] == 0xE9 || head[3] == 0x20 && head[7] == 0x08)
+}
+
+/// Whether a file is a program by more than its name. One in Python is called `main.py` and works with pins,
+/// as others may be tools of the project.
+fn is_good(path: &Path) -> bool {
+    if is_python(path) {
+        let is_main = path.file_name().is_some_and(|n| n == "main.py");
+        return is_main && std::fs::read_to_string(path).is_ok_and(|t| t.contains("machine"));
+    }
+    !is_bytes(path) || runs(path)
 }
 
 /// Programs in a folder and below, the newest first. Of one that is there in several forms only the
@@ -57,7 +68,7 @@ pub fn programs_near(folder: &Path) -> Vec<PathBuf> {
                 if deep < DEEP && !is_hidden && name != "node_modules" {
                     folders.push((path, deep + 1));
                 }
-            } else if is_program(&path) && !is_beside(&name) && (!is_bytes(&path) || runs(&path)) {
+            } else if is_program(&path) && !is_beside(&name) && is_good(&path) {
                 found.push((about.modified().unwrap_or(SystemTime::UNIX_EPOCH), path));
             }
         }
