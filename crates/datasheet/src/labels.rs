@@ -95,7 +95,7 @@ fn parse(w: &Word) -> Option<Label> {
             size = Size::between(value, other);
             has_limits = true;
         }
-    } else if let Some(t) = after.strip_prefix('(') {
+    } else if let Some(t) = after.strip_prefix('(').filter(|t| start(t).is_some()) {
         let inch = start(t)?.0;
         if (inch * 25.4 - value).abs() > 0.03 + 0.02 * value {
             return None;
@@ -228,6 +228,11 @@ fn no_lead(all: &[Label], pins: u32, four: bool) -> Option<(Sizes, Vec<String>)>
         small.iter().filter(|l| l.times.is_some_and(|t| t == pins)).copied().collect();
     if each.len() < 2 {
         each = small.iter().filter(|l| l.times.is_none_or(|t| t >= pins - 1)).copied().collect();
+    }
+    if each.len() < 2 {
+        // Contacts at the corners can have another length: `24X 0.40` and `8X 0.36`.
+        let most = |l: &&&&Label| l.times.is_none_or(|t| 5 * t >= 3 * pins);
+        each = small.iter().filter(most).copied().collect();
     }
     each.sort_by(|a, b| a.size.nominal.total_cmp(&b.size.nominal));
     each.dedup_by(|a, b| a.size == b.size);

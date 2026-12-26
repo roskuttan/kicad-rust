@@ -1,8 +1,8 @@
 //! Packages by the maker's code. The same code always means the same package, so what many data
 //! sheets say about one can be compared, and used where a sheet has only a picture of it.
 
-use crate::jeita::own_code;
-use crate::outline::Outline;
+use crate::jeita::{Code, own_code};
+use crate::outline::{Outline, family};
 use ecad_package::Size;
 use std::collections::BTreeMap;
 
@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 const BOOK: &str = include_str!("book.txt");
 
 /// Read by eye, because the letters in these drawings are only lines. Where it says 2, the standard
-/// JEDEC MS-026 has the same sizes.
+/// JEDEC MS-026 has the same sizes. The others wait for the maker's list to confirm them.
 const SEEN: &str = include_str!("seen.txt");
 
 const KEYS: [&str; 11] =
@@ -49,13 +49,22 @@ fn read(line: &str) -> Option<Outline> {
     let mut words = line.split_whitespace();
     let code = words.next()?;
     let sheets: usize = words.next()?.parse().ok()?;
-    let kind = own_code(code)?;
+    let mut kind = own_code(code);
     let mut sizes = BTreeMap::new();
     for w in words {
         let (key, all) = w.split_once('=')?;
+        // Other codes don't say what kind they are.
+        if key == "kind" {
+            let (family, form) = family(all)?;
+            let pins = code.trim_start_matches(char::is_alphabetic).split('.').next()?;
+            let pins = pins.parse().ok()?;
+            kind = Some(Code { family, form, pins, body: None, pitch: None });
+            continue;
+        }
         let key = KEYS.iter().find(|k| **k == key)?;
         sizes.insert(*key, all.split('x').map(size).collect::<Option<Vec<_>>>()?);
     }
+    let kind = kind?;
     let doubts = if sheets > 1 {
         Vec::new()
     } else {

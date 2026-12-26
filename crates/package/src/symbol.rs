@@ -28,6 +28,8 @@ pub struct Symbol {
     /// `Library:Name`.
     pub footprint: String,
     pub datasheet: String,
+    /// Electrical figures for the simulation, as `ecad_library::Facts` reads them. May be empty.
+    pub figures: String,
 }
 
 /// A finished symbol.
@@ -81,8 +83,10 @@ impl Symbol {
             ("Datasheet", &self.datasheet, (0.0, 0.0), ""),
             ("Description", &self.description, (0.0, 0.0), ""),
             ("ki_keywords", &self.keywords, (0.0, 0.0), ""),
+            ("Figures", &self.figures, (0.0, 0.0), ""),
         ];
-        for (field, text, at, justify) in fields {
+        let is_needed = |f: &&(&str, &str, (f64, f64), &str)| f.0 != "Figures" || !f.1.is_empty();
+        for (field, text, at, justify) in fields.iter().filter(is_needed) {
             let (x, y) = (mm(at.0), mm(at.1));
             let _ = write!(out, "(property {} {} (at {x} {y} 0)", quote(field), quote(text));
             out.push_str("(effects (font (size 1.27 1.27))");

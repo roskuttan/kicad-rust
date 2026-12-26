@@ -232,6 +232,7 @@ impl NewPart {
                 keywords: String::new(),
                 footprint: new.footprint.as_ref().map_or(String::new(), |f| f.name.clone()),
                 datasheet: self.text(Spot::Link).trim().to_owned(),
+                figures: String::new(),
             };
             match symbol.make() {
                 Ok(made) => new.symbol = Some(made.text),

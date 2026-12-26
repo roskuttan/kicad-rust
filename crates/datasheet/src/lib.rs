@@ -2,6 +2,9 @@
 
 pub mod balls;
 pub mod book;
+pub mod ecad;
+pub mod electrical;
+pub mod facts;
 pub mod jeita;
 pub mod labels;
 pub mod make;

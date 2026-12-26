@@ -34,6 +34,7 @@ mod prefs;
 mod print;
 mod project;
 mod quick;
+mod repair;
 mod rescue;
 mod schematic;
 mod scripts;
