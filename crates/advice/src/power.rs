@@ -7,11 +7,11 @@
 
 use crate::copper::{Copper, Stretch};
 use crate::impedance::WARMING;
-use crate::run::part;
+use crate::run::{lay, part};
 use crate::text::{number, size};
 use crate::{Advisor, mm};
 use ecad_board::{Board, Layer, NetId, Track};
-use ecad_geom::{MM, Nm, Pt, format_mm};
+use ecad_geom::{MM, Nm, Pt};
 use ecad_guide::{Basis, Fix, Level, Mark, Tip};
 use ecad_intent::{AmpsFrom, Feed};
 use ecad_roles::{Kind, NetKind, PadRef};
@@ -211,15 +211,7 @@ impl Advisor {
                         continue;
                     }
                     for (a, b, width) in &t.pieces {
-                        let point = |p: &Pt| format!("{} {}", format_mm(p.x), format_mm(p.y));
-                        let layer = e.layer_name(t.layer);
-                        let new = e.add(&format!(
-                            "(segment (start {}) (end {}) (width {}) (layer {layer:?}))",
-                            point(a),
-                            point(b),
-                            format_mm(*width)
-                        ))?;
-                        e.set_net(new, &net)?;
+                        let new = lay(e, [*a, *b], *width, t.layer, &net)?;
                         e.join_group(new, t.node)?;
                     }
                     if !t.pieces.is_empty() {

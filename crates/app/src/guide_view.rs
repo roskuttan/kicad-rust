@@ -70,7 +70,7 @@ fn says_style() -> TextStyle {
 /// Dots and lines over the design that show what tips are about.
 pub(crate) struct Marks {
     /// The chosen ones have a title.
-    dots: Vec<([f32; 2], Color, Option<String>)>,
+    pub dots: Vec<([f32; 2], Color, Option<String>)>,
     lines: Vec<(Vec<[f32; 2]>, Color)>,
 }
 
@@ -706,33 +706,43 @@ impl App {
         way
     }
 
+    /// Where a place on the design is in the window now.
+    pub(crate) fn shown_at(&self, p: Pt) -> [f32; 2] {
+        let k = self.ui.scale as f64;
+        self.camera.to_screen([p.x as f64, p.y as f64]).map(|v| (v / k) as f32)
+    }
+
     /// Where the marks of tips are now, each with whether it is chosen.
     pub(crate) fn marks_of<'a>(&self, tips: impl Iterator<Item = (&'a Tip, bool)>) -> Marks {
-        let k = self.ui.scale as f64;
-        let on = |p: Pt| {
-            let at = self.camera.to_screen([p.x as f64, p.y as f64]);
-            [(at[0] / k) as f32, (at[1] / k) as f32]
-        };
+        let on = |p: Pt| self.shown_at(p);
         let mut dots = Vec::new();
-        let mut lines: Vec<(Vec<[f32; 2]>, Color)> = Vec::new();
+        let mut all = Vec::new();
         for (tip, is_chosen) in tips {
             let color = color_of(tip.level);
             if let Some(at) = tip.at {
                 dots.push((on(at), color, is_chosen.then(|| tip.title.clone())));
             }
             let ghost = tip.fix.iter().flat_map(|f| &f.ghost).filter(|_| is_chosen);
-            let marks = tip.marks.iter().map(|m| (m, color));
-            for (mark, color) in marks.chain(ghost.map(|m| (m, self.ui.light))) {
-                let mut all: Vec<[f32; 2]> = points(&mark.shape).into_iter().map(on).collect();
-                match mark.shape {
-                    Shape::Point(_) => continue,
-                    Shape::Line(_) => {}
-                    Shape::Area(_) => all.extend(all.first().copied()),
-                }
-                lines.push((all, color));
-            }
+            all.extend(tip.marks.iter().map(|m| (m, color)));
+            all.extend(ghost.map(|m| (m, self.ui.light)));
         }
-        Marks { dots, lines }
+        Marks { dots, ..self.lines_of(all) }
+    }
+
+    /// Where the lines and areas of some marks are now.
+    pub(crate) fn lines_of<'a>(&self, marks: impl IntoIterator<Item = (&'a ecad_guide::Mark, Color)>) -> Marks {
+        let on = |p: Pt| self.shown_at(p);
+        let mut lines: Vec<(Vec<[f32; 2]>, Color)> = Vec::new();
+        for (mark, color) in marks {
+            let mut all: Vec<[f32; 2]> = points(&mark.shape).into_iter().map(on).collect();
+            match mark.shape {
+                Shape::Point(_) => continue,
+                Shape::Line(_) => {}
+                Shape::Area(_) => all.extend(all.first().copied()),
+            }
+            lines.push((all, color));
+        }
+        Marks { dots: Vec::new(), lines }
     }
 
     pub(crate) fn mark(&mut self, Marks { dots, lines }: Marks) {

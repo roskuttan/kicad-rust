@@ -11,7 +11,8 @@ use crate::impedance::{Reason, WARMING};
 use crate::picture::{Hole, Piece};
 use crate::power::HOT;
 use crate::route::{self, End};
-use crate::run::{Run, length, points, runs};
+use crate::run::{Run, lay, length, points, runs};
+use crate::sheet::{between, distance_to_line};
 use crate::signal::{Net, Path};
 use crate::text::{number, size};
 use crate::{Advisor, mm};
@@ -23,7 +24,8 @@ use ecad_roles::{NetKind, PadRef};
 use ecad_schematic::PinKind;
 use ecad_sexpr::NodeId;
 use ecad_signal::current::{Bar, PLATING};
-use std::collections::HashMap;
+use rayon::prelude::*;
+use std::collections::{HashMap, HashSet};
 
 /// What to think of a reason.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -45,6 +47,58 @@ pub struct Because {
     /// What it is about, besides the track itself.
     pub marks: Vec<Mark>,
     pub fix: Option<Fix>,
+}
+
+/// A track or a via of a board.
+#[derive(Clone, Copy, Debug)]
+pub enum Laid<'a> {
+    Track(&'a Track),
+    Via(&'a Via),
+}
+
+impl Laid<'_> {
+    pub fn net(&self) -> NetId {
+        match self {
+            Laid::Track(t) => t.net,
+            Laid::Via(v) => v.net,
+        }
+    }
+
+    /// The middle of a track, or where a via is.
+    pub fn at(&self) -> Pt {
+        match self {
+            Laid::Track(t) => t.mid.unwrap_or_else(|| between(t.start, t.end, 0.5)),
+            Laid::Via(v) => v.position,
+        }
+    }
+
+    pub fn node(&self) -> NodeId {
+        match self {
+            Laid::Track(t) => t.node,
+            Laid::Via(v) => v.node,
+        }
+    }
+}
+
+/// What is to be thought of all tracks and vias of a board.
+#[derive(Clone, Debug, Default)]
+pub struct Judgement {
+    /// So many have only good reasons, or none that speaks against them.
+    pub fine: usize,
+    pub flawed: usize,
+    /// So many can't be judged from the board alone.
+    pub open: usize,
+    /// Each flaw once, with a track or via that has it.
+    pub flaws: Vec<Flaw>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Flaw {
+    /// The first track or via that has it.
+    pub node: NodeId,
+    pub net: NetId,
+    pub at: Pt,
+    pub because: Because,
 }
 
 /// So many things are named one by one. Of more, only the number is said.
@@ -78,6 +132,17 @@ pub struct About<'a> {
     flow: Option<Vec<f64>>,
     runs: Vec<Run>,
     tips: Vec<Tip>,
+}
+
+/// Whether a run could be on another layer, so that a via is not needed.
+enum OtherWay {
+    /// It could.
+    Free(Because),
+    /// Something is in the way there.
+    Closed(Because),
+    /// This part is on the one layer only.
+    Bound(String),
+    Unknown,
 }
 
 /// What falls apart if some copper is taken away.
@@ -234,9 +299,11 @@ impl Advisor {
         for block in self.room.blocks(way, layer, width, nets) {
             use crate::room::Block;
             let (name, is_last) = match block {
-                Block::Part(p) if self.roles.parts[p as usize].reference.is_empty() => continue,
+                Block::Part(p) if self.roles.parts[p as usize].reference.is_empty() => {
+                    ("a part without a name".to_owned(), true)
+                }
                 Block::Part(p) => (self.roles.parts[p as usize].reference.clone(), false),
-                Block::Net(n) if n == NetId::NONE => continue,
+                Block::Net(n) if n == NetId::NONE => ("copper without a net".to_owned(), true),
                 Block::Net(n) => (self.called(n), false),
                 Block::Edge => ("the edge of the board".to_owned(), true),
                 Block::KeepOut => ("a keep-out area".to_owned(), true),
@@ -251,6 +318,59 @@ impl Advisor {
     }
 }
 
+impl Advisor {
+    /// The reasons for some tracks and vias, net by net.
+    pub fn reasons<'a>(
+        &self,
+        board: &Board,
+        currents: Option<&Currents>,
+        all: &[Laid<'a>],
+        name: &(dyn Fn(Layer) -> String + Sync),
+    ) -> Vec<(Laid<'a>, Vec<Because>)> {
+        let mut nets: Vec<Vec<Laid>> = vec![Vec::new(); board.nets.len()];
+        all.iter().for_each(|p| nets[p.net().0 as usize].push(*p));
+        let of_net = |own: Vec<Laid<'a>>| {
+            let about = own.first().and_then(|p| self.about(board, p.net(), currents));
+            let because = |p| match (&about, p) {
+                (None, _) => Vec::new(),
+                (Some(a), Laid::Track(t)) => a.track(t.node, name),
+                (Some(a), Laid::Via(v)) => a.via(v, name),
+            };
+            own.into_iter().map(|p| (p, because(p))).collect::<Vec<_>>()
+        };
+        nets.into_par_iter().flat_map_iter(of_net).collect()
+    }
+
+    /// Looks at all tracks and vias.
+    pub fn judge(
+        &self,
+        board: &Board,
+        currents: Option<&Currents>,
+        name: &(dyn Fn(Layer) -> String + Sync),
+    ) -> Judgement {
+        let tracks = board.tracks.iter().map(Laid::Track);
+        let every: Vec<Laid> = tracks.chain(board.vias.iter().map(Laid::Via)).collect();
+        let mut out = Judgement::default();
+        // The tracks of one way have the same flaws.
+        let mut told = HashSet::new();
+        for (piece, because) in self.reasons(board, currents, &every, name) {
+            let has = |v: Verdict| because.iter().any(|b| b.verdict == v);
+            match (has(Verdict::Flaw), has(Verdict::Unknown)) {
+                (true, _) => out.flawed += 1,
+                (_, true) => out.open += 1,
+                _ => out.fine += 1,
+            }
+            for b in because.into_iter().filter(|b| b.verdict == Verdict::Flaw) {
+                if told.insert((piece.net(), b.says.clone())) {
+                    let (node, net, at) = (piece.node(), piece.net(), piece.at());
+                    out.flaws.push(Flaw { node, net, at, because: b });
+                }
+            }
+        }
+        out
+    }
+}
+
 impl About<'_> {
     /// Why a track is as it is. `name` gives the names of layers.
     pub fn track(&self, node: NodeId, name: &dyn Fn(Layer) -> String) -> Vec<Because> {
@@ -259,11 +379,19 @@ impl About<'_> {
         let run = self.runs.iter().find(|r| r.tracks.contains(&node));
         let own = run.map_or(vec![node], |r| r.tracks.clone());
         let mut all = Vec::new();
-        let gone = self.copper.iter().flat_map(|c| &c.stretches);
-        let gone: Vec<usize> =
-            gone.filter(|s| own.contains(&s.track)).map(|s| s.number).collect();
-        let cut = self.cut(&gone);
+        let bars = |own: &[NodeId]| -> Vec<usize> {
+            let all = self.copper.iter().flat_map(|c| &c.stretches);
+            all.filter(|s| own.contains(&s.track)).map(|s| s.number).collect()
+        };
+        let mut cut = self.cut(&bars(&own), STUB);
+        if cut.as_ref().is_some_and(|c| c.is_loose) {
+            // A part of it can still lead somewhere, by a via on its way.
+            cut = self.cut(&bars(&[node]), 0.0);
+        }
         all.push(match &cut {
+            Some(cut) if cut.is_loose => {
+                Because { fix: self.removal(&[node]), ..self.joins(cut) }
+            },
             Some(cut) => self.joins(cut),
             None => unknown(format!(
                 "An area of {} is not filled, so what this joins can't be told.",
@@ -287,9 +415,15 @@ impl About<'_> {
         let gone: Vec<usize> = gone.filter(|v| v.0 == hole.at).map(|v| v.2).collect();
         let mut all = Vec::new();
         let here: Vec<&Run> = self.runs.iter().filter(|r| ends_at(r, hole.at)).collect();
-        match self.cut(&gone) {
+        match self.cut(&gone, STUB) {
             Some(_) if self.touches(&gone) < 2 => {
-                all.push(flaw("It leads nowhere: it joins copper on one layer only. It can go."));
+                let says = "It leads nowhere: it joins copper on one layer only. It can go.";
+                all.push(Because { fix: self.removal(&[via.node]), ..flaw(says) });
+                return all;
+            }
+            Some(cut) if cut.sides.len() + cut.areas < 2 && self.is_dead_end(&gone) => {
+                let says = "It leads nowhere: no pin is joined beyond it. It can go.";
+                all.push(Because { fix: self.removal(&[via.node]), ..flaw(says) });
                 return all;
             }
             Some(cut) if here.is_empty() => all.push(self.stitches(&hole, &cut)),
@@ -302,18 +436,37 @@ impl About<'_> {
         all
     }
 
+    /// The nodes at the ends of some resistors, each once.
+    fn ends(&self, bars: &[usize]) -> Vec<u32> {
+        let ends = bars.iter().flat_map(|&i| [self.web.bars[i].0, self.web.bars[i].1]);
+        let mut ends: Vec<u32> = ends.collect();
+        ends.sort_unstable();
+        ends.dedup();
+        ends
+    }
+
     /// At how many places some copper touches other copper of the net.
     fn touches(&self, gone: &[usize]) -> usize {
         let is_joined = self.web.joined_without(gone).is_joined();
-        let mut ends: Vec<u32> =
-            gone.iter().flat_map(|&i| [self.web.bars[i].0, self.web.bars[i].1]).collect();
-        ends.sort_unstable();
-        ends.dedup();
-        ends.into_iter().filter(|&n| is_joined[n as usize]).count()
+        self.ends(gone).into_iter().filter(|&n| is_joined[n as usize]).count()
     }
 
-    /// What is left of the net without some of its copper. `None` if areas are not filled.
-    fn cut(&self, gone: &[usize]) -> Option<Cut> {
+    /// Whether some copper leads to pins and areas at one place at most.
+    fn is_dead_end(&self, gone: &[usize]) -> bool {
+        let left = self.web.joined_without(gone);
+        self.ends(gone).into_iter().filter(|&n| !self.is_bare(&left, n)).count() < 2
+    }
+
+    /// Whether no pad and no area is joined to a node.
+    fn is_bare(&self, web: &Web, node: u32) -> bool {
+        let root = web.root(node);
+        let Some(copper) = &self.copper else { return false };
+        !copper.pads.values().chain(&copper.areas).any(|&n| web.root(n) == root)
+    }
+
+    /// What is left of the net without some of its copper. Ends up to `stub` millimetres long are
+    /// not loose. `None` if areas are not filled.
+    fn cut(&self, gone: &[usize], stub: f64) -> Option<Cut> {
         let copper = self.copper.as_ref()?;
         let left = self.web.joined_without(gone);
         // How often the copper that goes ends at each piece that stays.
@@ -335,7 +488,7 @@ impl About<'_> {
         let bare = || sides.iter().filter(|s| s.1.is_empty());
         let is_stub = |e: u32| {
             let own = copper.stretches.iter().filter(|s| gone.contains(&s.number));
-            let mut own = own.filter(|s| s.length > STUB);
+            let mut own = own.filter(|s| s.length > stub);
             own.any(|s| {
                 let bar = self.web.bars[s.number];
                 left.root(bar.0) == e || left.root(bar.1) == e
@@ -436,7 +589,8 @@ impl About<'_> {
         let mark = Mark::line(short).on(on);
         if blocks.is_empty() {
             let says = format!("It is {extra}, which is free on {}.", name(on));
-            return layer.map(|_| Because { marks: vec![mark], ..flaw(says) });
+            let fix = self.straightened(track, layer?, &mark);
+            return Some(Because { marks: vec![mark], fix, ..flaw(says) });
         }
         let verb = if blocks.len() == 1 && !blocks[0].contains(" and ") { "is" } else { "are" };
         let says = format!("It is {extra}: {} {verb} in between.", list(&blocks));
@@ -620,7 +774,7 @@ impl About<'_> {
             let near = |t: &&Track, p: Pt| {
                 let way = points(t);
                 let mut legs = way.windows(2);
-                legs.any(|w| crate::sheet::distance_to_line(p, w[0], w[1]) <= f64::from(t.width))
+                legs.any(|w| distance_to_line(p, w[0], w[1]) <= f64::from(t.width))
             };
             let mut on = own.iter().filter(|t| m.layer == Some(t.layer));
             on.any(|t| line.iter().any(|&p| near(t, p)))
@@ -677,6 +831,7 @@ impl About<'_> {
     ) -> Option<Because> {
         let a = self.advisor;
         let layers = &a.picture.layers;
+        // The longest first.
         let mut on: Vec<(Layer, &Run)> = here.iter().map(|r| (r.layer, *r)).collect();
         on.sort_by(|a, b| b.1.length.total_cmp(&a.1.length));
         let (main, _) = *on.first()?;
@@ -689,47 +844,201 @@ impl About<'_> {
             let to = name(*layer);
             return Some(good(format!("It goes down to the area of {net} on {to}, the short way.")));
         };
-        let far = if run.points.first() == Some(&hole.at) { run.points.last() } else { run.points.first() };
-        let far = *far?;
-        let width = run.width;
-        let blocks = a.in_way(&run.points, main, width, &[self.net]);
-        let marks = vec![Mark::line(run.points.clone()).on(other)];
+        let (one, two) = (self.other_way(hole, run, main, &on, name), {
+            let back = on.iter().find(|r| r.0 == main)?.1;
+            self.other_way(hole, back, other, &on, name)
+        });
+        Some(match (one, two) {
+            (OtherWay::Free(b), _) | (_, OtherWay::Free(b)) => b,
+            (OtherWay::Closed(b), _) | (_, OtherWay::Closed(b)) => b,
+            (OtherWay::Bound(a), OtherWay::Bound(b)) => {
+                let (from, to) = (name(main), name(other));
+                good(format!("It leads from {b} on {from} to {a} on {to}."))
+            }
+            (OtherWay::Bound(part), _) => {
+                good(format!("It changes to {}, because {part} is there.", name(other)))
+            }
+            (_, OtherWay::Bound(part)) => {
+                good(format!("It changes to {}, because {part} is there.", name(main)))
+            }
+            _ => return None,
+        })
+    }
+
+    /// Whether a run could be on the layer that a via at its end comes from. `on` are all runs
+    /// that end there.
+    fn other_way(
+        &self,
+        hole: &Hole,
+        run: &Run,
+        to: Layer,
+        on: &[(Layer, &Run)],
+        name: &dyn Fn(Layer) -> String,
+    ) -> OtherWay {
+        let a = self.advisor;
+        let from = run.layer;
+        let ends = [run.points[0], run.points[run.points.len() - 1]];
+        let far = if ends[0] == hole.at { ends[1] } else { ends[0] };
+        let is_near = |p: Pt, reach: Nm| {
+            let mut legs = run.points.windows(2);
+            legs.any(|w| distance_to_line(p, w[0], w[1]) <= f64::from(reach))
+        };
+        let pads = &a.ends[self.net.0 as usize];
+        let is_bound = |e: &&End| is_near(e.at, e.reach + run.width / 2) && !e.layers.contains(to);
+        if let Some(pad) = pads.iter().find(is_bound) {
+            return OtherWay::Bound(a.roles.parts[pad.part as usize].reference.clone());
+        }
+        let marks = vec![Mark::line(run.points.clone()).on(from)];
+        let blocks = a.in_way(&run.points, to, run.width, &[self.net]);
+        let (here, there) = (name(from), name(to));
         if !blocks.is_empty() {
             let verb = if blocks.len() == 1 { "is" } else { "are" };
-            let says = format!("It changes to {}, as {} {verb} in the way on {}.", name(other), list(&blocks), name(main));
-            return Some(Because { marks, ..good(says) });
+            let blocks = list(&blocks);
+            let says = format!("It changes to {here}, as {blocks} {verb} in the way on {there}.");
+            return OtherWay::Closed(Because { marks, ..good(says) });
         }
-        // It could stay, if what is at the other end can be reached from there as well.
-        let i = self.net.0 as usize;
-        let place = a.picture.place(main)?;
-        let other_place = a.picture.place(other)?;
-        // Areas and other tracks may need it too.
-        let has_area = a.picture.sheets.iter().any(|s| s.net_at(hole.at) == Some(self.net));
-        let is_along = |r: &&Run| {
-            let ends = [r.points[0], r.points[r.points.len() - 1]];
-            let near = |p: Pt| {
-                let mut legs = run.points.windows(2);
-                legs.any(|w| crate::sheet::distance_to_line(p, w[0], w[1]) <= f64::from(run.width))
-            };
-            r.layer == other && !std::ptr::eq(*r, run) && ends.into_iter().any(near)
+        let (Some(place), Some(own)) = (a.picture.place(to), a.picture.place(from)) else {
+            return OtherWay::Unknown;
         };
-        let is_plane = a.picture.is_plane[place] || a.picture.is_plane[other_place];
-        if has_area || is_plane || on.len() > 2 || self.runs.iter().any(|r| is_along(&r)) {
-            return None;
+        let under = |w: &[Pt]| a.picture.sheets[place].net_at(between(w[0], w[1], 0.5));
+        let mut areas = run.points.windows(2).filter_map(under);
+        if let Some(cut) = areas.find(|&n| n != self.net) {
+            let cut = a.called(cut);
+            let says =
+                format!("It changes to {here}, so it does not cut the area of {cut} on {there}.");
+            return OtherWay::Closed(Because { marks, ..good(says) });
         }
+        // Areas and other tracks may need the via too.
+        let has_area = a.picture.sheets.iter().any(|s| s.net_at(hole.at) == Some(self.net));
+        let is_plane = a.picture.is_plane[place] || a.picture.is_plane[own];
+        let is_along = |r: &Run| {
+            let ends = [r.points[0], r.points[r.points.len() - 1]];
+            r.layer == from && r.tracks != run.tracks && ends.iter().any(|&p| is_near(p, run.width))
+        };
+        if has_area || is_plane || on.len() > 2 || self.runs.iter().any(is_along) {
+            return OtherWay::Unknown;
+        }
+        // What is at the other end has to be reached from there as well.
         let is_hole = a.picture.holes.all.iter().any(|h| {
             h.net == self.net && h.at == far && h.first <= place && place <= h.last
         });
-        let pad = a.ends[i].iter().find(|e| mm(e.at, far) * f64::from(MM) <= f64::from(e.reach));
-        if let Some(pad) = pad.filter(|p| !p.layers.contains(main)) {
-            let part = &a.roles.parts[pad.part as usize].reference;
-            return Some(good(format!("It changes to {}, because {part} is there.", name(other))));
+        let is_pad = pads.iter().any(|e| mm(e.at, far) * f64::from(MM) <= f64::from(e.reach));
+        if !is_hole && !is_pad {
+            return OtherWay::Unknown;
         }
-        (is_hole || pad.is_some()).then(|| {
-            let long = number(run.length, 1);
-            let says = format!("The {long} mm on {} would fit on {} too, without this via.", name(other), name(main));
-            Because { marks, ..flaw(says) }
-        })
+        let long = number(run.length, 1);
+        let says = format!("The {long} mm on {here} would fit on {there} too, without this via.");
+        let mut fix = self.moved(run, to, [hole.at, far]);
+        if let Some(fix) = &mut fix {
+            fix.label = format!("Move it to {there}");
+            fix.ghost = vec![Mark::line(run.points.clone()).on(to)];
+        }
+        OtherWay::Free(Because { marks, fix, ..flaw(says) })
+    }
+
+    /// Whether the person said that some copper has to stay as it is.
+    fn is_locked(&self, nodes: &[NodeId]) -> bool {
+        let tracks = self.board.tracks.iter().filter(|t| t.locked).map(|t| t.node);
+        let mut all = tracks.chain(self.board.vias.iter().filter(|v| v.locked).map(|v| v.node));
+        all.any(|n| nodes.contains(&n))
+    }
+
+    /// Takes copper away that joins nothing, with all that leads only there.
+    fn removal(&self, nodes: &[NodeId]) -> Option<Fix> {
+        let copper = self.copper.as_ref()?;
+        let vias = self.board.vias.iter().filter(|v| v.net == self.net);
+        let vias: Vec<(NodeId, Pt)> = vias.map(|v| (v.node, v.position)).collect();
+        // Each piece with its resistors, and for tracks where they start.
+        let tracks = self.advisor.picture.tracks[self.net.0 as usize].iter();
+        let tracks = tracks.zip(&copper.starts).map(|(t, &start)| {
+            let own = copper.stretches.iter().filter(|s| s.track == t.node);
+            (t.node, own.map(|s| s.number).collect::<Vec<usize>>(), Some(start))
+        });
+        let holes = vias.into_iter().map(|(node, at)| {
+            let own = copper.vias.iter().filter(|v| v.0 == at);
+            (node, own.map(|v| v.2).collect(), None)
+        });
+        let (mut gone, mut left): (Vec<_>, Vec<_>) =
+            tracks.chain(holes).partition(|p| nodes.contains(&p.0));
+        loop {
+            let bars: Vec<usize> = gone.iter().flat_map(|p| p.1.iter().copied()).collect();
+            let touched: HashSet<u32> = self.ends(&bars).iter().map(|&e| self.web.root(e)).collect();
+            let is_dead = |p: &(NodeId, Vec<usize>, Option<u32>)| {
+                let own: Vec<u32> = self.ends(&p.1).into_iter().chain(p.2).collect();
+                if !own.iter().any(|&e| touched.contains(&self.web.root(e))) {
+                    return false;
+                }
+                let is_short = |&i: &usize| {
+                    let bar = self.web.bars[i];
+                    self.web.root(bar.0) == self.web.root(bar.1)
+                };
+                // It is of use as long as it joins two things, or lies in something of use.
+                let least = if p.1.iter().all(is_short) { 1 } else { 2 };
+                let without = self.web.joined_without(&[&bars[..], &p.1].concat());
+                let is_used = |e: &&u32| !self.is_bare(&without, **e);
+                let used = own.iter().filter(is_used).map(|&e| self.web.root(e));
+                used.collect::<HashSet<u32>>().len() < least
+            };
+            let Some(i) = left.iter().position(is_dead) else { break };
+            gone.push(left.swap_remove(i));
+        }
+        let nodes: Vec<NodeId> = gone.into_iter().map(|p| p.0).collect();
+        (!self.is_locked(&nodes)).then(|| Fix::board("Take it away", move |e| e.delete(&nodes)))
+    }
+
+    /// Lays the only connection of a net along the line that is marked.
+    fn straightened(&self, track: &Track, layer: Layer, way: &Mark) -> Option<Fix> {
+        let a = self.advisor;
+        let pads = &a.roles.nets[self.net.0 as usize].pads;
+        let has_zone = self.board.zones.iter().any(|z| z.net == self.net);
+        let tracks = self.board.tracks.iter().filter(|t| t.net == self.net).map(|t| t.node);
+        let vias = self.board.vias.iter().filter(|v| v.net == self.net).map(|v| v.node);
+        let old: Vec<NodeId> = tracks.chain(vias).collect();
+        let Shape::Line(line) = &way.shape else { return None };
+        if pads.len() != 2 || has_zone || self.is_locked(&old) {
+            return None;
+        }
+        let (line, width) = (line.clone(), track.width);
+        let net = a.names[self.net.0 as usize].clone();
+        let change = move |e: &mut ecad_board::Edit| {
+            e.delete(&old)?;
+            for leg in line.windows(2) {
+                lay(e, [leg[0], leg[1]], width, layer, &net)?;
+            }
+            Ok(())
+        };
+        Some(Fix::board("Lay it the short way", change).with_ghost(vec![way.clone()]))
+    }
+
+    /// Takes a run to another layer, without the vias at its ends that are of no use then.
+    fn moved(&self, run: &Run, to: Layer, ends: [Pt; 2]) -> Option<Fix> {
+        let is_needed = |at: Pt| {
+            let has_area =
+                self.advisor.picture.sheets.iter().any(|s| s.net_at(at) == Some(self.net));
+            let is_other = |r: &Run| r.layer != to && r.tracks != run.tracks;
+            let mut others = self.runs.iter().filter(|r| is_other(r));
+            let touches = |r: &Run| {
+                let mut legs = r.points.windows(2);
+                legs.any(|w| distance_to_line(at, w[0], w[1]) <= f64::from(r.width))
+            };
+            let mut pads = self.advisor.ends[self.net.0 as usize].iter();
+            let is_apart = |e: &End| {
+                let is_at = mm(e.at, at) * f64::from(MM) <= f64::from(e.reach);
+                is_at && !e.layers.contains(to)
+            };
+            has_area || others.any(touches) || pads.any(is_apart)
+        };
+        let own = self.board.vias.iter().filter(|v| v.net == self.net);
+        let gone = own.filter(|v| ends.contains(&v.position) && !is_needed(v.position));
+        let gone: Vec<NodeId> = gone.map(|v| v.node).collect();
+        let tracks = run.tracks.clone();
+        if gone.is_empty() || self.is_locked(&gone) || self.is_locked(&tracks) {
+            return None;
+        }
+        Some(Fix::board("", move |e| {
+            tracks.iter().try_for_each(|&t| e.set_layer(t, to))?;
+            e.delete(&gone)
+        }))
     }
 
     /// How much current a via bears, where that matters.

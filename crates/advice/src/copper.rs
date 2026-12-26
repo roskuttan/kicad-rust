@@ -35,6 +35,8 @@ pub struct Copper {
     /// The pieces of poured copper.
     pub areas: Vec<u32>,
     pub stretches: Vec<Stretch>,
+    /// Where each track starts, in the order of the picture.
+    pub starts: Vec<u32>,
     /// The vias with their resistors, one from each layer to the next.
     pub vias: Vec<(Pt, Barrel, usize)>,
 }
@@ -45,6 +47,8 @@ const WARM: f64 = 50.0;
 const ERROR: Nm = 5000;
 /// How often a track is asked whether it lies in poured copper, in millimetres.
 const STEP: f64 = 0.4;
+/// Places on a track that are closer than this are one, in millimetres.
+const SAME: f64 = 0.01;
 
 /// The nearest place on a path: how far away it is, and how far along the path, in millimetres.
 fn nearest(path: &[Pt], p: Pt) -> (f64, f64) {
@@ -82,6 +86,7 @@ impl Advisor {
         // Where each track is touched: how far along, and by which node.
         let mut touches: Vec<Vec<(f64, u32)>> =
             paths.iter().map(|p| vec![(0.0, web.node()), (p.1, web.node())]).collect();
+        let starts: Vec<u32> = touches.iter().map(|t| t[0].1).collect();
         let boxes: Vec<Rect> = tracks
             .iter()
             .zip(&paths)
@@ -243,7 +248,7 @@ impl Advisor {
             touches[i].sort_by(|a, b| a.0.total_cmp(&b.0));
             for w in touches[i].windows(2) {
                 let length = w[1].0 - w[0].0;
-                if length < 1e-3 {
+                if length < SAME {
                     web.join(w[0].1, w[1].1);
                     continue;
                 }
@@ -259,6 +264,6 @@ impl Advisor {
             }
         }
         let areas = zones.iter().map(|z| z.1).collect();
-        Some(Copper { web, pads, areas, stretches, vias })
+        Some(Copper { web, pads, areas, stretches, starts, vias })
     }
 }
