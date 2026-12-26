@@ -12,7 +12,7 @@ use ecad_geom::{Rect, pt, round};
 use ecad_library::Places;
 use ecad_render3d::glam::{Vec2, Vec3, vec2, vec3};
 use ecad_render3d::{Camera, Hit, Picker, Renderer, Show};
-use ecad_space::{Finder, Look, Shelf, Source, Space, usual_masks};
+use ecad_space::{Finder, Look, Shelf, Space, usual_masks};
 use std::path::PathBuf;
 use wgpu::ErrorFilter;
 
