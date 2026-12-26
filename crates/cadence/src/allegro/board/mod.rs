@@ -104,8 +104,8 @@ pub fn convert(file: &File) -> Converted {
     c.silk_copies();
     c.planes();
     c.void_areas();
-    c.merge_zones();
-    c.rank_zones();
+    c.board.merge_zones();
+    c.board.rank_zones();
     let rules = c.rules();
     Converted { board: c.board, rules, models: c.models, report: c.report }
 }
@@ -190,7 +190,7 @@ impl<'a> Converter<'a> {
 
     fn tracks(&mut self) {
         for (key, b) in self.file.all() {
-            let since = self.counts();
+            let since = self.board.counts();
             match b {
                 Block::Track(t) if t.on.class == class::COPPER => {
                     let Some(net) = self.items.get(&key).copied() else { continue };
@@ -255,7 +255,7 @@ impl<'a> Converter<'a> {
         let at = super::blocks::Pad { name: 0, at: v.at, stack: v.stack, flags: 0, angle: 0 };
         for pad in self.pad(s, "", &at, net) {
             let count = self.board.footprints.len();
-            self.board.footprints.push(pads::lone(pad, count));
+            self.board.footprints.push(ecad_import::lone(pad, count));
         }
         let text = "Vias without a hole are pads now";
         self.report.item(Level::Changed, text, self.file.string(s.name));
@@ -271,7 +271,7 @@ impl<'a> Converter<'a> {
         // Boundaries know which of the shapes were poured for them.
         for (key, b) in &all {
             if b.on().is_some_and(|o| o.class == class::BOUNDARY) && self.drawn.insert(*key) {
-                let since = self.counts();
+                let since = self.board.counts();
                 self.copper_area(*key, b);
                 self.join_group(*key, &since);
             }
@@ -282,7 +282,7 @@ impl<'a> Converter<'a> {
         all.extend(shapes);
         for (key, b) in all {
             if self.drawn.insert(key) {
-                let since = self.counts();
+                let since = self.board.counts();
                 self.board_drawing(key, b);
                 self.join_group(key, &since);
             }

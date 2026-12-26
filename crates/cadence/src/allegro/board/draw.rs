@@ -4,7 +4,8 @@ use crate::allegro::blocks::{self, Block, Key, Letters, On, Point};
 use crate::allegro::file::File;
 use ecad_geom::{Angle, Arc, Chain, Fill, Geometry, HAlign, Nm, Pt, VAlign, pt};
 use ecad_import::board::{Drawing, Layer, Text};
-use ecad_poly::{PolySet, Polygon};
+use ecad_import::outline;
+use ecad_poly::Polygon;
 
 /// Curves are off by no more than this where they become straight lines.
 pub const ERROR: f64 = 5_000.0;
@@ -129,51 +130,6 @@ pub fn outlines(file: &File, key: Key, a: &blocks::Area) -> Vec<Chain> {
     [outer].into_iter().chain(holes).collect()
 }
 
-/// An area without its holes. It is nowhere larger than with its curves, so that it stays as far
-/// away from everything as it was.
-pub fn solid(chains: &[Chain]) -> PolySet {
-    let mut all = PolySet::new();
-    let Some((outer, holes_in)) = chains.split_first() else { return all };
-    all.push(flat(outer, false));
-    all.simplify();
-    let mut holes = PolySet::new();
-    holes_in.iter().for_each(|r| holes.push(flat(r, true)));
-    if !holes.is_empty() {
-        holes.simplify();
-        all.subtract(&holes);
-    }
-    all
-}
-
-/// The ring with straight lines instead of curves, which is nowhere smaller or nowhere larger.
-fn flat(ring: &Chain, larger: bool) -> Vec<Pt> {
-    let points = ring.points();
-    let turn = ecad_poly::ring_area(&ring.flat(ERROR));
-    let mut out = Vec::with_capacity(points.len());
-    let mut arcs = ring.arcs().iter().peekable();
-    for (i, p) in points.iter().enumerate() {
-        out.push(*p);
-        let Some((_, mid)) = arcs.next_if(|a| a.0 as usize == i) else { continue };
-        let arc = Arc { start: *p, mid: *mid, end: points[(i + 1) % points.len()] };
-        let own = arc.points(ERROR);
-        let Some(c) = arc.circle() else { continue };
-        let is_bulge = (c.sweep > 0.0) == (turn > 0.0);
-        if is_bulge != larger {
-            out.extend(&own[1..own.len() - 1]);
-            continue;
-        }
-        // The corners of the lines that touch the arc.
-        let steps = own.len() as f64;
-        let step = c.sweep / steps;
-        let far = c.radius / (step / 2.0).cos();
-        out.extend((0..own.len()).map(|i| {
-            let (sin, cos) = (c.start_angle + step * (i as f64 + 0.5)).sin_cos();
-            pt((c.center.x + far * cos).round() as Nm, (c.center.y + far * sin).round() as Nm)
-        }));
-    }
-    out
-}
-
 pub fn rect(file: &File, r: &blocks::Rect) -> [Pt; 4] {
     let [x1, y1, x2, y2] = r.corners;
     let (a, b) = (file.place([x1, y1]), file.place([x2, y2]));
@@ -213,7 +169,7 @@ pub fn area(file: &File, key: Key, a: &blocks::Area, layer: Layer) -> Vec<Drawin
         [] => Vec::new(),
         [one] => vec![fill(Geometry::Polygon(one.clone()))],
         _ => {
-            let mut all = solid(&chains);
+            let mut all = outline::area(&chains);
             all.fracture();
             let ring = |p: Polygon| fill(Geometry::Polygon(Chain::from_points(p.outline)));
             all.polygons.into_iter().map(ring).collect()
