@@ -75,7 +75,10 @@ impl Places {
         let dir = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
         let home = |at: &str| dir("HOME").map(|h| h.join(at));
         let bases = if cfg!(windows) {
-            [dir("APPDATA").map(|d| d.join("kicad")), dir("USERPROFILE").map(|d| d.join("Documents/KiCad"))]
+            [
+                dir("APPDATA").map(|d| d.join("kicad")),
+                dir("USERPROFILE").map(|d| d.join("Documents/KiCad")),
+            ]
         } else if cfg!(target_os = "macos") {
             [home("Library/Preferences/kicad"), home("Documents/KiCad")]
         } else {
@@ -87,7 +90,9 @@ impl Places {
         for base in bases.into_iter().flatten() {
             let mut versions: Vec<PathBuf> = inside(&base).filter(|p| p.is_dir()).collect();
             versions.sort_by(|a, b| b.cmp(a));
-            others.extend(versions.iter().flat_map(|v| [v.join("colors"), v.join("3rdparty/colors")]));
+            others.extend(
+                versions.iter().flat_map(|v| [v.join("colors"), v.join("3rdparty/colors")]),
+            );
         }
         Places { own, others }
     }
@@ -98,11 +103,14 @@ impl Places {
         let folders = self.own.iter().chain(&self.others);
         for folder in folders {
             // Themes that KiCad's own shop brings lie in a folder of their own.
-            let deeper = inside(folder).filter(|p| p.is_dir()).flat_map(|p| inside(&p).collect::<Vec<_>>());
-            let mut files: Vec<PathBuf> = inside(folder).chain(deeper).filter(|p| is_colors(p)).collect();
+            let deeper =
+                inside(folder).filter(|p| p.is_dir()).flat_map(|p| inside(&p).collect::<Vec<_>>());
+            let mut files: Vec<PathBuf> =
+                inside(folder).chain(deeper).filter(|p| is_colors(p)).collect();
             files.sort();
             for path in files.into_iter().take(MOST) {
-                let Some(look) = read(&path).ok().filter(|l| !out.iter().any(|f| f.look.name == l.name))
+                let Some(look) =
+                    read(&path).ok().filter(|l| !out.iter().any(|f| f.look.name == l.name))
                 else {
                     continue;
                 };
@@ -234,9 +242,11 @@ impl App {
             (Paints::Window, "As the window".to_owned(), Arc::new(self.prefs.shade.look())),
             (Paints::KiCad, "KiCad".to_owned(), Arc::new(Look::kicad())),
         ];
-        all.extend(page.found.iter().map(|f| {
-            (Paints::File(f.path.clone()), f.look.name.clone(), f.look.clone())
-        }));
+        all.extend(
+            page.found
+                .iter()
+                .map(|f| (Paints::File(f.path.clone()), f.look.name.clone(), f.look.clone())),
+        );
         // One that is in use and lies elsewhere.
         if !all.iter().any(|a| a.0 == self.prefs.paints) {
             all.push((self.prefs.paints.clone(), self.look.name.clone(), self.look.clone()));
@@ -368,7 +378,12 @@ fn design_sample(ui: &mut Ui, area: Area, look: &Look) {
     ui.line([x, y + 14.0], [x, y + 22.0], 1.5, wire);
     let body = Area::new(x - 5.0, y + 22.0, 10.0, 22.0);
     ui.fill(body, 0.0, Color::of(look.color(Surface::Ink(Ink::BodyFill, None))));
-    for (a, b) in [([0.0, 0.0], [1.0, 0.0]), ([1.0, 0.0], [1.0, 1.0]), ([1.0, 1.0], [0.0, 1.0]), ([0.0, 1.0], [0.0, 0.0])] {
+    for (a, b) in [
+        ([0.0, 0.0], [1.0, 0.0]),
+        ([1.0, 0.0], [1.0, 1.0]),
+        ([1.0, 1.0], [0.0, 1.0]),
+        ([0.0, 1.0], [0.0, 0.0]),
+    ] {
         let at = |p: [f32; 2]| [body.x + p[0] * body.w, body.y + p[1] * body.h];
         ui.line(at(a), at(b), 1.5, ink(Ink::Body));
     }

@@ -1,8 +1,8 @@
 //! A schematic: its sheets, and what the window needs to know about the one that is shown.
 
 use crate::document::{Goal, Target};
-use ecad_board::NetId;
 use crate::theme;
+use ecad_board::NetId;
 use ecad_render::Paint;
 use ecad_scene::{Scene, Source, Surface};
 use ecad_schematic::{

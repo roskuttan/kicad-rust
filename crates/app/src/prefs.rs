@@ -2,8 +2,8 @@
 //! small text file.
 
 use crate::app::{App, Request};
-use crate::facts::Unit;
 use crate::colors::Paints;
+use crate::facts::Unit;
 use crate::film::Films;
 use crate::input::Key;
 use crate::origin::Origin;

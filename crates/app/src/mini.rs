@@ -56,12 +56,8 @@ impl Mini {
         let scene = ecad_scene::build_page(&design, &classes, 0);
         let kinds = [Ink::Note, Ink::Sheet, Ink::Bus, Ink::Wire, Ink::Body, Ink::Pin];
         let bars = |i: Ink| of(&scene, Surface::Ink(i, None));
-        let all: Vec<_> = kinds
-            .into_iter()
-            .map(|i| {
-                (bars(i), theme::surface(Surface::Ink(i, None)))
-            })
-            .collect();
+        let all: Vec<_> =
+            kinds.into_iter().map(|i| (bars(i), theme::surface(Surface::Ink(i, None)))).collect();
         let mut bounds = Rect::EMPTY;
         for b in all.iter().flat_map(|(bars, _)| *bars) {
             bounds.add(middle(b));

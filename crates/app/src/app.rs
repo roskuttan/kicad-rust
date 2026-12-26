@@ -11,6 +11,7 @@ use crate::blocks::Blocks;
 use crate::bring::Bringing;
 use crate::camera::{Camera, Insets, Point, Pose};
 use crate::checks::Checks;
+use crate::colors::Colors;
 use crate::compare::{Along, Compared};
 use crate::document::{Document, Goal, Preset, Target, is_zone};
 use crate::drawing::{Drawing, Habits, Tool};
@@ -49,9 +50,7 @@ use crate::settings::Setting;
 use crate::signal::Followed;
 use crate::space::InSpace;
 use crate::text::Letters;
-use crate::colors::Colors;
 use crate::theme::{self, Over};
-use ecad_render::look::Look;
 use crate::ui::{Area, Ui};
 use crate::update::Review;
 use crate::variants::Variants;
@@ -61,6 +60,7 @@ use ecad_board::{Board, Layer, NetId};
 use ecad_compute::{Choice, Compute};
 use ecad_formats::Imported;
 use ecad_geom::{Pt, Rect, pt, round};
+use ecad_render::look::Look;
 use ecad_render::{Paint, View};
 use ecad_scene::Surface;
 use std::collections::HashMap;
@@ -298,22 +298,25 @@ impl Command {
     /// Whether it changes the board or the selection, and so ends a move.
     fn edits(self) -> bool {
         use Command::*;
-        let looks = matches!(
-            self,
-            New | Open | Window | Copy | Search | Fit | Flip | Front | Back | Copper | Default
-        ) || matches!(self, Units | Colors | Preferences | Panels | Loose | Follow | Start)
-            || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
-            || matches!(self, What | AddParts | Bring | MakePart | Guide | Script | Check)
-            || matches!(self, Route | Compare | Arrange | Look | Signal | Print | Simulate)
-            || matches!(self, Live | Analyzer);
+        let looks =
+            matches!(
+                self,
+                New | Open | Window | Copy | Search | Fit | Flip | Front | Back | Copper | Default
+            ) || matches!(self, Units | Colors | Preferences | Panels | Loose | Follow | Start)
+                || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
+                || matches!(self, What | AddParts | Bring | MakePart | Guide | Script | Check)
+                || matches!(self, Route | Compare | Arrange | Look | Signal | Print | Simulate)
+                || matches!(self, Live | Analyzer);
         !looks
     }
 
     /// Whether it can be used beside the finished boards that one compares.
     fn leaves_boards(self) -> bool {
         use Command::*;
-        matches!(self, Compare | Undo | Redo | Units | Search | Save | Colors | Preferences | Window | What)
-            || matches!(self, New | Open | Start | Look | Guide)
+        matches!(
+            self,
+            Compare | Undo | Redo | Units | Search | Save | Colors | Preferences | Window | What
+        ) || matches!(self, New | Open | Start | Look | Guide)
     }
 
     /// Whether it leaves the design as it is, so that it can be used where one only looks.
@@ -328,7 +331,15 @@ impl Command {
             || matches!(self, New | Open | Window | Start | Search | Save | Copy | Reload)
             || matches!(
                 self,
-                Look | What | Colors | Preferences | AddParts | Bring | MakePart | Signal | Variants | Print
+                Look | What
+                    | Colors
+                    | Preferences
+                    | AddParts
+                    | Bring
+                    | MakePart
+                    | Signal
+                    | Variants
+                    | Print
             )
     }
 
@@ -1431,7 +1442,10 @@ impl App {
             || self.review.is_some()
             || self.making.is_some()
             || self.printing.is_some();
-        let is_window = self.prefs_open || self.colors.is_some() || self.adding.is_open() || self.bringing.is_some();
+        let is_window = self.prefs_open
+            || self.colors.is_some()
+            || self.adding.is_open()
+            || self.bringing.is_some();
         let is_alone = asks || is_window || self.is_at_start();
         if key == Key::F6 {
             self.ui.focus_next(mods.shift);

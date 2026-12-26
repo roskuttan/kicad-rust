@@ -736,7 +736,12 @@ impl App {
         }
         match &new.result.footprint {
             Some(made) => footprint(&mut self.ui, made, rest),
-            None => drop(self.ui.text(rest, Side::Center, "The footprint appears here", on(theme::BOARD))),
+            None => drop(self.ui.text(
+                rest,
+                Side::Center,
+                "The footprint appears here",
+                on(theme::BOARD),
+            )),
         }
     }
 
