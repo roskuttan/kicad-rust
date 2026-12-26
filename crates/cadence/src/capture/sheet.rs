@@ -115,6 +115,12 @@ const BOOKKEEPING: [&str; 13] = [
     "Value",
 ];
 
+/// Whether a property is only about Capture and is not known by another name here.
+pub fn is_bookkeeping(name: &str) -> bool {
+    let is_known = ["Value", "PCB Footprint"].iter().any(|n| n.eq_ignore_ascii_case(name));
+    !is_known && BOOKKEEPING.iter().any(|b| b.eq_ignore_ascii_case(name))
+}
+
 /// Whether a property says that its part is not on the finished board.
 fn is_left_out(name: &str, value: &str) -> bool {
     let word =

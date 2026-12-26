@@ -5,9 +5,10 @@ use super::nets;
 use super::records::Block;
 use super::sheet::{Job, Names, Placements, direction, draw};
 use super::shelf::Shelf;
+use super::variants;
 use ecad_import::schematic::{Direction, LabelKind, Page as Sheet, Schematic};
 use ecad_import::{
-    Compound, FrameLook, Import, Level, Member, PageNames, Report, Symbols, frame, labels,
+    Compound, FrameLook, Import, Level, Library, Member, PageNames, Report, Symbols, frame, labels,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -409,13 +410,21 @@ fn make(name: &str, designs: &Designs, top: Place, scope: Option<&Scope>) -> (Im
         report.item(Level::Info, text, name.as_str());
     }
 
-    let mut schematic =
-        Schematic { pages, tops: plan.tops.clone(), symbols: symbols.all, ..Schematic::default() };
+    let mut tops = plan.tops.clone();
+    if pages.is_empty() {
+        // Not one page could be read, and there is no schematic without any.
+        pages.push(Sheet { name: titles.take(designs.name(top)), ..Sheet::default() });
+        tops.push(0);
+    }
+    let mut schematic = Schematic { pages, tops, symbols: symbols.all, ..Schematic::default() };
     let border = designs.pages(top).iter().any(|p| p.paper.border);
     schematic.frame = Some(frame(FrameLook { border, title: false, margin: 0 }));
     schematic.number_power();
     let scopes = scopes(&schematic, &plan.slots, scope);
     refer(&mut schematic, &scopes, &mut report);
+    if scope.is_some() && !designs.all[0].variants.is_empty() {
+        variants::add(&mut schematic, &scopes, &designs.all[0].variants);
+    }
 
     let mut out = Import {
         name: name.to_owned(),
@@ -425,10 +434,10 @@ fn make(name: &str, designs: &Designs, top: Place, scope: Option<&Scope>) -> (Im
         ..Import::default()
     };
     let numbers = |page: usize, part: usize, slot: usize| {
-        let Slot::Page(place, _) = &plan.slots[page] else { return None };
+        let Some(Slot::Page(place, _)) = plan.slots.get(page) else { return None };
         shelves[place.0].number(placements[page].parts[part].as_ref()?, slot)
     };
-    let content = |page: usize| match &plan.slots[page] {
+    let content = |page: usize| match plan.slots.get(page)? {
         Slot::Page(place, i) => Some(&designs.pages(*place)[*i]),
         _ => None,
     };
@@ -510,4 +519,24 @@ pub fn import(name: &str, main: Design, files: Finder) -> Option<Import> {
         out.more.push(other);
     }
     Some(out)
+}
+
+/// The parts of a library, or those that a design has in it.
+pub fn import_library(design: &Design) -> Library {
+    let mut out = Library { source: PROGRAM.to_owned(), ..Library::default() };
+    let mut symbols = Symbols::default();
+    for name in Shelf::new(design).all(&mut symbols) {
+        out.report.item(Level::Lost, "Parts without a drawing, so they have no symbol", name);
+    }
+    for (path, lost) in &design.gaps {
+        let text = "Places in the file that could not be read, so something can be missing";
+        out.report.item(Level::Lost, text, format!("{path}, {lost} bytes"));
+    }
+    out.symbols = symbols.all;
+    out
+}
+
+/// Asks for all files that a design is made of.
+pub fn visit(name: &str, main: Design, files: Finder) {
+    Designs::load(name, main, files);
 }

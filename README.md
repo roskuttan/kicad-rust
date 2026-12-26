@@ -48,7 +48,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `altium` | Reads designs of Altium Designer: boards, schematics and whole projects |
 | `eagle` | Reads designs and libraries of Eagle, today's XML and the old binary files |
 | `easyeda` | Reads designs and libraries of EasyEDA, Standard and Pro |
-| `cadence` | Reads boards and footprints of Allegro and OrCAD's board program, from version 16 on |
+| `cadence` | Reads boards and footprints of Allegro and OrCAD's board program, from version 16 on, and schematics and symbols of OrCAD Capture |
 | `formats` | Knows the files of other programs and turns them into projects |
 | `migrate` | Brings over whole folders of other programs: every design becomes a project, every library one of the user's own |
 | `cli` | The `ecad` command |

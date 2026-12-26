@@ -12,10 +12,14 @@ use ecad_import::schematic::{
     Way,
 };
 use ecad_import::{Placed, Symbols};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The second body style of a part is called like this.
 const SECOND: &str = "Convert";
+
+/// The kinds of drawings: parts, and signs of supplies.
+const PART: u8 = 24;
+const SUPPLY: u8 = 33;
 
 /// Steps on which pins usually are, in units of the file.
 const GRID: i32 = 10;
@@ -165,8 +169,37 @@ impl<'a> Shelf<'a> {
         found
     }
 
-    /// The drawings of a package by unit and body style. `own` is the one that is asked for.
-    fn drawings(&self, package: &Package, own: (u32, u32, usize)) -> BTreeMap<(u32, u32), usize> {
+    /// Makes symbols of all parts and signs of supplies that the file has. Gives the names of those
+    /// parts that have no drawing.
+    pub fn all(&mut self, symbols: &mut Symbols) -> Vec<String> {
+        let mut missing = Vec::new();
+        let mut used = HashSet::new();
+        for (i, package) in self.design.parts.packages.iter().enumerate() {
+            let drawings = self.drawings(package);
+            used.extend(drawings.values().copied());
+            match drawings.first_key_value() {
+                Some(((unit, _), d)) => {
+                    self.unit(Some(i), *unit as usize - 1, *d, symbols);
+                }
+                None => missing.push(package.name.clone()),
+            }
+        }
+        for (i, s) in self.design.parts.symbols.iter().enumerate() {
+            match s.kind {
+                PART if !used.contains(&i) => {
+                    self.unit(None, 0, i, symbols);
+                }
+                SUPPLY => {
+                    self.supply(i, symbols);
+                }
+                _ => {}
+            }
+        }
+        missing
+    }
+
+    /// The drawings of a package by unit and body style.
+    fn drawings(&self, package: &Package) -> BTreeMap<(u32, u32), usize> {
         let mut out = BTreeMap::new();
         for (i, unit) in package.units.iter().enumerate() {
             for (style, view) in [(1, "Normal"), (2, SECOND)] {
@@ -177,7 +210,6 @@ impl<'a> Shelf<'a> {
                 }
             }
         }
-        out.insert((own.0, own.1), own.2);
         out
     }
 
@@ -185,12 +217,9 @@ impl<'a> Shelf<'a> {
         let design = self.design;
         let settings = &design.settings;
         let first = self.drawing(drawn);
-        let own = [((unit, style), drawn)];
         let package = package.map(|p| self.package(p));
-        let all = match package {
-            Some(p) => self.drawings(p, (unit, style, drawn)),
-            None => own.into(),
-        };
+        let mut all = package.map(|p| self.drawings(p)).unwrap_or_default();
+        all.insert((unit, style), drawn);
         let name = package.map_or(view(&first.name).0, |p| &p.name);
         let units = all.keys().map(|k| k.0).max().unwrap_or(1);
         let mut out = Symbol { name: symbol_name(name), units, ..Symbol::default() };
@@ -239,15 +268,28 @@ impl<'a> Shelf<'a> {
     /// The symbol of a net's sign, such as an arrow for a supply. It is held at its pin.
     pub fn power(&mut self, g: &Graphic, symbols: &mut Symbols) -> (Found, Pt) {
         let drawn = self.named(&g.symbol).filter(|d| !self.drawing(*d).pins.is_empty());
+        let corner = g.corner(drawn.map(|d| size(self.drawing(d))).unwrap_or_default());
+        let name = if g.symbol.is_empty() { &g.name } else { &g.symbol };
+        (self.sign_of(name, drawn, symbols), corner)
+    }
+
+    /// The symbol of a supply in a library.
+    fn supply(&mut self, drawn: usize, symbols: &mut Symbols) {
+        let s = self.drawing(drawn);
+        if !s.pins.is_empty() {
+            self.sign_of(&s.name, Some(drawn), symbols);
+        }
+    }
+
+    fn sign_of(&mut self, name: &str, drawn: Option<usize>, symbols: &mut Symbols) -> Found {
         // Without a drawing they all look the same.
         let key = (Some(usize::MAX), 1, drawn.unwrap_or(usize::MAX));
-        let corner = g.corner(drawn.map(|d| size(self.drawing(d))).unwrap_or_default());
         if let Some(found) = self.made.get(&key) {
-            return (*found, corner);
+            return *found;
         }
         let settings = &self.design.settings;
         let mut out = Symbol {
-            name: symbol_name(if g.symbol.is_empty() { &g.name } else { &g.symbol }),
+            name: symbol_name(name),
             power: Power::Global,
             keywords: "power-flag".to_owned(),
             units: 1,
@@ -317,7 +359,7 @@ impl<'a> Shelf<'a> {
             drawn: drawn.unwrap_or(usize::MAX),
         };
         self.made.insert(key, found);
-        (found, corner)
+        found
     }
 
     /// The number of a pin of a part, and whether it is one that is connected by its name without

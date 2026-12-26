@@ -3,6 +3,7 @@
 use super::bytes::{Age, Bytes, Props};
 use super::records::{Block, Entry, Graphic, Part, Wire, block, entry, graphic, part, wire};
 use super::symbol::Parts;
+use super::variants::{self, Variant};
 use ecad_import::Compound;
 use ecad_import::letters::latin;
 use ecad_schematic::natural_order;
@@ -129,6 +130,7 @@ pub struct Design {
     /// Which of the folders is the top one.
     pub top: usize,
     pub scope: Scope,
+    pub variants: Vec<Variant>,
     /// What could not be read, by the name of the stream, and how much of it.
     pub gaps: Vec<(String, usize)>,
 }
@@ -452,6 +454,10 @@ impl Design {
                 out.scope = scope.unwrap_or_default();
             }
         }
+        let (variants, lost) = variants::read(file, &out.scope);
+        out.variants = variants;
+        let size = |path: &str| file.stream(path).map_or(0, <[u8]>::len);
+        out.gaps.extend(lost.into_iter().map(|path| (called(&path), size(&path))));
         out.settings.strings = strings;
         Some(out)
     }

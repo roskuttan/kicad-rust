@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 mod kind;
 mod library;
+mod orcad;
 
 /// A design that became a project.
 #[derive(Clone, Debug)]
@@ -28,7 +29,7 @@ pub struct Imported {
 /// The endings of files we may know, for choosing them. Others can be opened too.
 pub const ENDINGS: &[&str] = &[
     "PrjPcb", "PcbDoc", "CMPcbDoc", "CSPcbDoc", "SWPcbDoc", "SchDoc", "brd", "sch", "json", "zip",
-    "epro", "epro2", "epcb", "esch",
+    "epro", "epro2", "epcb", "esch", "dsn", "opj",
 ];
 
 /// The report, in the folder of the project.
@@ -40,7 +41,21 @@ pub fn read(path: &Path) -> io::Result<Option<Import>> {
     let data = fs::read(path)?;
     let name = title(path);
     let folder = path.parent().unwrap_or(Path::new(""));
+    if orcad::is_project(&data) {
+        return orcad::schematic_of(folder, &data).map_or(Ok(None), |design| read(&design));
+    }
     let files = |other: &str| fs::read(find(folder, other)?).ok();
+    if let Some((partner, other)) = orcad::partner(path, &data) {
+        // Paths in the schematic count from its folder.
+        let there = partner.parent().unwrap_or(Path::new(""));
+        let files = |path: &str| files(path).or_else(|| fs::read(find(there, path)?).ok());
+        if let Some(mut design) = ecad_cadence::import_pair(&name, &data, &other, &files) {
+            let file = partner.file_name().unwrap_or_default().to_string_lossy();
+            let text = format!("{file} was brought along, because it has the same parts and nets");
+            design.report.add(Level::Info, text);
+            return Ok(Some(design));
+        }
+    }
     if let Some(design) = ecad_cadence::import(&name, &data, &files) {
         return Ok(Some(design));
     }

@@ -10,6 +10,10 @@ pub mod records;
 pub mod sheet;
 pub mod shelf;
 pub mod symbol;
+mod variants;
 
-pub use convert::{PROGRAM, import};
-pub use design::Design;
+pub use convert::{PROGRAM, import, import_library, visit};
+pub use design::{Design, Scope};
+
+#[cfg(test)]
+mod tests;
