@@ -241,7 +241,8 @@ impl Guide {
                 }
             }
             let own = look.steps(all);
-            for (d, (dx, dy)) in STEPS.iter().enumerate() {
+            let steps = if q.barred >> layer & 1 == 1 { &[][..] } else { &STEPS[..] };
+            for (d, (dx, dy)) in steps.iter().enumerate() {
                 let (nx, ny) = (x as i32 + dx, y as i32 + dy);
                 if nx < 0 || ny < 0 || nx as usize >= columns || ny as usize >= rows {
                     continue;
@@ -271,7 +272,7 @@ impl Guide {
             }
             self.hubs[i % sheet] = (self.round, cost);
             let via = look.via(all % (grid.square_rows * grid.square_columns));
-            if via < f32::INFINITY {
+            if via < f32::INFINITY && !q.no_vias {
                 (0..grid.layers).filter(|&l| l != layer).for_each(|l| self.reach(look, l * sheet + i % sheet, cost + via));
             }
         }

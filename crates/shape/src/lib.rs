@@ -12,6 +12,7 @@ mod places;
 pub mod polygon;
 mod push;
 mod stack;
+pub mod surface;
 mod tree;
 
 pub use arc::ArcLine;

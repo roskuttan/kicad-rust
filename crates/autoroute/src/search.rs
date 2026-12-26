@@ -43,12 +43,39 @@ pub struct Way {
     pub cost: f32,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 struct Node {
     cost: f32,
     /// The search it was reached in, and in the lowest bits how: a step in one of eight
     /// directions, [`START`], or a via from level `how - VIA`.
     mark: u32,
+}
+
+/// Nodes as whole numbers. The system gives room that is all zero only once it is written to, so that
+/// searches of a whole board take no more than they look at.
+#[derive(Default)]
+struct Nodes(Vec<u64>);
+
+impl Nodes {
+    #[inline]
+    fn get(&self, i: usize) -> Node {
+        Node { cost: f32::from_bits((self.0[i] >> 32) as u32), mark: self.0[i] as u32 }
+    }
+
+    #[inline]
+    fn set(&mut self, i: usize, n: Node) {
+        self.0[i] = (n.cost.to_bits() as u64) << 32 | n.mark as u64;
+    }
+
+    /// Makes room for so many, all from no search, if there is not enough.
+    fn reserve(&mut self, count: usize) {
+        if self.0.len() < count {
+            // The old room is given back first.
+            let more = count.max(self.0.len() * 3 / 2);
+            self.0 = Vec::new();
+            self.0 = vec![0; more];
+        }
+    }
 }
 
 /// Of a mark, how a node was reached, whether it is done, and where the number of the search starts.
@@ -69,13 +96,15 @@ const TURN_AT_VIAS: [f32; 5] = [0.0, 0.5, 3.0, 12.0, 20.0];
 const MORE: (f32, f32) = (1.02, 2.0);
 /// How much worse a small via is than the usual one.
 pub const SMALL_VIA: f32 = 1.3;
+/// How much worse a via in a small pad is: it has to be filled and capped.
+pub const VIA_IN_PAD: f32 = 2.5;
 
 /// Room for searches, kept from one to the next.
 #[derive(Default)]
 pub struct Scratch {
-    nodes: Vec<Node>,
-    /// The search in which a node is an end, and its cost.
-    ends: Vec<(u32, f32)>,
+    nodes: Nodes,
+    /// The search in which a node is an end, as its mark, and its cost.
+    ends: Nodes,
     /// For each place, the least cost with which vias from there were looked at, and in which search.
     hubs: Vec<(u32, f32)>,
     heap: Queue,
@@ -228,6 +257,7 @@ pub struct Query<'a> {
     pub is_pair: bool,
     /// Layers that must not be used.
     pub barred: u32,
+    pub no_vias: bool,
 }
 
 /// The copper of a net's planes, and which pieces of it are a start or an end.
@@ -313,17 +343,16 @@ impl Query<'_> {
         let copies = if self.is_pair { 4 } else { 1 };
         let single = w * h * grid.layers;
         let size = copies * single;
-        if s.nodes.len() < size {
-            s.nodes.resize(size, Node::default());
-            s.ends.resize(size, (0, 0.0));
-        }
+        s.nodes.reserve(size);
+        s.ends.reserve(size);
         if s.hubs.len() < w * h {
             s.hubs.resize(w * h, (0, 0.0));
         }
         s.round += 1;
         if s.round >= u32::MAX >> ROUND {
-            s.nodes.fill(Node::default());
-            s.ends.fill((0, 0.0));
+            (s.nodes, s.ends) = Default::default();
+            s.nodes.reserve(size);
+            s.ends.reserve(size);
             s.hubs.fill((0, 0.0));
             s.round = 1;
         }
@@ -339,13 +368,13 @@ impl Query<'_> {
         for e in self.ends {
             let Some(i) = local(e.node) else { continue };
             if !self.is_pair {
-                s.ends[i] = (round, e.cost);
+                s.ends.set(i, Node { cost: e.cost, mark: round });
                 continue;
             }
             let (same, other) = (e.side as usize, !e.side as usize);
             // Changing sides is not nice.
             for (copy, cost) in [(other, e.cost), (other + 2, e.cost), (same + 2, e.cost + self.costs.via)] {
-                s.ends[i + copy * single] = (round, cost);
+                s.ends.set(i + copy * single, Node { cost, mark: round });
             }
         }
         /// What it still costs to get to the end from a point of the window.
@@ -359,9 +388,9 @@ impl Query<'_> {
                 return false;
             }
             let i = if self.is_pair { i + side as usize * single } else { i };
-            let node = &mut s.nodes[i];
+            let node = s.nodes.get(i);
             if node.mark >> ROUND != round || cost < node.cost {
-                *node = Node { cost, mark: round << ROUND | START };
+                s.nodes.set(i, Node { cost, mark: round << ROUND | START });
                 s.heap.push((cost + guess(guide, layer, x, y), i as u32));
             }
             true
@@ -415,7 +444,7 @@ impl Query<'_> {
                 continue;
             }
             let i = i as usize;
-            let node = s.nodes[i];
+            let node = s.nodes.get(i);
             if node.mark & DONE != 0 {
                 continue;
             }
@@ -427,10 +456,11 @@ impl Query<'_> {
                     continue;
                 }
             }
-            s.nodes[i].mark |= DONE;
+            s.nodes.set(i, Node { mark: node.mark | DONE, ..node });
             s.visited += 1;
-            if s.ends[i].0 == round {
-                let cost = node.cost + s.ends[i].1;
+            let end = s.ends.get(i);
+            if end.mark == round {
+                let cost = node.cost + end.cost;
                 if cost < best.0 {
                     best = (cost, i as u32);
                 }
@@ -447,8 +477,9 @@ impl Query<'_> {
             let here = layer * grid.sheet + y * grid.columns + x;
             let how = node.mark & HOW;
             let costs = &self.costs.layers[layer];
-            let before_via = if self.is_pair && how >= VIA { s.nodes[i % (w * h) + (how - VIA) as usize * w * h].mark & HOW } else { START };
-            for (d, &(dx, dy)) in STEPS.iter().enumerate() {
+            let before_via = if self.is_pair && how >= VIA { s.nodes.get(i % (w * h) + (how - VIA) as usize * w * h).mark & HOW } else { START };
+            let steps = if self.barred >> layer & 1 == 1 { &[][..] } else { &STEPS[..] };
+            for (d, &(dx, dy)) in steps.iter().enumerate() {
                 let turn = if how < 8 {
                     let t = (d as i32 - how as i32).unsigned_abs() as usize;
                     TURN[t.min(8 - t)]
@@ -466,7 +497,7 @@ impl Query<'_> {
                     continue;
                 }
                 let n = (level * h + ny as usize) * w + nx as usize;
-                let old = s.nodes[n];
+                let old = s.nodes.get(n);
                 if old.mark >> ROUND == round && (old.mark & DONE != 0 || old.cost <= node.cost) {
                     continue;
                 }
@@ -480,13 +511,13 @@ impl Query<'_> {
                 let long = if axis == 2 { std::f32::consts::SQRT_2 } else { 1.0 };
                 let cost = node.cost + long * costs[axis] * f * (1.0 + history) + turn;
                 if old.mark >> ROUND != round || cost < old.cost {
-                    s.nodes[n] = Node { cost, mark: round << ROUND | d as u32 };
+                    s.nodes.set(n, Node { cost, mark: round << ROUND | d as u32 });
                     s.heap.push((cost + guess(&guide, layer, nx as usize, ny as usize), n as u32));
                 }
             }
             // Vias next to each other on the same way make no sense. And if they were looked at from
             // another layer that is cheaper to get to, the other layers are reached already.
-            if how < VIA {
+            if how < VIA && !self.no_vias {
                 if !self.is_pair {
                     let hub = &mut s.hubs[ly * w + lx];
                     if hub.0 == round && hub.1 <= node.cost {
@@ -507,7 +538,7 @@ impl Query<'_> {
         loop {
             let (layer, lx, ly) = (i / (w * h) % grid.layers, i % w, i / w % h);
             nodes.push((layer * grid.sheet + (ly + y0) * grid.columns + lx + x0) as u32);
-            match s.nodes[i].mark & HOW {
+            match s.nodes.get(i).mark & HOW {
                 START => break,
                 how if how >= VIA => i = i % (w * h) + (how - VIA) as usize * w * h,
                 how => {
@@ -527,7 +558,7 @@ impl Query<'_> {
         let (w, h) = (x1 - x0, y1 - y0);
         let (level, lx, ly) = (i / (w * h), i % w, i / w % h);
         let (layer, copy) = (level % grid.layers, level / grid.layers);
-        let node = s.nodes[i];
+        let node = s.nodes.get(i);
         if !self.is_pair && s.hubs[ly * w + lx].1 < node.cost {
             return;
         }
@@ -541,11 +572,13 @@ impl Query<'_> {
             return;
         }
         let history = maps.history[maps.history_at(grid.layers, x, y)];
-        let cost = node.cost + (self.costs.via + (f - 1.0) * self.costs.via.max(4.0)) * (1.0 + history);
+        let is_in_pad = maps.is_in_pad(at);
+        let in_pad = if is_in_pad { VIA_IN_PAD } else { 1.0 };
+        let cost = node.cost + (self.costs.via + (f - 1.0) * self.costs.via.max(4.0)) * (1.0 + history) * in_pad;
         let after = if self.is_pair { copy | 2 } else { copy };
-        for l in (0..grid.layers).filter(|&l| l != layer && self.barred >> l & 1 == 0) {
+        for l in (0..grid.layers).filter(|&l| l != layer && (self.barred >> l & 1 == 0 || is_in_pad)) {
             let n = i % (w * h) + (l + after * grid.layers) * w * h;
-            let old = s.nodes[n];
+            let old = s.nodes.get(n);
             if old.mark >> ROUND == round && old.cost <= cost {
                 continue;
             }
@@ -553,18 +586,18 @@ impl Query<'_> {
             if owner != FREE && owner != self.net {
                 continue;
             }
-            s.nodes[n] = Node { cost, mark: round << ROUND | (VIA + level as u32) };
+            s.nodes.set(n, Node { cost, mark: round << ROUND | (VIA + level as u32) });
             s.heap.push((cost + guide.as_ref().map_or(0.0, |g| g.left(l, lx, ly)), n as u32));
         }
     }
 
     /// Whether the way to a node has a via that is too close to it for another one.
-    fn has_via_near(&self, nodes: &[Node], node: usize, (w, h): (usize, usize)) -> bool {
+    fn has_via_near(&self, nodes: &Nodes, node: usize, (w, h): (usize, usize)) -> bool {
         let step = self.maps.grid.step;
         let far = (self.via_distance / step).ceil() as usize;
         let mut i = node;
         for _ in 0..2 * far {
-            let how = nodes[i].mark & HOW;
+            let how = nodes.get(i).mark & HOW;
             if how >= VIA {
                 let (dx, dy) = ((i % w).abs_diff(node % w) as f64, (i / w % h).abs_diff(node / w % h) as f64);
                 return dx.hypot(dy) * step < self.via_distance + step;
