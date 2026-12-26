@@ -7,6 +7,13 @@
 - `ecad-antenna`: `find` says which antennas there are, `Model` turns one with the board around it into a `Flat`. The analyzer is joined to the line 0.8 mm inside the ground; that piece is taken off the answer again.
 - `ecad-vna`: `way` between two pads by the circuit of `ecad-channel`, `radio` for an antenna with the line and parts between it and its chip, `fit` tries all values that are sold (E24) in the places for small parts, with their losses, and keeps those that stay the best when all are 5 % off. `picture` draws the decibels and the Smith chart.
 
+## In the window
+F12 or "Network analyzer" (`crates/app/src/analyzer.rs`, `smith.rs`). It lists the antennas it finds and measures the first one. A click on a pad measures that pad, and a second one with Shift the way between both. The band is a guess unless a name tells it, so another one is a click away. A `.s1p` or `.s2p` file dropped on the window is laid over it as dots; the maker's file of a bought antenna has a button of its own.
+- The words are those of the command: both take them from `crates/vna/src/words.rs`. Change them there.
+- Lines and bought antennas are measured anew after each change of the board. Copper takes 15 to 60 s, or 90 s at 433 MHz, so its answer stays, is said to be old, and "Calculate again" starts it.
+- How sure it is always stands below the values. Keep it there.
+- Only one of F7, F10, F11 and F12 is open at a time.
+
 ## Choices
 - An antenna is found by the name of its footprint, or as tracks of a radio net that go on for 5 mm without any ground.
 - An antenna to buy has no shape on the board. Its maker's file (`--antenna`) takes the place of the calculation; without one it counts as perfect, and that is said.

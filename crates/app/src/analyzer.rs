@@ -576,12 +576,20 @@ impl App {
     /// thing, and the parts to fit.
     pub fn analyzed(&self) -> Option<(String, String, Vec<String>)> {
         let of = &self.analyzer;
+        if !of.open {
+            return None;
+        }
         let (known, seen) = (of.known.as_ref()?, of.answer()?);
         let title = known.title(&seen.place);
         Some(match &seen.answer {
             Ok(a) => (title, a.head.0.clone(), a.fixes.iter().map(|f| f.1.clone()).collect()),
             Err(e) => (title, e.clone(), Vec::new()),
         })
+    }
+
+    /// Whether the board was changed since that was calculated.
+    pub fn is_analysis_old(&self) -> bool {
+        self.analyzer.answer().is_some_and(|s| s.is_old)
     }
 
     /// The antennas that were found, once the board was looked at.

@@ -16,17 +16,6 @@ fn bought() -> Person {
 }
 
 impl Person {
-    fn waits_until(&mut self, what: &str, is_so: impl Fn(&Person) -> bool) {
-        for _ in 0..20_000 {
-            self.wait(0.01);
-            if is_so(self) {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        panic!("never: {what}");
-    }
-
     fn waits_for(&mut self, title: &str) -> (String, Vec<String>) {
         let is_so = |p: &Person| p.app.analyzed().is_some_and(|a| a.0 == title);
         self.waits_until(title, is_so);
@@ -117,5 +106,12 @@ fn a_copper_antenna_is_kept_until_asked_again() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let (_, head, _) = p.app.analyzed().expect("it is calculated");
+    // Another board does not start it again by itself, and the answer is said to be old.
+    assert!(!p.app.is_analysis_old());
+    p.clicks(8.5, 14.1);
+    p.presses(Key::Delete);
+    p.wait(1.0);
+    assert!(p.app.is_analysis_old());
+    assert_eq!(p.app.analyzed().unwrap().1, head);
     assert!(head.contains("% of the power gets into it"), "{head}");
 }
