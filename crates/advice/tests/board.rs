@@ -1,6 +1,6 @@
 //! A small board with four layers and two chips, once drawn well and then with one mistake each.
 
-use ecad_advice::{Advisor, Reason, Sizing};
+use ecad_advice::{Advisor, Because, Reason, Sizing, Verdict};
 use ecad_board::{Board, Layer, NetId};
 use ecad_guide::{Change, Tip};
 use ecad_rules::{NoShapes, Rules};
@@ -404,4 +404,75 @@ fn misses_a_capacitor() {
     assert_eq!(tips.len(), 1, "{tips:#?}");
     assert_eq!((tips[0].key, &*tips[0].title), ("no-capacitor", "U1 has no capacitor on +3V3"));
     assert!(tips[0].says.contains("right at pin 8"), "{}", tips[0].says);
+}
+
+/// All that is said about the place of a part.
+fn why(board: &Board, name: &str) -> Vec<Because> {
+    let i = board.footprints.iter().position(|f| f.reference() == name).unwrap();
+    advisor(board).parts(board, None).why(i as u32)
+}
+
+fn settled(board: &Board, because: &[Because]) -> Board {
+    let fix = because.iter().find_map(|b| b.fix.as_ref()).expect("there is a way to mend it");
+    let Change::Board(change) = &fix.change else { panic!("{}", fix.label) };
+    let mut board = board.clone();
+    board.edit(&fix.label, |e| change(e)).unwrap();
+    board
+}
+
+#[test]
+fn a_capacitor_says_whether_it_is_near_enough() {
+    let near = placing(2, (28.0, 28.0), "+3V3", "");
+    let says = why(&near, "C1");
+    assert_eq!((says.len(), says[0].verdict), (1, Verdict::Good), "{says:#?}");
+    assert!(says[0].says.starts_with("4.5 mm from U1 on +3V3."), "{}", says[0].says);
+    assert!(why(&near, "U1").iter().all(|b| b.verdict != Verdict::Flaw));
+
+    let far = placing(2, (60.0, 28.0), "+3V3", "");
+    for part in ["C1", "U1"] {
+        let says = why(&far, part);
+        assert_eq!(says[0].verdict, Verdict::Flaw, "{says:#?}");
+        assert!(says[0].says.contains("37 mm are too far"), "{}", says[0].says);
+        assert_eq!(why(&settled(&far, &says), part)[0].verdict, Verdict::Good);
+    }
+    // Both tell of the same thing, so the board has one flaw.
+    let judged = advisor(&far).judge(&far, None, None, &|l| l.name());
+    assert_eq!((judged.flawed, judged.flaws.len()), (2, 1));
+    assert_eq!(judged.flaws[0].part, Some(0));
+
+    // Beside the board nothing has a reason yet.
+    assert_eq!(why(&placing(2, (160.0, 28.0), "+3V3", ""), "C1")[0].verdict, Verdict::Unknown);
+}
+
+#[test]
+fn a_part_can_be_the_wrong_way_round() {
+    let resistor = |name: &str, x: i32, a: &str, b: &str| {
+        let pad = |number: u32, x: i32, net: &str| {
+            format!(
+                r#"(pad "{number}" smd rect (at {x} 0) (size 1 1) (layers "F.Cu") (net "{net}")
+                (pintype "passive"))"#
+            )
+        };
+        format!(
+            r#"(footprint "Resistor_SMD:R" (layer "F.Cu") (at {x} 10)
+            (property "Reference" "{name}" (at 0 0) (layer "F.SilkS"))
+            (property "Value" "1k" (at 0 0) (layer "F.Fab")) {} {})"#,
+            pad(1, -2, a),
+            pad(2, 2, b)
+        )
+    };
+    let row = |a: &str, b: &str| {
+        resistor("R1", 40, "/IN", "/A") + &resistor("R2", 50, a, b) + &resistor("R3", 60, "/B", "/OUT")
+    };
+    let good = placing(2, (28.0, 28.0), "+3V3", &row("/A", "/B"));
+    assert_eq!(why(&good, "R2").len(), 1);
+    let wrong = placing(2, (28.0, 28.0), "+3V3", &row("/B", "/A"));
+    let says = why(&wrong, "R2");
+    assert_eq!(says[1].says, "Turned round, its connections would be 8 mm shorter.");
+    let better = settled(&wrong, &says);
+    assert!(why(&better, "R2").iter().all(|b| b.verdict != Verdict::Flaw));
+    // Once a track leads to it, turning it would tear that off.
+    let track = r#"(segment (start 48 10) (end 44 14) (width 0.2) (layer "F.Cu") (net "/B"))"#;
+    let tied = placing(2, (28.0, 28.0), "+3V3", &(row("/B", "/A") + track));
+    assert_eq!(why(&tied, "R2").len(), 1);
 }

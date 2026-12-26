@@ -158,8 +158,9 @@ fn a_board_is_judged_as_a_whole() {
     let branch = track("F.Cu", "/SIG", &[(20.0, 20.0), (20.0, 12.0), (24.0, 8.0)]);
     let board = board(&[&track("F.Cu", "/SIG", &STRAIGHT), &branch]);
     let advisor = Advisor::new(&board, &Rules::load(&board, &NoShapes));
-    let judged = advisor.judge(&board, None, &|l| l.name());
-    assert_eq!((judged.fine, judged.flawed, judged.open), (1, 2, 0));
+    let judged = advisor.judge(&board, None, None, &|l| l.name());
+    // The two resistors are fine as well.
+    assert_eq!((judged.fine, judged.flawed, judged.open), (3, 2, 0));
     // Both tracks of the branch have the same one.
     assert_eq!(judged.flaws.len(), 1);
 }
