@@ -123,7 +123,7 @@ fn prove(o: &mut Outline, lacks: Option<&str>, pages: &[Page]) {
 mod tests {
     use super::*;
     use crate::Word;
-    use ecad_package::Density;
+    use ecad_package::{Density, Form};
 
     fn page(text: &[&str]) -> Page {
         let word = |t: &&str| Word {
@@ -150,7 +150,8 @@ mod tests {
             let get = |k: &str| answers.iter().find(|a| a.0 == k).map_or("", |a| a.1.as_str());
             let made = o.form.footprint(&o.family, Density::default(), get);
             let made = made.unwrap_or_else(|e| panic!("{code}: {}", e.why));
-            let count = l.pins + u32::from(l.family == "SOT-223");
+            let is_split = l.family == "SOT-223" || o.form == Form::Joined;
+            let count = l.pins + u32::from(is_split);
             assert_eq!(made.pads.len() as u32, count, "{code}");
         }
     }
