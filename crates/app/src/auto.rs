@@ -127,7 +127,7 @@ impl Auto {
 /// Routes a copy of the board. With `again` from the start, without the tracks that it has.
 fn work(
     own: Arc<Board>,
-    Job { again, wishes, design }: Job,
+    Job { again, mut wishes, design }: Job,
     compute: &Compute,
     watch: &Watch,
 ) -> Result<Found, EditError> {
@@ -146,7 +146,7 @@ fn work(
     let old = if again { loose_copper(&board) } else { Vec::new() };
     let mut bare = board.clone();
     if again {
-        strip(&mut bare)?;
+        wishes.before = strip(&mut bare)?;
     }
     let rules = Rules::load(&bare, &Places::new(&bare));
     let found = route_as_wished(&bare, &rules, &wishes, compute, watch);

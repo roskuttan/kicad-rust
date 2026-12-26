@@ -13,14 +13,17 @@
 //! | `ROUTE_WAYS` | `F.Cu across, B.Cu down` |
 //! | `ROUTE_VIA_PRICE` | `3 mm` |
 //! | `ROUTE_VIAS_IN_PADS` | `yes` |
+//! | `ROUTE_GAPS_THROUGH` | `4 mm` |
+//! | `ROUTE_WIDTHS` | `+24V: 1 mm; LED*: 0.8 mm` |
+//! | `ROUTE_GROUND_VIAS` | `no` |
 
-use crate::task::Task;
+use crate::task::{MOST_WISHED, Task, ViaSize, Wide};
 use ecad_board::{Board, Layer, NetId};
-use ecad_geom::{Pt, Rect};
+use ecad_geom::{Pt, Rect, Vec2};
 use ecad_poly::PolySet;
 use ecad_rules::{DEFAULT, Rules, matches_ignoring_case};
 use ecad_sexpr::NodeId;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Names are those of nets or of net classes, and may have `*` and `?` in them. What follows the last
 /// `/` in the name of a net is enough. The other line of a pair always goes along.
@@ -49,6 +52,46 @@ pub struct Wishes {
     /// Gaps of so many millimetres and more hold through all layers, not only on the same one. Without
     /// a wish it is [`THROUGH`].
     pub gaps_through: Option<f64>,
+    /// The width of the tracks of some nets in millimetres, within what the rules allow. They are thinner
+    /// only where there is no room.
+    pub widths: Vec<(String, f64)>,
+    /// No vias of its own between the ground areas of all layers.
+    pub no_ground_vias: bool,
+    /// What the tracks tell that were there before. All of the wishes above count more.
+    pub before: Before,
+}
+
+/// What the tracks and vias of a board tell about what its maker wants. [`strip`](crate::strip) gives it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Before {
+    /// The nets, and the width in millimetres that most of their tracks had.
+    pub widths: Vec<(String, f64)>,
+    /// The vias, by the names of their nets. Those that join the areas of a net come back where there is room.
+    pub vias: Vec<(String, Pt, ViaSize)>,
+}
+
+impl Before {
+    /// Looks at some tracks and vias of a board.
+    pub(crate) fn of(board: &Board, nodes: &HashSet<NodeId>) -> Before {
+        let mut long: BTreeMap<(u32, i32), f64> = BTreeMap::new();
+        for t in board.tracks.iter().filter(|t| t.net != NetId::NONE && nodes.contains(&t.node)) {
+            *long.entry((t.net.0, t.width)).or_default() += (t.end.vec() - t.start.vec()).length();
+        }
+        let mut usual: BTreeMap<u32, (f64, i32)> = BTreeMap::new();
+        for ((net, width), long) in long {
+            let best = usual.entry(net).or_default();
+            if long > best.0 {
+                *best = (long, width);
+            }
+        }
+        let name = |net: u32| board.nets[net as usize].clone();
+        let vias = board.vias.iter().filter(|v| v.net != NetId::NONE && nodes.contains(&v.node));
+        let size = |v: &ecad_board::Via| ViaSize { width: v.size_on(v.top) as f64, drill: v.drill as f64 };
+        Before {
+            widths: usual.into_iter().map(|(net, (_, width))| (name(net), width as f64 / 1e6)).collect(),
+            vias: vias.map(|v| (name(v.net.0), v.position, size(v))).collect(),
+        }
+    }
 }
 
 /// Rules that ask for this many millimetres are there for people's safety: between mains and what can be
@@ -63,7 +106,7 @@ pub enum Way {
 }
 
 /// The names of the text variables, in the order of [`Wishes::texts`].
-pub const VARIABLES: [&str; 8] = [
+pub const VARIABLES: [&str; 10] = [
     "ROUTE_FIRST",
     "ROUTE_SKIP",
     "ROUTE_LAYERS",
@@ -72,6 +115,8 @@ pub const VARIABLES: [&str; 8] = [
     "ROUTE_VIA_PRICE",
     "ROUTE_VIAS_IN_PADS",
     "ROUTE_GAPS_THROUGH",
+    "ROUTE_WIDTHS",
+    "ROUTE_GROUND_VIAS",
 ];
 
 /// Whether a name in a wish means a net: by its own name, the last part of it, or its class.
@@ -100,9 +145,9 @@ impl Wishes {
     }
 
     /// Reads the texts of [`VARIABLES`], where an empty one is no wish. Also says what is wrong.
-    pub fn read(texts: &[&str; 8]) -> (Wishes, Vec<String>) {
+    pub fn read(texts: &[&str; 10]) -> (Wishes, Vec<String>) {
         let mut wrong = Vec::new();
-        let [first, skip, layers, no_vias, ways, via_price, in_pads, through] = *texts;
+        let [first, skip, layers, no_vias, ways, via_price, in_pads, through, widths, ground_vias] = *texts;
         let mut out = Wishes { first: list(first), skip: list(skip), no_vias: list(no_vias), ..Wishes::default() };
         for part in layers.split(';').map(str::trim).filter(|p| !p.is_empty()) {
             // Names of nets may have colons in them, those of layers do not.
@@ -124,6 +169,13 @@ impl Wishes {
                 None => wrong.push(format!("{}: {part} should be like F.Cu across", VARIABLES[4])),
             }
         }
+        for part in widths.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+            let width = |w: &str| w.trim().trim_end_matches("mm").trim().parse::<f64>().ok().filter(|w| *w > 0.0 && *w <= 1000.0);
+            match part.rsplit_once(':').and_then(|(name, w)| Some((name.trim().to_owned(), width(w)?))).filter(|p| !p.0.is_empty()) {
+                Some(found) => out.widths.push(found),
+                None => wrong.push(format!("{}: {part} should be like NET: 1.5 mm", VARIABLES[8])),
+            }
+        }
         let mut length = |text: &str, variable: usize| {
             let number = text.trim().trim_end_matches("mm").trim().parse::<f64>().ok().filter(|n| (0.0..=1000.0).contains(n));
             if number.is_none() && !text.trim().is_empty() {
@@ -133,19 +185,22 @@ impl Wishes {
         };
         out.via_price = length(via_price, 5);
         out.gaps_through = if through.trim().eq_ignore_ascii_case("no") { Some(f64::INFINITY) } else { length(through, 7) };
-        out.vias_in_pads = match in_pads.trim().to_lowercase().as_str() {
-            "yes" | "1" | "true" | "on" => true,
-            "" | "no" | "0" | "false" | "off" => false,
+        let mut is_yes = |text: &str, variable: usize| match text.trim().to_lowercase().as_str() {
+            "yes" | "1" | "true" | "on" => Some(true),
+            "no" | "0" | "false" | "off" => Some(false),
+            "" => None,
             _ => {
-                wrong.push(format!("{}: {in_pads} should be yes or no", VARIABLES[6]));
-                false
+                wrong.push(format!("{}: {text} should be yes or no", VARIABLES[variable]));
+                None
             }
         };
+        out.vias_in_pads = is_yes(in_pads, 6) == Some(true);
+        out.no_ground_vias = is_yes(ground_vias, 9) == Some(false);
         (out, wrong)
     }
 
     /// The wishes that are kept with a board, as texts for [`VARIABLES`]. Those without a wish are empty.
-    pub fn texts(&self) -> [String; 8] {
+    pub fn texts(&self) -> [String; 10] {
         let layers = self.layers.iter().map(|(name, on)| format!("{name}: {}", on.join(" ")));
         let ways = self.ways.iter().map(|(l, w)| format!("{l} {}", if *w == Way::Across { "across" } else { "down" }));
         [
@@ -157,6 +212,8 @@ impl Wishes {
             self.via_price.map_or(String::new(), |p| format!("{p} mm")),
             if self.vias_in_pads { "yes".to_owned() } else { String::new() },
             self.gaps_through.map_or(String::new(), |g| if g.is_finite() { format!("{g} mm") } else { "no".to_owned() }),
+            self.widths.iter().map(|(name, w)| format!("{name}: {w} mm")).collect::<Vec<_>>().join("; "),
+            if self.no_ground_vias { "no".to_owned() } else { String::new() },
         ]
     }
 
@@ -167,8 +224,8 @@ impl Wishes {
 
     /// The same connections with nothing said about how to make them.
     pub fn without_shapes(&self) -> Wishes {
-        let Wishes { only, parts, area, skip, .. } = self.clone();
-        Wishes { only, parts, area, skip, ..Wishes::default() }
+        let Wishes { only, parts, area, skip, before, .. } = self.clone();
+        Wishes { only, parts, area, skip, before, ..Wishes::default() }
     }
 
     /// Looks all names up. Gives a plan for each stage, the last one with all that is to be routed, and
@@ -192,6 +249,19 @@ impl Wishes {
         let nets = only.or_else(|| (!skip.is_empty()).then(|| (1..board.nets.len() as u32).filter(|n| !skip.contains(n)).collect()));
         let no_vias = all(&self.no_vias);
         let stages: Vec<HashSet<u32>> = self.first.iter().map(|name| all(std::slice::from_ref(name))).collect();
+        let mut widths = BTreeMap::new();
+        for (name, width) in &self.widths {
+            widths.extend(all(std::slice::from_ref(name)).into_iter().map(|n| (n, Wide::Asked(width * 1e6))));
+        }
+        let numbers: HashMap<&str, u32> = (1..).zip(&board.nets[1..]).map(|(i, n)| (n.as_str(), i)).collect();
+        for (name, width) in &self.before.widths {
+            // Pairs have widths of their own.
+            if let Some(&net) = numbers.get(name.as_str()).filter(|n| rules.coupled_net(NetId(**n)).is_none()) {
+                widths.entry(net).or_insert(Wide::Before(width * 1e6));
+            }
+        }
+        let vias = self.before.vias.iter().filter_map(|(name, at, size)| Some((*numbers.get(name.as_str())?, at.vec(), *size)));
+        let vias = vias.collect();
         let on: Vec<HashSet<u32>> = self.layers.iter().map(|l| all(std::slice::from_ref(&l.0))).collect();
 
         let mut copper: Vec<Layer> = board.layers.iter().map(|l| l.layer).filter(|l| l.is_copper()).collect();
@@ -230,7 +300,21 @@ impl Wishes {
             }
             pads = Some(found);
         }
-        let whole = Plan { nets, pads, area: self.area, layers, no_vias, ways, via_price: self.via_price, vias_in_pads: self.vias_in_pads, gaps_through: self.gaps_through };
+        let whole = Plan {
+            nets,
+            pads,
+            area: self.area,
+            layers,
+            no_vias,
+            ways,
+            via_price: self.via_price,
+            vias_in_pads: self.vias_in_pads,
+            gaps_through: self.gaps_through,
+            widths,
+            vias,
+            // Who routes only a part gets nothing else.
+            no_ground_vias: self.no_ground_vias || !self.only.is_empty() || !self.parts.is_empty() || self.area.is_some(),
+        };
         let is_wanted = |n: &u32| whole.nets.as_ref().is_none_or(|all| all.contains(n));
         let mut plans = Vec::new();
         for nets in stages {
@@ -260,12 +344,21 @@ pub struct Plan {
     pub via_price: Option<f64>,
     pub vias_in_pads: bool,
     gaps_through: Option<f64>,
+    widths: BTreeMap<u32, Wide>,
+    /// Vias that were there before.
+    pub vias: Vec<(u32, Vec2, ViaSize)>,
+    pub no_ground_vias: bool,
 }
 
 impl Plan {
     /// From how many nanometres on a gap holds through all layers.
     pub fn through(&self) -> f64 {
         self.gaps_through.unwrap_or(THROUGH) * 1e6
+    }
+
+    /// The largest width that tracks may get because of it.
+    pub(crate) fn widest(&self) -> f64 {
+        self.widths.values().map(|(Wide::Asked(w) | Wide::Before(w))| w.min(MOST_WISHED)).fold(0.0, f64::max)
     }
 
     /// Whether only some parts are asked for. What else their nets need is not told apart by what is
@@ -302,6 +395,7 @@ impl Plan {
                 let dear = task.prices.iter().enumerate().map(|(l, price)| if mask >> l & 1 == 1 { 1.0 / price } else { ELSEWHERE });
                 task.nets[n].dear = dear.collect();
             }
+            task.nets[n].wished = self.widths.get(&(n as u32)).copied();
             task.nets[n].no_vias |= self.no_vias.contains(&(n as u32));
         }
     }

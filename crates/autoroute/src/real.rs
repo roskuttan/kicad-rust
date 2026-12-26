@@ -26,7 +26,7 @@ pub fn gaps(board: &Board, rules: &Rules) -> Vec<Gap> {
 }
 
 /// The board with filled zones, and what is not connected then.
-fn filled(board: &Board, rules: &Rules) -> (Board, Vec<Gap>) {
+pub(crate) fn filled(board: &Board, rules: &Rules) -> (Board, Vec<Gap>) {
     let mut board = board.clone();
     settle_nets(&mut board);
     let poured = pour(&Outlines::new(&board, rules), &Places::with_rules(&board, rules), rules);

@@ -28,6 +28,7 @@ pub mod own;
 pub mod pairs;
 pub mod plane;
 pub mod price;
+pub mod quiet;
 pub mod polish;
 pub mod real;
 pub mod route;
@@ -35,6 +36,7 @@ pub mod search;
 pub mod shadow;
 pub mod solid;
 pub mod split;
+pub mod stitch;
 pub mod task;
 pub mod tidy;
 pub mod widen;
@@ -53,7 +55,7 @@ use std::sync::Arc;
 use crate::pairs::Link;
 use crate::route::{Effort, Router};
 use crate::task::{Task, ViaSize};
-use crate::wishes::Wishes;
+use crate::wishes::{Before, Wishes};
 
 /// What came out of routing a board.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -65,6 +67,8 @@ pub struct Outcome {
     pub wanted: u32,
     /// What a person should know about the wishes, such as names that do not exist.
     pub notes: Vec<String>,
+    /// How many of the vias join the ground areas of several layers. They are the last ones.
+    pub ground_vias: usize,
 }
 
 /// A connection that could not be made: the two places that are closest to each other.
@@ -114,10 +118,12 @@ pub fn route_as_wished(board: &Board, rules: &Rules, wishes: &Wishes, compute: &
     compute.pool.install(|| {
         let (plans, notes) = wishes.plans(board, rules);
         let mut out = Outcome { notes, ..Outcome::default() };
+        let whole = board;
         let mut board = Cow::Borrowed(board);
         let count = plans.len();
         for (i, plan) in plans.into_iter().enumerate() {
-            let task = Task::planned(&board, rules, &Places::new(&board), Arc::new(plan));
+            let plan = Arc::new(plan);
+            let task = Task::planned(&board, rules, &Places::new(&board), plan.clone());
             if task.layers.is_empty() || task.pins.is_empty() {
                 break;
             }
@@ -133,8 +139,22 @@ pub fn route_as_wished(board: &Board, rules: &Rules, wishes: &Wishes, compute: &
             out.copper.tracks.extend(found.copper.tracks);
             out.copper.vias.extend(found.copper.vias);
             out.open = found.open;
+            if i + 1 == count && out.wanted > 0 {
+                stitch::add_ground_vias(whole, rules, &plan, watch, &mut out);
+            }
         }
         out
+    })
+}
+
+/// Vias between the ground areas of all layers of a board that is routed already, unless its project
+/// says that nobody wants them. [`route`] lays them by itself if it has anything to connect.
+pub fn ground_vias(board: &Board, rules: &Rules, compute: &Compute, watch: &Watch) -> Copper {
+    compute.pool.install(|| {
+        let plan = Wishes::of(board).0.plans(board, rules).0.pop().unwrap_or_default();
+        let mut out = Outcome::default();
+        stitch::add_ground_vias(board, rules, &Arc::new(plan), watch, &mut out);
+        out.copper
     })
 }
 
@@ -333,7 +353,7 @@ fn outcome(router: &mut Router<'_>, board: &Board, rules: &Rules) -> Outcome {
         });
         open.extend(real.filter(|r| r.len() != of_router.len()).unwrap_or(of_router));
     }
-    Outcome { copper: copper(&tidy, router.task), open, wanted: router.wanted, notes: Vec::new() }
+    Outcome { copper: copper(&tidy, router.task), open, wanted: router.wanted, ..Outcome::default() }
 }
 
 /// Tracks and vias to add to a board.
@@ -362,10 +382,13 @@ pub struct NewVia {
     pub in_pad: Option<NodeId>,
 }
 
-/// Takes all tracks and vias off a board that are not locked.
-pub fn strip(board: &mut Board) -> Result<(), EditError> {
+/// Takes all tracks and vias off a board that are not locked. What they tell about widths and vias
+/// between areas belongs into [`Wishes::before`].
+pub fn strip(board: &mut Board) -> Result<Before, EditError> {
     let nodes = loose_copper(board);
-    board.edit("Remove tracks", |e| e.delete(&nodes))
+    let before = Before::of(board, &nodes.iter().copied().collect());
+    board.edit("Remove tracks", |e| e.delete(&nodes))?;
+    Ok(before)
 }
 
 /// The tracks and vias of a board that are not locked.

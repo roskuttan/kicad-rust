@@ -263,6 +263,7 @@ impl App {
             self.meet(Document::blank_board(&doc.path));
         }
         self.number_for_board();
+        let own = self.own_parts.clone();
         let Some((board, schematic)) = self.board_and_schematic() else { return };
         let folder: PathBuf = board.path.parent().map(Path::to_owned).unwrap_or_default();
         let is_new = board.board.footprints.is_empty();
@@ -271,7 +272,7 @@ impl App {
             options: Options::default(),
             components: schematic.components(),
             variants: schematic.pages.as_ref().map_or(Vec::new(), |p| p.design.variants()),
-            libraries: Libraries::for_project(&folder),
+            libraries: crate::shelf::libraries(&folder, own.as_deref()),
             rows: Vec::new(),
         };
         match review.look(board) {

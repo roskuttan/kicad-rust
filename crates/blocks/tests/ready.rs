@@ -54,20 +54,22 @@ fn usb_is_connected_right() {
     let (_, nets) = drawn(&usb_c(UsbC { data: true }));
     // The lines go on inside the protection, from 1 to 6 and from 3 to 4.
     let right = expect(&[
-        "J1.A4 J1.A9 J1.B4 J1.B9 C1.1 U1.5",
-        "J1.A1 J1.A12 J1.B1 J1.B12 J1.SH C1.2 R1.2 R2.2 U1.2",
-        "J1.B5 R1.1",
-        "J1.A5 R2.1",
+        "J1.A4 J1.A9 J1.B4 J1.B9 R1.1",
+        "R1.2 C1.1 U1.5",
+        "J1.A1 J1.A12 J1.B1 J1.B12 J1.SH C1.2 R2.2 R3.2 U1.2",
+        "J1.B5 R2.1",
+        "J1.A5 R3.1",
         "J1.A7 J1.B7 U1.1",
         "J1.A6 J1.B6 U1.3",
     ]);
     assert_eq!(nets, right);
     let (_, nets) = drawn(&usb_c(UsbC { data: false }));
     let right = expect(&[
-        "J1.A9 J1.B9 C1.1",
-        "J1.A12 J1.B12 J1.SH C1.2 R1.2 R2.2",
-        "J1.B5 R1.1",
-        "J1.A5 R2.1",
+        "J1.A9 J1.B9 R1.1",
+        "R1.2 C1.1",
+        "J1.A12 J1.B12 J1.SH C1.2 R2.2 R3.2",
+        "J1.B5 R2.1",
+        "J1.A5 R3.1",
     ]);
     assert_eq!(nets, right);
 }
