@@ -628,6 +628,7 @@ dependencies = [
  "ecad-helper",
  "ecad-intent",
  "ecad-library",
+ "ecad-mend",
  "ecad-migrate",
  "ecad-neat",
  "ecad-outline",
@@ -857,6 +858,7 @@ dependencies = [
  "ecad-helper",
  "ecad-intent",
  "ecad-library",
+ "ecad-mend",
  "ecad-migrate",
  "ecad-neat",
  "ecad-outline",
@@ -1253,6 +1255,23 @@ dependencies = [
 [[package]]
 name = "ecad-mcu"
 version = "0.1.0"
+
+[[package]]
+name = "ecad-mend"
+version = "0.1.0"
+dependencies = [
+ "ecad-autoroute",
+ "ecad-board",
+ "ecad-compute",
+ "ecad-connect",
+ "ecad-drc",
+ "ecad-edit",
+ "ecad-fill",
+ "ecad-geom",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+]
 
 [[package]]
 name = "ecad-migrate"

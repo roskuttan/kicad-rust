@@ -60,6 +60,8 @@ impl Compute {
 pub struct Watch {
     own: Arc<Counts>,
     whole: Option<Arc<Counts>>,
+    /// Its progress does not count for the whole.
+    is_quiet: bool,
 }
 
 #[derive(Debug, Default)]
@@ -74,7 +76,13 @@ impl Watch {
     /// For one of several works that run at once. Its progress counts for the whole, and it stops
     /// with the whole.
     pub fn part(&self) -> Watch {
-        Watch { own: Arc::default(), whole: Some(self.own.clone()) }
+        Watch { own: Arc::default(), whole: Some(self.own.clone()), is_quiet: false }
+    }
+
+    /// For a small step of a work that counts in other units. It stops with the whole, and nothing
+    /// else.
+    pub fn quiet_part(&self) -> Watch {
+        Watch { is_quiet: true, ..self.part() }
     }
 
     /// Asks the work to end soon and to give what it has.
@@ -89,7 +97,7 @@ impl Watch {
 
     /// Says what the work does now, such as "placing the parts".
     pub fn begin(&self, stage: &'static str) {
-        let counts = self.whole.as_ref().unwrap_or(&self.own);
+        let counts = self.whole.as_ref().filter(|_| !self.is_quiet).unwrap_or(&self.own);
         *counts.stage.lock().unwrap() = stage;
     }
 
@@ -101,7 +109,7 @@ impl Watch {
     /// Says how far the work is.
     pub fn set(&self, done: u32, total: u32) {
         let old = (self.own.done.swap(done, Relaxed), self.own.total.swap(total, Relaxed));
-        if let Some(whole) = &self.whole {
+        if let Some(whole) = self.whole.as_ref().filter(|_| !self.is_quiet) {
             // Adding goes around at the end of the numbers, so this also takes away.
             whole.done.fetch_add(done.wrapping_sub(old.0), Relaxed);
             whole.total.fetch_add(total.wrapping_sub(old.1), Relaxed);
@@ -146,7 +154,8 @@ mod tests {
             std::thread::yield_now();
         }
         watch.stop();
-        assert_eq!(watch.progress(), (ended.recv().unwrap(), u32::MAX));
+        let done = ended.recv().unwrap();
+        assert_eq!(watch.progress(), (done, u32::MAX));
     }
 
     #[test]
@@ -159,7 +168,10 @@ mod tests {
         assert_eq!((a.progress(), whole.progress()), ((1, 10), (6, 30)));
         b.stop();
         assert_eq!([&a, &b, &whole].map(Watch::is_stopped), [false, true, false]);
+        let c = whole.quiet_part();
+        c.set(7, 7);
+        assert_eq!((c.progress(), whole.progress()), ((7, 7), (6, 30)));
         whole.stop();
-        assert!(a.is_stopped());
+        assert!(a.is_stopped() && c.is_stopped());
     }
 }

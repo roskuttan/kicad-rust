@@ -50,7 +50,10 @@ pub fn look<'a>(router: &mut Router<'a>, tidy: &Tidy<'a>, board: &Board, rules: 
     if crate::copper(tidy, router.task).add_to(&mut board).is_err() {
         return Seen { gaps: Vec::new(), bridges: Vec::new() };
     }
-    let (board, gaps) = filled(&board, rules);
+    let (board, mut gaps) = filled(&board, rules);
+    // What is open in nets that nobody asked for is no reason to try again.
+    let own: BTreeSet<u32> = router.nets().into_iter().collect();
+    gaps.retain(|g| own.contains(&g.net.0));
     for g in &gaps {
         router.say(|| format!("open: {} from {:?} to {:?}", board.nets[g.net.0 as usize], g.ends[0], g.ends[1]));
     }
