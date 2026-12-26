@@ -18,6 +18,7 @@ mod names;
 mod print;
 mod join;
 mod layers;
+mod layouts;
 mod mistakes;
 mod netlist;
 mod number;
@@ -151,6 +152,12 @@ ecad: tools for KiCad boards and schematics
       --shape SHAPE|DRAWING     of this shape, with the options of `ecad shape`
       --seconds NUMBER          stop placing and connecting then
       --anyway                  write the files even if something is not finished
+  ecad layouts SCHEMATIC        finished boards to choose from: the usual one, the smallest, the cheapest
+                                to make and the coolest, each in a folder of its own
+      --to FOLDER  --seconds NUMBER
+      --round                   circles instead of rectangles
+      --keep WHAT               what not to give up for a small board: packages, one-side, tracks,
+                                layers, or all
   ecad shape BOARD [SHAPE]      the shape of the board and its sizes, or another one for it:
                                 40x30, 40x30 r3, circle 50, ring 60/20, L 60x40/30x20 bottom left
                                 or from a drawing of its case, a DXF file
@@ -268,6 +275,7 @@ fn main() -> ExitCode {
         ["variants", schematic, words @ ..] => variants::run(schematic, words),
         ["print", file, out, options @ ..] => print::run(file, out, options),
         ["make", schematic, options @ ..] => make::run(schematic, options),
+        ["layouts", schematic, options @ ..] => layouts::run(schematic, options),
         ["layers", path, options @ ..] => layers::run(path, options),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),

@@ -2,7 +2,7 @@ use crate::route::follow;
 use ecad_board::{BLANK, Board};
 use ecad_compute::{Choice, Compute};
 use ecad_erc::{Settings, Severity};
-use ecad_finish::Wish;
+use ecad_finish::{How, Wish};
 use ecad_library::Libraries;
 use ecad_schematic::Design;
 use std::path::{Path, PathBuf};
@@ -51,7 +51,7 @@ pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
     }
     let compute = Compute::new(Choice::default());
     let update = ecad_update::Options::default();
-    let wish = Wish { update: &update, anew: false, layers, show: &|_| {} };
+    let wish = Wish { update: &update, anew: false, layers, how: How::default(), show: &|_| {} };
     let (built, is_stopped) = follow(seconds, |watch| {
         ecad_finish::build_with(&design, board, &libraries, wish, &compute, watch)
     });

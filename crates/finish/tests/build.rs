@@ -2,7 +2,8 @@
 
 use ecad_board::{BLANK, Board};
 use ecad_compute::{Choice, Compute, Watch};
-use ecad_finish::{About, Built, build, files};
+use ecad_arrange::Form;
+use ecad_finish::{About, Aim, Allowed, Built, build, files, layouts};
 use ecad_library::{Libraries, Places};
 use ecad_schematic::Design;
 use std::fs;
@@ -129,4 +130,59 @@ fn a_board_with_a_ground_gets_it_on_both_sides() {
         assert_eq!(made.board.nets[z.net.0 as usize].trim_start_matches('/'), "GND");
         assert!(!z.fills.is_empty());
     }
+}
+
+#[test]
+fn a_schematic_gives_several_boards_to_choose_from() {
+    let folder = Folder::new("layouts");
+    let parts: String = (0..12)
+        .map(|i| {
+            let label = |net: String, at: f64, id: u32| {
+                format!(r#"(label "{net}" (at {at} 50 0) (uuid "00000000-0000-0000-0000-{id:012}"))"#)
+            };
+            let x = 50 + 20 * i;
+            let ends = [
+                label(format!("N{i}"), f64::from(x) - 5.08, 200 + 2 * i),
+                label(format!("N{}", (i + 1) % 12), f64::from(x) + 5.08, 201 + 2 * i),
+            ];
+            symbol(&format!("R{}", i + 1), i + 1, x, "Parts:Small") + &ends.concat()
+        })
+        .collect();
+    let path = folder.0.join("p.kicad_sch");
+    fs::write(&path, schematic(&parts).replace(WIRES, "")).unwrap();
+    let libraries = Libraries::with(&Places {
+        project: folder.0.clone(),
+        settings: folder.0.join("none"),
+        installed: folder.0.join("none"),
+        ..Places::default()
+    });
+    let design = Design::load(&path).unwrap();
+    let to = folder.0.join("boards");
+    let mut seen = Vec::new();
+    let all = layouts(
+        &design,
+        &path,
+        &to,
+        &libraries,
+        Form::Round,
+        Allowed { both_sides: true, ..Allowed::NONE },
+        &Compute::new(Choice::default()),
+        &Watch::default(),
+        &mut |l| seen.push(l.name.clone()),
+    )
+    .unwrap();
+    let names: Vec<&str> = all.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, seen);
+    assert_eq!(names[0], "usual");
+    assert!(all[0].aims.contains(&Aim::Usual) && all[0].aims.contains(&Aim::Cheapest));
+    let last = all.last().unwrap();
+    assert!(last.aims.contains(&Aim::Smallest) && last.facts.area < all[0].facts.area);
+    assert!(last.facts.on_back > 0 && !last.why.is_empty() && !last.extras.is_empty());
+    for l in &all {
+        assert_eq!(l.facts.open, 0, "{}", l.name);
+        let board = Board::open(&to.join(&l.name).join("p.kicad_pcb")).unwrap();
+        assert_eq!(board.footprints.len(), 12);
+    }
+    // Nothing is left of tries that were not worth it.
+    assert_eq!(fs::read_dir(&to).unwrap().count(), all.len());
 }

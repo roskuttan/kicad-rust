@@ -40,7 +40,17 @@ pub struct Label {
     pub to: Pt,
     /// How much it is turned about the place where it was.
     pub turn: Angle,
+    /// Its letters get this size and lines of this thickness.
+    pub size: Option<(Pt, Nm)>,
+    /// There is no room for it anywhere: it would be cut by pads or lie over other print.
+    pub hide: bool,
 }
+
+/// The smallest letters that can be read and that all makers print, and their lines compared with that.
+const SMALL: Nm = 800_000;
+const LINES: f64 = 0.15;
+/// What small letters cost, in millimetres away from the part.
+const SMALLER: f64 = 0.8;
 
 /// The letters of a reference such as `C5` or `U3A`, or nothing if a text is not one.
 pub fn letters(text: &str) -> Option<&str> {
@@ -95,8 +105,9 @@ struct Name {
     from: Pt,
     angle: f64,
     is_back: bool,
-    /// Around the letters if the text stood at 0, level and upright.
-    boxes: [Rect; 2],
+    /// Around the letters if the text stood at 0, level and upright, and the same with small letters.
+    boxes: [Rect; 4],
+    small: Option<(Pt, Nm)>,
     /// The room of its own part.
     own: Rect,
     /// The pads and body of its part alone, and those of parts near it whose names look alike.
@@ -193,15 +204,21 @@ pub fn labels(board: &Board, of: &HashSet<NodeId>) -> Vec<Label> {
     }
 
     let bodies: Vec<(Option<&str>, [Rect; 2])> = board.footprints.iter().map(|f| (letters(f.reference()), body(f))).collect();
+    let least = ecad_rules::Settings::of(board).setup.text_height.max(SMALL);
     let mut names: Vec<Name> = Vec::new();
     let movable = board.footprints.iter().zip(rooms).enumerate().filter(|(_, (f, r))| of.contains(&f.node) && !r.is_empty());
     for (i, f, own, t) in movable.flat_map(|(i, (f, r))| names_of(f).map(move |t| (i, f, r, t))) {
         let is_back = t.layer == Layer::B_SILK;
-        let box_at = |angle: f64| {
-            let t = Text { position: pt(0, 0), angle: Angle(angle), ..t.clone() };
+        let small = (t.size.y > least).then(|| {
+            let wide = i64::from(t.size.x) * i64::from(least) / i64::from(t.size.y);
+            (pt(wide as Nm, least), (f64::from(least) * LINES) as Nm)
+        });
+        let box_at = |angle: f64, small: Option<(Pt, Nm)>| {
+            let (size, thickness) = small.map_or((t.size, t.thickness), |s| (s.0, Some(s.1)));
+            let t = Text { position: pt(0, 0), angle: Angle(angle), size, thickness, drawn: Vec::new(), ..t.clone() };
             item::text(&t, &t.text, MAX_ERROR).bounds()
         };
-        let boxes = [box_at(0.0), box_at(90.0)];
+        let boxes = [box_at(0.0, None), box_at(90.0, None), box_at(0.0, small), box_at(90.0, small)];
         if boxes[0].is_empty() {
             continue;
         }
@@ -216,9 +233,10 @@ pub fn labels(board: &Board, of: &HashSet<NodeId>) -> Vec<Label> {
         let body = bodies[i].1[side];
         // As it stands now, straightened.
         let turned = usize::from((t.angle.0.rem_euclid(180.0) - 90.0).abs() < 45.0);
-        names.push(Name { text: t.node, from: t.position, angle: t.angle.0, is_back, boxes, own, body, alike, near, place: (t.position, turned) });
+        names.push(Name { text: t.node, from: t.position, angle: t.angle.0, is_back, boxes, small, own, body, alike, near, place: (t.position, turned) });
     }
 
+    let mut bad = vec![false; names.len()];
     let on_board = |r: &Rect| !edge.is_good || corners(r).iter().all(|&c| edge.area.contains(c));
     for round in 0..ROUNDS {
         let mut is_changed = false;
@@ -227,7 +245,7 @@ pub fn labels(board: &Board, of: &HashSet<NodeId>) -> Vec<Label> {
             let reach = me.own.grown(ROWS * ROW + me.boxes[0].size().0 as Nm + GAP);
             let box_of = |n: &Name| {
                 let r = shifted(&n.boxes[n.place.1], n.place.0).grown(GAP / 2);
-                let by = if n.place.1 == 0 { pt(WORD, 0) } else { pt(0, WORD) };
+                let by = if n.place.1 % 2 == 0 { pt(WORD, 0) } else { pt(0, WORD) };
                 Rect { min: r.min - by, max: r.max + by }
             };
             // In the first round those behind it have no place yet.
@@ -235,13 +253,20 @@ pub fn labels(board: &Board, of: &HashSet<NodeId>) -> Vec<Label> {
             let others: Vec<Rect> = names[..known].iter().enumerate()
                 .filter(|(j, n)| *j != i && n.is_back == me.is_back)
                 .map(|(_, n)| box_of(n)).filter(|r| r.touches(&reach)).collect();
+            // What a check would find, which nobody can read either.
+            let faults = |r: &Rect| {
+                let printed = me.near.iter().filter(|(_, cost)| *cost >= ON_LINE);
+                let things: f64 = printed.map(|(t, cost)| cost * clash(r, t)).sum();
+                let names: f64 = others.iter().map(|o| ON_NAME * clash(r, o)).sum();
+                let off = if on_board(&r.grown(GAP)) { 0.0 } else { OFF_BOARD * square(*r) };
+                things + names + off
+            };
             let rate = |at: Pt, turned: usize, extra: f64| {
                 let r = shifted(&me.boxes[turned], at);
-                let things: f64 = me.near.iter().map(|(t, cost)| cost * clash(&r, t)).sum();
-                let names: f64 = others.iter().map(|o| ON_NAME * clash(&r, o)).sum();
-                let off = if on_board(&r.grown(GAP)) { 0.0 } else { OFF_BOARD * square(r) };
+                let bodies = me.near.iter().filter(|(_, cost)| *cost < ON_LINE);
+                let bodies: f64 = bodies.map(|(t, cost)| cost * clash(&r, t)).sum();
                 let mistaken = me.alike.iter().any(|b| seems_of(&r, &me.body, b));
-                things + names + off + extra + if mistaken { MISTAKEN } else { 0.0 }
+                faults(&r) + bodies + extra + if mistaken { MISTAKEN } else { 0.0 }
             };
             let mut best = (f64::INFINITY, me.place);
             for (at, turned, extra) in places(me) {
@@ -252,6 +277,14 @@ pub fn labels(board: &Board, of: &HashSet<NodeId>) -> Vec<Label> {
                     }
                 }
             }
+            // Boxes are larger than what a check compares by the gaps that names keep.
+            let shown = shifted(&me.boxes[best.1.1], best.1.0).grown(-GAP / 2);
+            let beside = |n: &Name| shifted(&n.boxes[n.place.1], n.place.0);
+            bad[i] = !on_board(&shown)
+                || me.near.iter().any(|(t, cost)| *cost >= ON_LINE && common(&shown, t) > 0.0)
+                || names[..known].iter().enumerate().any(|(j, n)| {
+                    j != i && !bad[j] && n.is_back == me.is_back && common(&shown, &beside(n)) > 0.0
+                });
             is_changed |= names[i].place != best.1;
             names[i].place = best.1;
         }
@@ -259,10 +292,11 @@ pub fn labels(board: &Board, of: &HashSet<NodeId>) -> Vec<Label> {
             break;
         }
     }
-    names.iter().map(|n| {
-        let turn = Angle(n.place.1 as f64 * 90.0 - n.angle).normalized();
-        Label { text: n.text, from: n.from, to: n.place.0, turn }
-    }).filter(|l| l.from != l.to || l.turn.0 != 0.0).collect()
+    names.iter().zip(bad).map(|(n, hide)| {
+        let turn = Angle((n.place.1 % 2) as f64 * 90.0 - n.angle).normalized();
+        let size = n.small.filter(|_| n.place.1 >= 2 && !hide);
+        Label { text: n.text, from: n.from, to: n.place.0, turn, size, hide }
+    }).filter(|l| l.from != l.to || l.turn.0 != 0.0 || l.size.is_some() || l.hide).collect()
 }
 
 /// Places around a part and on it, each with what it costs by itself.
@@ -270,10 +304,11 @@ fn places(me: &Name) -> Vec<(Pt, usize, f64)> {
     let mut out = Vec::new();
     let own = &me.own;
     let center = crate::state::middle(own);
-    for (turned, b) in me.boxes.iter().enumerate() {
+    let sizes = if me.small.is_some() { 4 } else { 2 };
+    for (turned, b) in me.boxes[..sizes].iter().enumerate() {
         let half = crate::state::middle(b);
         // Upright names are harder to read.
-        let upright = turned as f64 * 0.3;
+        let upright = (turned % 2) as f64 * 0.3 + (turned / 2) as f64 * SMALLER;
         out.push((center - half, turned, 0.8 + upright));
         for row in 0..ROWS {
             let away = GAP + row * ROW;
@@ -302,6 +337,12 @@ pub fn apply(labels: &[Label], e: &mut Edit) -> Result<(), EditError> {
         }
         if l.to != l.from {
             e.translate(&[l.text], l.to - l.from)?;
+        }
+        if let Some((size, thickness)) = l.size {
+            e.set_text_size(l.text, size, thickness)?;
+        }
+        if l.hide {
+            e.hide_text(l.text)?;
         }
     }
     Ok(())
