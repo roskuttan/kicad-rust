@@ -248,7 +248,8 @@ pub struct PartType {
     pub gates: Vec<Vec<GatePin>>,
     /// Pins that always have the same net.
     pub signals: Vec<(String, String)>,
-    pub unused: Vec<String>,
+    /// The pins of the footprint in its order, for parts whose pins have letters.
+    pub names: Vec<String>,
     pub values: Vec<(String, String)>,
 }
 

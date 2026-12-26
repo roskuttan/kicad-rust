@@ -170,24 +170,24 @@ pub fn lines(piece: &Piece, layer: Layer) -> Vec<Drawing> {
     }
 }
 
-/// The outline of a filled area, whose edge is drawn with a pen.
+/// A filled area. The pen that fills it stays within its outline: with half of its width around
+/// the outline, boards that PADS found free of mistakes would have shorts.
 pub fn filled(piece: &Piece, layer: Layer) -> Vec<Drawing> {
-    let width = length(piece.width);
     match &piece.shape {
         Shape::Circle { center, radius } => {
             let (center, radius) = (place(*center), length(*radius));
             let g = Geometry::Circle { center, radius };
-            vec![Drawing { width, ..Drawing::filled(g, layer) }]
+            vec![Drawing::filled(g, layer)]
         }
         Shape::Path { closed: false, .. } => lines(piece, layer),
         Shape::Path { .. } => match chain(&piece.shape) {
-            Some(c) => vec![Drawing { width, ..Drawing::filled(Geometry::Polygon(c), layer) }],
+            Some(c) => vec![Drawing::filled(Geometry::Polygon(c), layer)],
             None => lines(piece, layer),
         },
     }
 }
 
-/// An area with the pen that draws its edge.
+/// The copper of an area or of a line.
 pub fn copper(piece: &Piece) -> PolySet {
     let width = length(piece.width);
     if let Shape::Path { corners, closed: false } = &piece.shape {
@@ -197,11 +197,7 @@ pub fn copper(piece: &Piece) -> PolySet {
         }
         return out;
     }
-    let mut out = area(&piece.shape);
-    if width > 1 {
-        out.inflate(width / 2, ecad_poly::Corners::RoundAll, ERROR as Nm);
-    }
-    out
+    area(&piece.shape)
 }
 
 /// Drawings for an area with holes in it.

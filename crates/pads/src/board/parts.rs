@@ -10,7 +10,7 @@ use ecad_import::board::*;
 use ecad_import::models::Body;
 use ecad_import::{Level, Sides, file_name, letters, map_chain};
 use ecad_poly::PolySet;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The grey of bodies that are only known by their outline and height.
 const BODY: [f64; 3] = [0.25, 0.25, 0.27];
@@ -102,6 +102,21 @@ impl<'a> Converter<'a> {
                 let name = clusters.get(&id).map_or_else(|| format!("Cluster {id}"), |n| (*n).into());
                 self.join(&name, &since);
             }
+        }
+        self.lost_pins();
+    }
+
+    /// Pins of nets that no footprint has a pad for.
+    fn lost_pins(&mut self) {
+        let parts = self.design.parts.iter().zip(&self.board.footprints);
+        let pads: HashSet<(&str, &str)> = parts
+            .flat_map(|(p, f)| f.pads.iter().map(|pad| (p.name.as_str(), pad.number.as_str())))
+            .collect();
+        let mut lost: Vec<_> = self.pins.keys().filter(|p| !pads.contains(p)).collect();
+        lost.sort_unstable();
+        for (part, pin) in lost {
+            let text = "Pins that nets have, but the footprints do not";
+            self.report.item(Level::Lost, text, format!("{part}.{pin}"));
         }
     }
 
@@ -214,23 +229,26 @@ impl<'a> Converter<'a> {
     fn pads_of(&mut self, f: &mut Footprint, p: &Part, kind: Option<&PartType>, d: &Decal) {
         let gates = || kind.into_iter().flat_map(|k| k.gates.iter().flatten());
         for (i, pin) in d.pins.iter().enumerate() {
+            // Pins joined by the footprint have their names in one word, and the nets have them by number.
+            let name = kind.and_then(|k| k.names.get(i)).filter(|n| !n.contains(','));
+            let number = name.unwrap_or(&pin.name);
             let Some(stack) = d.stacks.get(&(i + 1)).or_else(|| d.stacks.get(&0)) else {
                 let text = "Pads whose padstack is missing in the file";
-                self.report.item(Level::Lost, text, format!("{}.{}", p.name, pin.name));
+                self.report.item(Level::Lost, text, format!("{}.{number}", p.name));
                 continue;
             };
-            let net = self.pins.get(&(p.name.as_str(), pin.name.as_str())).copied();
+            let net = self.pins.get(&(p.name.as_str(), number.as_str())).copied();
             let fixed = || {
                 let signals = kind.into_iter().flat_map(|k| &k.signals);
-                let own = signals.filter(|s| s.0 == pin.name).map(|s| self.net(Some(&s.1)));
+                let own = signals.filter(|s| s.0 == *number).map(|s| self.net(Some(&s.1)));
                 own.last().unwrap_or(0)
             };
             let net = net.unwrap_or_else(fixed);
-            let mut pads = self.pad(stack, &pin.name, place(pin.at), net, &d.name);
-            if let Some(g) = gates().find(|g| g.number == pin.name)
+            let mut pads = self.pad(stack, number, place(pin.at), net, &d.name);
+            if let Some(g) = gates().find(|g| g.number == *number)
                 && let Some(first) = pads.first_mut().filter(|p| !p.number.is_empty())
             {
-                if g.name != pin.name {
+                if g.name != *number {
                     first.pin_name.clone_from(&g.name);
                 }
                 pin_kind(g.kind).clone_into(&mut first.pin_kind);

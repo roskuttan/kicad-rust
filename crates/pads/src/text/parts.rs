@@ -186,7 +186,7 @@ impl Reader {
                 let n = words.get(i + unit).copied().and_then(number);
                 n.map_or(0, |n| n.clamp(0.0, 1e6) as usize)
             };
-            let (gates, signals, unused) = (count(3), count(4), count(5));
+            let (gates, signals, names) = (count(3), count(4), count(5));
             let mut out = PartType {
                 name: words[0].to_owned(),
                 family: words.get(2 + unit).map(|w| (*w).to_owned()).unwrap_or_default(),
@@ -211,9 +211,9 @@ impl Reader {
                 }
                 self.lines.next();
             }
-            while out.unused.len() < unused {
+            while out.names.len() < names {
                 let Some(line) = self.lines.next() else { break };
-                out.unused.extend(line.split_whitespace().map(str::to_owned));
+                out.names.extend(line.split_whitespace().map(str::to_owned));
             }
             out.values = self.values();
             self.design.types.insert(out.name.clone(), out);
