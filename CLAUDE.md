@@ -66,10 +66,10 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Autorouter | No fast tracks over gaps in the ground (in work), fewer rounds on full boards, 12-layer boards, graphics card, blind vias, numbers against other routers |
 | Placement | Names placed alike in equal circuits, vme-wren again once the router is faster |
 | Fast signals | Impedance and lengths for memory, pairs and radio without setup (in work), then loss, eye diagrams, crosstalk, antenna matching |
-| Router | Several tracks side by side, parts that push tracks aside, BGA fanout |
+| Router | Parts that push tracks aside, BGA fanout |
 | Simulation | More displays, sensors, converters and drivers from their data sheets, models from chip makers (next); more processors (ATmega328P and STM32F103 run) and ready modules; tolerances, static discharge, lost voltage in colours, digital parts of SPICE |
 | Importers | The rest of PADS (its own files, schematics, libraries), then others by use; DXF in, STEP out |
 | Factory files | IPC-2581, ODB++, searchable text on boards |
-| Window | Number of layers suggested with its reason when a schematic becomes a board, moving pictures of tools, "Why?" on tracks and parts |
+| Window | "Why?" on parts (in work), then moving pictures of tools |
 | Not started | Factory check with panels and cost, compare two versions of a design, several people on one board (on a server people run themselves), several boards in one project, rigid-flex, test and bring-up helper |
 | Never tried | A real graphics card, Wayland, Windows, macOS |

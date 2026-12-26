@@ -4,6 +4,7 @@
 
 use crate::app::{App, Command};
 use crate::document::Document;
+use crate::layers::{chosen, count};
 use crate::mini::Mini;
 use crate::theme;
 use crate::ui::Area;
@@ -28,6 +29,7 @@ struct Running {
     board: Weak<Board>,
     watch: Arc<ecad_compute::Watch>,
     since: Instant,
+    again: Again,
     result: Receiver<Result<Built, String>>,
     pictures: Receiver<Option<Mini>>,
     /// How far the board is.
@@ -40,6 +42,14 @@ impl Drop for Running {
     fn drop(&mut self) {
         self.watch.stop();
     }
+}
+
+/// What a board was made of, to make it again another way.
+#[derive(Clone)]
+pub(crate) struct Again {
+    board: Arc<Board>,
+    options: Options,
+    libraries: Arc<Libraries>,
 }
 
 /// What came of it.
@@ -60,6 +70,15 @@ pub(crate) struct Whole {
     asks: Option<usize>,
     running: Option<Running>,
     outcome: Option<Outcome>,
+    /// The versions of the board that we made, up to the present one, and what each was made of.
+    made: Vec<(usize, Again)>,
+}
+
+impl Whole {
+    /// What the board of this version was made of, if we made it.
+    pub(crate) fn again(&self, version: usize) -> Option<&Again> {
+        self.made.last().filter(|m| m.0 == version).map(|m| &m.1)
+    }
 }
 
 /// What is said while it works.
@@ -188,7 +207,24 @@ impl App {
 
     /// Begins with the work itself, in the background.
     pub(crate) fn begin_whole(&mut self, options: Options, libraries: Libraries) {
-        self.whole = Whole::default();
+        let Some(board) = self.halves().find(|d| !d.is_schematic()).map(|d| d.board.clone()) else {
+            return;
+        };
+        let wish = chosen(&board);
+        self.make(Again { board, options, libraries: Arc::new(libraries) }, wish);
+    }
+
+    /// Makes the board again with another number of layers. One undo brings the last one back.
+    pub(crate) fn make_again(&mut self, mut again: Again, layers: &ecad_stackup::Choice) {
+        if count(&again.board) > 2 {
+            again.board = Arc::new(ecad_stackup::with_layers(&again.board, layers));
+        }
+        self.make(again, Some(layers.layers()));
+    }
+
+    fn make(&mut self, again: Again, layers: Option<usize>) {
+        let made = std::mem::take(&mut self.whole.made);
+        self.whole = Whole { made, ..Whole::default() };
         self.cancel_move();
         self.select(Vec::new());
         self.leave_space();
@@ -201,14 +237,15 @@ impl App {
             return;
         };
         let Some(doc) = self.doc.as_ref().filter(|d| !d.is_schematic()) else { return };
-        let board = doc.board.clone();
+        let shown = Arc::downgrade(&doc.board);
         let watch = Arc::new(ecad_compute::Watch::default());
         let (send, result) = channel();
         let (show, pictures) = channel();
         self.whole.running = Some(Running {
-            board: Arc::downgrade(&board),
+            board: shown,
             watch: watch.clone(),
             since: Instant::now(),
+            again: again.clone(),
             result,
             pictures,
             picture: None,
@@ -217,15 +254,15 @@ impl App {
         let (compute, wake) = (self.compute.clone(), self.wake.clone());
         // Its own thread, as the work itself spreads over the pool.
         std::thread::spawn(move || {
-            let own = Arc::unwrap_or_clone(board);
+            let own = Board::clone(&again.board);
             let anew = is_untouched(&own);
             let picture = |b: &Board| {
                 if show.send(Mini::of_board(b)).is_ok() {
                     wake();
                 }
             };
-            let wish = Wish { update: &options, anew, layers: None, show: &picture };
-            let built = build_with(&design, own, &libraries, wish, &compute, &watch);
+            let wish = Wish { update: &again.options, anew, layers, show: &picture };
+            let built = build_with(&design, own, &again.libraries, wish, &compute, &watch);
             if send.send(built.map_err(|e| e.to_string())).is_ok() {
                 wake();
             }
@@ -258,6 +295,9 @@ impl App {
         self.whole.waits &= self.usual;
         let board = self.halves().find(|d| !d.is_schematic());
         let now = board.map(|d| (Arc::as_ptr(&d.board), d.versions.now()));
+        // Another change may follow on an undo, with the number of the one that is gone.
+        let last = now.map_or(0, |n| n.1);
+        self.whole.made.retain(|m| m.0 <= last);
         let Some(running) = &mut self.whole.running else {
             if self.whole.outcome.as_ref().is_some_and(|o| now.is_none_or(|n| n.1 != o.version)) {
                 self.whole.outcome = None;
@@ -279,9 +319,10 @@ impl App {
             Err(TryRecvError::Disconnected) => Err("this program has a fault there".to_owned()),
             Ok(built) => built,
         };
+        let again = running.again.clone();
         self.whole.running = None;
         match built {
-            Ok(built) => self.take_whole(built),
+            Ok(built) => self.take_whole(built, again),
             Err(e) => {
                 self.behind = true;
                 self.tell(format!("The board could not be made: {e}"), true);
@@ -289,7 +330,7 @@ impl App {
         }
     }
 
-    fn take_whole(&mut self, built: Built) {
+    fn take_whole(&mut self, built: Built, again: Again) {
         let Built { board, doubts, layers, .. } = built;
         let facts = facts(&board, layers.as_deref(), self.unit);
         let on_board = !self.on_schematic();
@@ -300,6 +341,7 @@ impl App {
         doc.take_board(board.in_place_of(old, LABEL));
         let version = doc.versions.now();
         self.whole.outcome = Some(Outcome { version, facts, is_ready: doubts.is_empty() });
+        self.whole.made.push((version, again));
         self.agree_on_variant();
         self.after_change();
         if on_board {

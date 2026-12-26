@@ -43,6 +43,7 @@ ecad-paper.workspace = true
 ecad-parts.workspace = true
 ecad-render.workspace = true
 ecad-roles.workspace = true
+ecad-stackup.workspace = true
 ecad-render3d.workspace = true
 ecad-route.workspace = true
 ecad-rules.workspace = true
