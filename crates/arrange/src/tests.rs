@@ -584,3 +584,73 @@ fn a_sensor_keeps_away_from_what_gets_hot() {
     let (hot, cold) = (away("22", 1), away("100k", 1));
     assert!(hot > 15.0 && hot > 2.0 * cold, "{hot} {cold}");
 }
+
+/// A board with parts of two pads in one heap, and whatever else is given.
+fn heap(size: (f64, f64), outline: bool, parts: usize, more: &str) -> Board {
+    let own: String = (1..=parts).map(|i| {
+        let nets = [i, i + 1].map(|n| if n % 5 == 0 { "GND".into() } else { format!("S{n}") });
+        let pad = |k: usize| format!(r#"(pad "{}" smd rect (at {} 0) (size 0.8 0.9) (layers "F.Cu") (net "{}"))"#, k + 1, k as f64 * 1.6 - 0.8, nets[k]);
+        format!(
+            r#"(footprint "Resistor_SMD:R_0603" (layer "F.Cu") (at -20 5) (property "Reference" "R{i}" (at 0 0) (layer "F.Fab")) (property "Value" "1k" (at 0 0) (layer "F.Fab"))
+            (fp_rect (start -1.5 -0.75) (end 1.5 0.75) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd")) {}{})"#, pad(0), pad(1),
+        )
+    }).collect();
+    let edge = format!(r#"(gr_rect (start 0 0) (end {} {}) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))"#, size.0, size.1);
+    Board::parse(format!(
+        r#"(kicad_pcb (version 20260206) (generator "x") (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user)) {} {own}{more})"#,
+        if outline { &edge } else { "" }
+    )).unwrap()
+}
+
+fn placed(mut board: Board) -> (Board, Proposal) {
+    let found = arrange(&board, Roles::of(&board), &Options { count: 1, effort: 0.5, ..Options::default() }, &|_| true).remove(0);
+    board.edit("Place", |e| found.apply(e)).unwrap();
+    (board, found)
+}
+
+#[test]
+fn parts_go_to_both_sides_if_one_is_too_small() {
+    let on_back = |size| {
+        let (board, found) = placed(heap(size, true, 24, ""));
+        assert!(found.no_room.is_empty(), "{size:?}: {} without room", found.no_room.len());
+        board.footprints.iter().filter(|f| f.side == ecad_board::Layer::B_CU).count()
+    };
+    // They take 108 mm².
+    assert!(on_back((11.0, 10.0)) > 4);
+    assert_eq!(on_back((20.0, 15.0)), 0);
+}
+
+#[test]
+fn a_footprint_may_draw_the_whole_board() {
+    // Its connector is on the back.
+    let module = r#"(footprint "Modules:Card" (locked yes) (layer "F.Cu") (at 15 10) (property "Reference" "U9" (at 0 0) (layer "F.Fab")) (property "Value" "Card" (at 0 0) (layer "F.Fab"))
+        (fp_rect (start -15 -10) (end 15 10) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
+        (fp_rect (start -12 5) (end 12 9) (stroke (width 0.05) (type solid)) (fill no) (layer "B.CrtYd"))
+        (pad "1" smd rect (at -10 7) (size 1 2) (layers "B.Cu") (net "S1")) (pad "2" smd rect (at 10 7) (size 1 2) (layers "B.Cu") (net "S2")))"#;
+    let (board, found) = placed(heap((0.0, 0.0), false, 12, module));
+    assert!(found.no_room.is_empty(), "{} without room", found.no_room.len());
+    assert!(board.footprints.iter().all(|f| f.side == ecad_board::Layer::F_CU));
+}
+
+#[test]
+fn radio_parts_go_under_their_shield() {
+    let pad = |x: f64, y: f64| format!(r#"(pad "1" smd rect (at {x} {y}) (size 1 1) (layers "F.Cu") (net "GND"))"#);
+    let along = [-9.0, -4.5, 0.0, 4.5, 9.0];
+    let pads: String = along.iter().flat_map(|&v| [pad(v, -9.0), pad(v, 9.0)]).chain(along[1..4].iter().flat_map(|&v| [pad(-9.0, v), pad(9.0, v)])).collect();
+    let yard = |half: f64| format!(r#"(fp_rect (start -{half} -{half}) (end {half} {half}) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd"))"#);
+    let shield = format!(
+        r#"(footprint "Own:BMI-20" (layer "F.Cu") (at -20 5) (property "Reference" "J5" (at 0 0) (layer "F.Fab")) (property "Value" "can" (at 0 0) (layer "F.Fab")) {}{}{pads})
+        (footprint "Connector_JST:Conn" (layer "F.Cu") (at -20 5) (property "Reference" "J1" (at 0 0) (layer "F.Fab")) (property "Value" "x" (at 0 0) (layer "F.Fab")) {}
+        (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu") (net "S1")) (pad "2" smd rect (at 1 0) (size 1 1) (layers "F.Cu") (net "GND")))"#,
+        yard(9.75), yard(8.25), yard(2.0),
+    );
+    let (board, found) = placed(heap((40.0, 30.0), true, 12, &shield));
+    assert!(found.no_room.is_empty());
+    let middle = place(&board, "J5").0;
+    let is_under = |name: &str| {
+        let d = place(&board, name).0 - middle;
+        d.x.abs().max(d.y.abs()) < 8 * MM
+    };
+    assert!((1..=12).all(|i| is_under(&format!("R{i}"))));
+    assert!(!is_under("J1"));
+}
