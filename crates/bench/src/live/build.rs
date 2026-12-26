@@ -1,5 +1,7 @@
 //! Writes the circuit of a board that runs, and finds out what its chips, buttons and lights do.
 
+use super::Feel;
+use super::formula::Bit;
 use super::brain::{Brain, Joint};
 use super::hands::{Touch, contacts, joins};
 use super::logic::{self, Family, Memory, Out, Pin as Place};
@@ -12,6 +14,7 @@ use crate::Bench;
 use crate::element::{Curve, Does, End};
 use crate::known::{self, ChipKind};
 use crate::stand::RESISTORS;
+use crate::triangle;
 use crate::view::{LAMP_MINUS, LAMP_PLUS, View, is_called, is_supply_pin};
 use ecad_board::NetId;
 use ecad_chips::Model;
@@ -132,6 +135,8 @@ pub(crate) struct Plan<'a> {
     pub works: Vec<u32>,
     /// Those of them whose pins say what they are for.
     pub wired: HashMap<u32, Fit>,
+    /// What parts feel that aren't [`Device`]s, and the resistor that stands for it.
+    pub feels: Vec<(u32, Feel, usize)>,
     /// How near to the real ones its parts are, without those that run a program.
     pub marks: Vec<Mark>,
 }
@@ -167,6 +172,7 @@ impl<'a> Plan<'a> {
             moved: HashSet::new(),
             works: Vec::new(),
             wired: HashMap::new(),
+            feels: Vec::new(),
             marks: Vec::new(),
         };
         let present = |part: &u32| !plan.view.is_absent(*part);
@@ -240,12 +246,13 @@ impl<'a> Plan<'a> {
     /// Whether all pins of a part that aren't a supply are only high or low, as far as is known.
     fn is_digital(&self, part: u32) -> bool {
         let names = self.view.names(part);
-        let known = known::chip(&names).map(|k| k.kind);
+        let known = self.view.known(part).map(|k| k.kind);
         self.view.part_kind(part) == Kind::Chip
             && !matches!(
                 known,
                 Some(ChipKind::Amplifiers(_) | ChipKind::Comparators(_) | ChipKind::Protector)
             )
+            && known::shunt(&names).is_none()
             && !names.contains("555")
             && !names.contains("556")
             && !RESISTORS.iter().any(|w| self.view.about(part).contains(w))
@@ -430,6 +437,52 @@ impl<'a> Plan<'a> {
     }
 
     /// The supply that a chip runs from: the one that it takes the most of.
+    /// Voltages and currents of a chip that follow from others.
+    fn formulas(&mut self, part: u32, fit: &Fit, nodes: &[String], ground: &str) {
+        if let Some(feel) = fit.feel {
+            // An ampere through as many ohms as it feels, from one ohm on.
+            let _ = writeln!(self.text, "Iw{part}f 0 f{part} 1\nRw{part}f f{part} 0 {}", feel.value - feel.least + 1.0);
+            self.feels.push((part, feel, self.elements.at(&format!("rw{part}f"))));
+        }
+        for (k, ([a, b], ohms)) in fit.meters.iter().enumerate() {
+            let (a, b) = (&nodes[*a], &nodes[*b]);
+            let _ = writeln!(self.text, "Vw{part}m{k} {a} w{part}m{k} 0\nRw{part}m{k} w{part}m{k} {b} {ohms:e}");
+        }
+        let write = |all: &[Bit], span: wired::Span| -> String {
+            let low = span.low.map_or(ground, |k| &nodes[k]);
+            let one = |b: &Bit| match b {
+                Bit::Text(t) => t.clone(),
+                Bit::Pin(p) => format!("v({},{low})", nodes[*p]),
+                Bit::High => span.high.map_or("0".to_owned(), |k| format!("v({},{low})", nodes[k])),
+                Bit::Amps(p) => format!("i(Vw{part}g{p})"),
+                Bit::Meter(k) => format!("i(Vw{part}m{k})"),
+                Bit::Feel => format!("(v(f{part})+{})", fit.feel.map_or(0.0, |f| f.least - 1.0)),
+            };
+            all.iter().map(one).collect()
+        };
+        for give in &fit.gives {
+            let wired::Stage { above, below, most, ohms, late } = give.stage;
+            let low = give.span.low.map_or(ground, |k| &nodes[k]);
+            let Some(high) = give.span.high.map(|k| &nodes[k]) else { continue };
+            let (g, node) = (format!("{part}g{}", give.pin), &nodes[give.pin]);
+            let formula = write(&give.formula, give.span);
+            let _ = writeln!(
+                self.text,
+                "Bw{g} 0 w{g} I=1e-3*({formula})\nRw{g} w{g} 0 1000\nCw{g} w{g} 0 {:e}\n\
+                 Bw{g}o 0 y{g} I={most:e}*tanh((max(v({low}),min(v({high})-{above},v({low})+max({below},v(w{g}))))-v({node}))/{:e})\n\
+                 Vw{g} y{g} {node} 0\nBw{g}h {high} 0 I=max(0,i(Vw{g}))\nBw{g}l 0 {low} I=max(0,-i(Vw{g}))",
+                late * 1e-3,
+                most * ohms
+            );
+        }
+        for (k, ([from, to], formula)) in fit.flows.iter().enumerate() {
+            let formula = write(formula, fit.on.map_or(wired::Span { high: None, low: None }, |on| on.0));
+            let (from, to) = (&nodes[*from], &nodes[*to]);
+            // No more than there is room for.
+            let _ = writeln!(self.text, "Bw{part}c{k} {from} {to} I=min(max(0,{formula}),max(0,v({from},{to}))/20)");
+        }
+    }
+
     fn power(&self, part: u32) -> Option<Power> {
         let own = self.bench.elements.iter().filter(|e| e.part == part);
         let loads = own.filter_map(|e| match e.does {
@@ -519,7 +572,7 @@ impl<'a> Plan<'a> {
             }
             let power = self.wakes(&power, least);
             let acts = Acts::Logic(unit, Memory::default());
-            self.chips.push(Chip { power, inputs, outputs, acts, delay });
+            self.chips.push(Chip { power, inputs, outputs, acts, delay, wait: None });
         }
         true
     }
@@ -598,6 +651,7 @@ impl<'a> Plan<'a> {
                 photo.ratio / 300.0
             );
         }
+        self.formulas(part, &fit, &nodes, &ground);
         for piece in &fit.pieces {
             let f = piece.figures;
             let mut turns = Turns { inputs: 0, outputs: 0, pulls: f.pulls };
@@ -613,23 +667,29 @@ impl<'a> Plan<'a> {
                         let (node, ground) = (self.nodes.at(&nodes[high]), self.nodes.at(&low));
                         Sense { node, ground, scale: Scale::Volts, up: 2.0, down: 1.8, is_high: false }
                     }
+                    wired::Input::Feel { up: [up, down], is_turned } => {
+                        turns.inputs |= u32::from(*is_turned) << k;
+                        let (node, ground) = (self.nodes.at(&format!("f{part}")), self.nodes.at("0"));
+                        let least = fit.feel.map_or(0.0, |f| f.least - 1.0);
+                        Sense { node, ground, scale: Scale::Volts, up: up - least, down: down - least, is_high: false }
+                    }
                     wired::Input::Lamp { lamp, up, is_turned } => {
                         turns.inputs |= u32::from(*is_turned) << k;
                         let (node, ground) = (self.nodes.at(&format!("l{part}l{lamp}")), self.nodes.at("0"));
-                        let (up, down) = up.map_or((f.up, f.down), |u| (u, 0.8 * u));
+                        let [up, down] = up.unwrap_or([f.up, f.down]);
                         Sense { node, ground, scale: Scale::Volts, up, down, is_high: false }
                     }
-                    wired::Input::Pin { pin, against, span, is_turned, up } => {
+                    wired::Input::Pin { pin, against, span, is_turned, up, is_volts } => {
                         turns.inputs |= u32::from(*is_turned) << k;
                         let foot = against.map_or_else(|| low(span), |a| nodes[a].clone());
                         let name = format!("Rw{part}i{}x{k}", self.chips.len());
                         self.resistor(&name, &nodes[*pin], &low(span), LEAK);
                         let scale = match span.high {
-                            Some(high) if f.in_parts => Scale::Of(self.nodes.at(&nodes[high])),
+                            Some(high) if f.in_parts && !is_volts => Scale::Of(self.nodes.at(&nodes[high])),
                             _ => Scale::Volts,
                         };
                         let (node, ground) = (self.nodes.at(&nodes[*pin]), self.nodes.at(&foot));
-                        let (up, down) = up.map_or((f.up, f.down), |u| (u, 0.8 * u));
+                        let [up, down] = up.unwrap_or([f.up, f.down]);
                         Sense { node, ground, scale, up, down, is_high: false }
                     }
                 };
@@ -655,7 +715,7 @@ impl<'a> Plan<'a> {
             }
             let power = on.as_ref().and_then(|(own, least)| self.wakes(own, *least));
             let acts = Acts::Wired(piece.unit, Memory::default(), turns);
-            self.chips.push(Chip { power, inputs, outputs, acts, delay: f.delay });
+            self.chips.push(Chip { power, inputs, outputs, acts, delay: f.delay, wait: f.wait });
         }
         self.wired.insert(part, fit);
         true
@@ -864,29 +924,29 @@ impl<'a> Plan<'a> {
             let least = if is_field { 1.8 } else { 4.0 };
             let power = self.wakes(&power, least);
             let outputs = vec![Some(out), Some(empties)];
-            self.chips.push(Chip { power, inputs, outputs, acts: Acts::Timer(false), delay: 1e-7 });
+            self.chips.push(Chip { power, inputs, outputs, acts: Acts::Timer(false), delay: 1e-7, wait: None });
         }
         true
     }
 
     fn comparators(&mut self) {
         for (i, e) in self.bench.elements.iter().enumerate() {
-            if e.does != Does::Comparator {
-                continue;
-            }
+            let Does::Comparator { is_open } = e.does else { continue };
             self.without.insert(i);
             let [plus, minus, output, high, low] = [0, 1, 2, 3, 4].map(|k| self.node(e.ends[k]));
             let k = self.chips.len();
             let _ = writeln!(self.text, "Rc{k}a {plus} 0 {LEAK:e}\nRc{k}b {minus} 0 {LEAK:e}");
-            let out = self.output(&output, None, Some((&low, 30.0, 0)), Drive::Off);
+            let above = (!is_open).then_some((&*high, 40.0, 0));
+            let out = self.output(&output, above, Some((&low, 30.0, 0)), Drive::Off);
             let (node, unit) = (self.nodes.at(&minus), self.nodes.at(&plus));
             let ground = self.nodes.at(&low);
             let scale = Scale::Of(unit);
             let sense = Sense { node, ground, scale, up: 1.0, down: 1.0, is_high: false };
             let power = self.wakes(&Power { high, low }, 1.8);
             let (inputs, outputs) = (vec![Input::Senses(sense)], vec![Some(out)]);
+            let delay = triangle::delay(&self.view.names(e.part)).unwrap_or(COMPARATOR);
             let acts = Acts::Compare;
-            self.chips.push(Chip { power, inputs, outputs, acts, delay: COMPARATOR });
+            self.chips.push(Chip { power, inputs, outputs, acts, delay, wait: None });
         }
     }
 
@@ -996,7 +1056,7 @@ impl<'a> Plan<'a> {
         let (up, down) = (PULLS * volts, LETS_GO * volts);
         let sense = Sense { node, ground, scale: Scale::Volts, up, down, is_high: false };
         let inputs = vec![Input::Senses(sense)];
-        self.chips.push(Chip { power: None, inputs, outputs, acts: Acts::Relay, delay: RELAY });
+        self.chips.push(Chip { power: None, inputs, outputs, acts: Acts::Relay, delay: RELAY, wait: None });
         self.works.push(part);
     }
 
@@ -1054,7 +1114,7 @@ impl<'a> Plan<'a> {
     /// at which something is simulated.
     fn free_pins(&mut self, part: u32, wakers: &[PadRef]) {
         let v = self.view;
-        let known = known::chip(&v.names(part)).map(|k| k.kind);
+        let known = v.known(part).map(|k| k.kind);
         if matches!(
             known,
             Some(ChipKind::Amplifiers(_) | ChipKind::Comparators(_) | ChipKind::Protector)

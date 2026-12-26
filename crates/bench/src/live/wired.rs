@@ -1,7 +1,12 @@
 //! Chips whose pins have names that say what they are for: drivers of motors, coils, gates and
-//! lines, isolators, level shifters and switches. What each does is in `wired.txt`.
+//! lines, isolators, level shifters and switches. What each does is in `wired.txt`, and in `gains.txt`
+//! for those that give a voltage or current in proportion to something.
 
+use super::Feel;
+use super::formula::{self, Bit};
 use super::logic::{Does, Unit};
+use crate::{known, triangle};
+use ecad_schematic::PinKind;
 use std::sync::LazyLock;
 
 /// A pin of a chip, as its symbol has it.
@@ -75,8 +80,47 @@ struct Term {
     is_fixed: bool,
     /// The light that it is for, instead of a pin.
     lamp: Option<char>,
-    /// From where on it is high, if that differs from the others.
-    up: Option<f64>,
+    /// From where on it is high and low again, if that differs from the others.
+    up: Option<Level>,
+}
+
+/// From where on an input is high and low again.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Level {
+    Volts(f64, f64),
+    /// As the name of the chip says.
+    ByName,
+}
+
+/// A voltage that a chip gives, or a current that it lets through, by a formula.
+#[derive(Debug)]
+struct GiveLine {
+    /// None is every amplifier of the chip that has a plus, a minus and an output.
+    pin: Option<Pin>,
+    formula: String,
+    stage: Stage,
+}
+
+/// What the ends of names say, and the letter that stands for the number in formulas.
+#[derive(Debug)]
+struct By {
+    letter: char,
+    ends: Vec<(String, f64)>,
+    /// Whether it is another chip if its name goes on in another way.
+    is_must: bool,
+}
+
+/// How an output is that gives a voltage.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Stage {
+    /// How near it gets to the upper and to the lower supply, in volts.
+    pub above: f64,
+    pub below: f64,
+    /// The most that it gives, in amperes.
+    pub most: f64,
+    pub ohms: f64,
+    /// The time after which it has followed by two thirds, in seconds.
+    pub late: f64,
 }
 
 /// The transistor in an optocoupler: its light, how much of that current it lets through, collector,
@@ -110,6 +154,8 @@ pub struct Figures {
     /// Whether outputs pull up, and whether they pull down.
     pub pulls: [bool; 2],
     pub delay: f64,
+    /// The delay before outputs are true, if that differs, as those of circuits for a reset.
+    pub wait: Option<f64>,
 }
 
 #[derive(Debug)]
@@ -137,6 +183,14 @@ pub struct Entry {
     makes: Vec<(Vec<String>, [f64; 3])>,
     lamps: Vec<(char, [Vec<String>; 2])>,
     photos: Vec<PhotoLine>,
+    gives: Vec<GiveLine>,
+    /// Currents from one pin to another.
+    flows: Vec<([Vec<String>; 2], String)>,
+    /// Pins with a small resistor in between whose current counts.
+    meters: Vec<(String, [Vec<String>; 2], f64)>,
+    /// What the ends of names say.
+    by: Vec<By>,
+    feel: Option<Feel>,
 }
 
 /// A supply and a ground, by the places of the pins. Without a pin, it is the ground of the board, or
@@ -157,12 +211,16 @@ pub enum Input {
         against: Option<usize>,
         span: Span,
         is_turned: bool,
-        up: Option<f64>,
+        up: Option<[f64; 2]>,
+        /// Whether that is in volts also where others are parts of the supply.
+        is_volts: bool,
     },
+    /// What it feels.
+    Feel { up: [f64; 2], is_turned: bool },
     /// The milliamperes of a light.
     Lamp {
         lamp: usize,
-        up: Option<f64>,
+        up: Option<[f64; 2]>,
         is_turned: bool,
     },
     /// Whether a rail has power.
@@ -196,10 +254,19 @@ pub struct Photo {
     pub base: Option<usize>,
 }
 
+/// An output that gives a voltage above the lower end of its span.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Give {
+    pub pin: usize,
+    pub span: Span,
+    pub stage: Stage,
+    pub formula: Vec<Bit>,
+}
+
 /// What a chip does, with the places of its pins.
 #[derive(Debug)]
 pub struct Fit {
-    pub lacks: &'static str,
+    pub lacks: String,
     /// The supply that it works from, its ground, and the least of it.
     pub on: Option<(Span, f64)>,
     pub pieces: Vec<Piece>,
@@ -210,6 +277,12 @@ pub struct Fit {
     /// Lights inside it, anode and cathode.
     pub lamps: Vec<[usize; 2]>,
     pub photos: Vec<Photo>,
+    pub gives: Vec<Give>,
+    /// Currents from one pin to another.
+    pub flows: Vec<([usize; 2], Vec<Bit>)>,
+    /// Small resistors whose current counts.
+    pub meters: Vec<([usize; 2], f64)>,
+    pub feel: Option<Feel>,
 }
 
 impl Fit {
@@ -226,7 +299,11 @@ impl Fit {
             Output::None => false,
         };
         let of_photo = |p: &Photo| p.collector == pin || p.emitter == pin || p.base == Some(pin);
+        let of_formula = |all: &[Bit]| all.iter().any(|b| matches!(b, Bit::Pin(p) | Bit::Amps(p) if *p == pin));
         self.makes.iter().any(|m| m.0 == pin)
+            || self.gives.iter().any(|g| g.pin == pin || of_span(&g.span) || of_formula(&g.formula))
+            || self.flows.iter().any(|(ends, f)| ends.contains(&pin) || of_formula(f))
+            || self.meters.iter().any(|(ends, _)| ends.contains(&pin))
             || self.lamps.iter().flatten().any(|p| *p == pin)
             || self.photos.iter().any(of_photo)
             || self.on.is_some_and(|(s, _)| of_span(&s))
@@ -237,7 +314,11 @@ impl Fit {
     }
 }
 
-static TABLE: LazyLock<Vec<Entry>> = LazyLock::new(|| read(include_str!("wired.txt")));
+static TABLE: LazyLock<Vec<Entry>> = LazyLock::new(|| {
+    let mut all = read(include_str!("wired.txt"));
+    all.extend(read(include_str!("gains.txt")));
+    all
+});
 
 fn names(text: &str) -> Vec<String> {
     text.split('|').map(str::to_owned).collect()
@@ -261,7 +342,15 @@ fn term(text: &str) -> Term {
         None => (text, None),
     };
     let (text, up) = match text.split_once('\'') {
-        Some((rest, up)) => (rest, Some(up.parse().expect("a number"))),
+        Some((rest, "K")) => (rest, Some(Level::ByName)),
+        Some((rest, both)) => {
+            let number = |text: &str| text.parse::<f64>().expect("a number");
+            let level = match both.split_once('~') {
+                Some((up, down)) => Level::Volts(number(up), number(down)),
+                None => Level::Volts(number(both), 0.8 * number(both)),
+            };
+            (rest, Some(level))
+        }
         None => (text, None),
     };
     // It may stand at each of its names.
@@ -294,7 +383,7 @@ fn spread(line: &str) -> Vec<String> {
     }
 }
 
-fn read(text: &str) -> Vec<Entry> {
+fn read(text: &'static str) -> Vec<Entry> {
     const PLAIN: Figures = Figures {
         up: 1.5,
         down: 1.2,
@@ -303,12 +392,14 @@ fn read(text: &str) -> Vec<Entry> {
         diodes: [0; 2],
         pulls: [true; 2],
         delay: 1e-8,
+        wait: None,
     };
+    const STAGE: Stage = Stage { above: 0.05, below: 0.02, most: 0.01, ohms: 10.0, late: 1e-6 };
     let mut all: Vec<Entry> = Vec::new();
-    let mut now = PLAIN;
+    let (mut now, mut stage) = (PLAIN, STAGE);
     for line in text.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
         fn wrong<T>(line: &str) -> T {
-            panic!("wired.txt: {line}")
+            panic!("wired.txt or gains.txt: {line}")
         }
         let (word, rest) = line.split_once(' ').unwrap_or_else(|| wrong(line));
         let words: Vec<&str> = rest.split(' ').collect();
@@ -316,7 +407,7 @@ fn read(text: &str) -> Vec<Entry> {
         if word == "=" {
             let names = words.iter().map(|w| (*w).to_owned()).collect();
             all.push(Entry { names, ..Entry::default() });
-            now = PLAIN;
+            (now, stage) = (PLAIN, STAGE);
             continue;
         }
         let own = all.last_mut().unwrap_or_else(|| wrong(line));
@@ -354,7 +445,45 @@ fn read(text: &str) -> Vec<Entry> {
                 now.diodes = [2, 3].map(|k| if words.len() > k { number(k) as u8 } else { 0 });
             }
             "pulls" => now.pulls = [words[0] != "down", words[0] != "up"],
-            "late" => now.delay = number(0),
+            "late" => {
+                now.delay = number(0);
+                now.wait = (words.len() > 1).then(|| number(1));
+                stage.late = number(0);
+            }
+            "stage" => {
+                (stage.above, stage.below) = (number(0), number(1));
+                (stage.most, stage.ohms) = (number(2) * 1e-3, number(3));
+            }
+            "by" | "must" => {
+                let words = &words[usize::from(word == "must")..];
+                // An odd number of words begins with the letter.
+                let (letter, words) = words.split_at(words.len() % 2);
+                let letter = letter.first().and_then(|l| l.chars().next()).unwrap_or('K');
+                let pairs = words.chunks(2).map(|p| Some((p[0].to_owned(), p[1].parse().ok()?)));
+                let ends = pairs.collect::<Option<_>>().unwrap_or_else(|| wrong(line));
+                own.by.push(By { letter, ends, is_must: word == "must" });
+            }
+            "feel" => {
+                let [least, most, value] = [2, 3, 4].map(number);
+                own.feel = Some(Feel { name: words[0], unit: words[1], least, most, value });
+            }
+            "meter" => {
+                own.meters.push((words[0].to_owned(), [names(words[1]), names(words[2])], number(3)));
+            }
+            "each" => own.gives.push(GiveLine { pin: None, formula: rest.to_owned(), stage }),
+            "gives" => {
+                for one in spread(rest) {
+                    let (own_pin, formula) = one.split_once(' ').unwrap_or_else(|| wrong(line));
+                    own.gives.push(GiveLine { pin: Some(pin(own_pin)), formula: formula.to_owned(), stage });
+                }
+            }
+            "flow" => {
+                for one in spread(rest) {
+                    let parts: Vec<&str> = one.splitn(3, ' ').collect();
+                    let [from, to, formula] = parts[..] else { wrong(line) };
+                    own.flows.push(([names(from), names(to)], formula.to_owned()));
+                }
+            }
             "tie" => {
                 for one in spread(rest) {
                     let ends: Vec<&str> = one.split(' ').collect();
@@ -406,6 +535,8 @@ fn read(text: &str) -> Vec<Entry> {
 struct Finder<'a> {
     legs: &'a [Leg],
     entry: &'static Entry,
+    /// What its name says, by the letters for it.
+    by: Vec<(char, f64)>,
 }
 
 impl Finder<'_> {
@@ -428,6 +559,11 @@ impl Finder<'_> {
                     }
                 };
                 return self.legs.iter().position(|l| l.number == Some(number));
+            }
+            // Another one of the same name.
+            if let Some((name, nth)) = name.split_once(';') {
+                let nth: usize = nth.parse().ok()?;
+                return (0..self.legs.len()).filter(|k| self.legs[*k].name == name).nth(nth - 1);
             }
             let whole = |l: &Leg| l.name == *name;
             let part = |l: &Leg| l.name.split('/').any(|p| p == name);
@@ -455,10 +591,83 @@ impl Finder<'_> {
         Some(Span { high: Some(self.find(&rail.high)?), low: self.find(&rail.low) })
     }
 
+    fn level(&self, own: Level) -> Option<[f64; 2]> {
+        Some(match own {
+            Level::Volts(up, down) => [up, down],
+            Level::ByName => {
+                let up = self.by.iter().find(|b| b.0 == 'K')?.1;
+                [up, 0.985 * up]
+            }
+        })
+    }
+
+    /// A formula with the places of its pins. `own` are the plus and the minus of an amplifier.
+    fn formula(&self, text: &str, own: Option<[usize; 2]>) -> Option<Vec<Bit>> {
+        let pin = |name: &str| match (own, name) {
+            (Some(p), "+") => Some(p[0]),
+            (Some(p), "-") => Some(p[1]),
+            _ => self.find(&names(name)),
+        };
+        let meter = |name: &str| self.meters().position(|m| m.0 == name);
+        let is_used = |k: usize| self.legs[k].is_used;
+        formula::read(text, &formula::Places { by: &self.by, is_used: &is_used, pin: &pin, meter: &meter })
+    }
+
+    /// Those meters that lead somewhere.
+    fn meters(&self) -> impl Iterator<Item = (&'static str, [usize; 2], f64)> {
+        self.entry.meters.iter().filter_map(|(name, ends, ohms)| {
+            let ends = [self.find(&ends[0])?, self.find(&ends[1])?];
+            ends.iter().all(|e| self.legs[*e].is_used).then_some((&**name, ends, *ohms))
+        })
+    }
+
+    fn gives(&self) -> Vec<Give> {
+        let mut all = Vec::new();
+        for line in &self.entry.gives {
+            let mut add = |pin: Option<usize>, own, rail: &Pin| {
+                let pin = pin?;
+                let (span, stage) = (self.span(rail, pin)?, line.stage);
+                all.push(Give { pin, span, stage, formula: self.formula(&line.formula, own)? });
+                Some(())
+            };
+            let plain = Pin { names: Vec::new(), rail: None };
+            match &line.pin {
+                Some(pin) => {
+                    add(self.find(&pin.names), None, pin);
+                }
+                None => {
+                    let pin = |(k, l): (usize, &Leg)| triangle::Pin {
+                        number: l.number.unwrap_or(k + 1).to_string(),
+                        name: l.name.clone(),
+                        kind: Some(if l.is_output { PinKind::Output } else { PinKind::Passive }),
+                        is_used: l.is_used,
+                    };
+                    let pins: Vec<_> = self.legs.iter().enumerate().map(pin).collect();
+                    for [plus, minus, output] in triangle::places(&pins, true).unwrap_or_default() {
+                        add(Some(output), Some([plus, minus]), &plain);
+                    }
+                }
+            }
+        }
+        // Those at which nobody looks needn't be there.
+        let is_seen = |g: &Give| {
+            let by = |b: &Bit| matches!(b, Bit::Pin(p) | Bit::Amps(p) if *p == g.pin);
+            self.legs[g.pin].is_used || all.iter().any(|o| o.formula.iter().any(by))
+        };
+        all.iter().filter(|g| is_seen(g)).cloned().collect()
+    }
+
     fn input(&self, t: &Term) -> Option<Input> {
+        let up = match t.up {
+            Some(level) => Some(self.level(level)?),
+            None => None,
+        };
+        if t.lamp == Some('T') {
+            return Some(Input::Feel { up: up?, is_turned: t.turn == Turn::Yes });
+        }
         if let Some(name) = t.lamp {
             let lamp = self.entry.lamps.iter().position(|l| l.0 == name)?;
-            return Some(Input::Lamp { lamp, up: t.up, is_turned: t.turn == Turn::Yes });
+            return Some(Input::Lamp { lamp, up, is_turned: t.turn == Turn::Yes });
         }
         let found = if t.is_fixed { None } else { self.find(&t.pin.names) };
         let Some(pin) = found.filter(|p| self.legs[*p].is_used || t.or.is_none()) else {
@@ -469,7 +678,7 @@ impl Finder<'_> {
             Some(other) => Some(self.find(&other.names)?),
             None => None,
         };
-        Some(Input::Pin { pin, against, span: self.span(&t.pin, pin)?, is_turned, up: t.up })
+        Some(Input::Pin { pin, against, span: self.span(&t.pin, pin)?, is_turned, up, is_volts: t.up == Some(Level::ByName) })
     }
 
     fn output(&self, t: &Term) -> Option<Output> {
@@ -509,8 +718,11 @@ impl Finder<'_> {
     }
 }
 
-/// How much of the start of a word fits a name, with `#` for a digit.
+/// Whether the start of a word fits a name, with `#` for a digit. No other digit follows a `$`.
 fn fits(word: &str, name: &str) -> bool {
+    if let Some(name) = name.strip_suffix('$') {
+        return fits(word, name) && !word.as_bytes().get(name.len()).is_some_and(u8::is_ascii_digit);
+    }
     word.len() >= name.len()
         && word.bytes().zip(name.bytes()).all(|(w, n)| n == w || n == b'#' && w.is_ascii_digit())
 }
@@ -529,6 +741,33 @@ fn entries(names: &str) -> Vec<&'static Entry> {
     Vec::new()
 }
 
+/// What the end of a name says, behind the start that tells the family: what comes first there, and
+/// of several such the longest.
+fn told(names: &str, entry: &Entry, by: &By) -> Option<f64> {
+    let is_edge = |c: char| c.is_whitespace() || matches!(c, '/' | '(' | ')' | ',');
+    let bare = |n: &str| n.trim_end_matches('$').len();
+    let long = |w: &str| entry.names.iter().filter(|n| fits(w, n)).map(|n| bare(n)).max();
+    // Words also begin behind a `_`, but go on there.
+    let words = names.split(is_edge).flat_map(|w| {
+        std::iter::once(w).chain(w.match_indices('_').map(|(i, _)| &w[i + 1..]))
+    });
+    let (word, long) = words.into_iter().find_map(|w| Some((w, long(w)?)))?;
+    let end = &word[long..];
+    let places = by.ends.iter().filter_map(|(name, value)| match &**name {
+        // The volts that it gives, as at the end of the name of a regulator.
+        "VOLTS" => Some((usize::MAX, 0, known::fixed_volts(names)?)),
+        // Two digits are tenths of a volt.
+        "##" => {
+            let is_two = |i: &usize| end.as_bytes()[*i..].iter().take(2).filter(|b| b.is_ascii_digit()).count() == 2;
+            let at = (0..end.len()).find(is_two)?;
+            Some((at, 2, value * end[at..at + 2].parse::<f64>().ok()?))
+        }
+        _ => Some((end.find(&**name)?, name.len(), *value)),
+    });
+    let places = places.filter(|p| p.0 == 0 || !by.is_must);
+    places.min_by_key(|p| (p.0, usize::MAX - p.1)).map(|p| p.2)
+}
+
 /// Whether a chip is one of these, by its names in capitals.
 pub fn is_known(names: &str) -> bool {
     !entries(names).is_empty()
@@ -540,7 +779,27 @@ pub fn find(names: &str, legs: &[Leg]) -> Option<Fit> {
         if entry.pins.is_some_and(|p| p != legs.len()) {
             return None;
         }
-        let finder = Finder { legs, entry };
+        let mut lacks = entry.lacks.clone();
+        let mut by = Vec::new();
+        for own in &entry.by {
+            if let Some(number) = told(names, entry, own) {
+                by.push((own.letter, number));
+                continue;
+            }
+            if own.is_must {
+                return None;
+            }
+            // The usual one is as good a guess as any, if that is said.
+            let usual = own.ends.iter().find(|b| b.0 != "VOLTS" && b.0 != "##")?.1;
+            by.push((own.letter, usual));
+            let is_level = |t: &Term| t.up == Some(Level::ByName);
+            let what = match entry.lines.iter().flat_map(|l| &l.inputs).any(is_level) {
+                true => format!("its name doesn't tell at how much it switches, {usual} V is a guess"),
+                false => format!("its name doesn't tell which kind it is, {usual} is a guess"),
+            };
+            lacks = if lacks.is_empty() { what } else { format!("{lacks}, {what}") };
+        }
+        let finder = Finder { legs, entry, by };
         let on = match &entry.on {
             Some((high, least)) => {
                 let high = Some(finder.find(high)?);
@@ -581,7 +840,12 @@ pub fn find(names: &str, legs: &[Leg]) -> Option<Fit> {
             Some(Photo { lamp, ratio: p.ratio, collector, emitter, base: finder.find(base) })
         };
         let mut photos: Vec<Photo> = entry.photos.iter().filter_map(photo).collect();
-        if pieces.is_empty() && photos.is_empty() {
+        let gives = finder.gives();
+        let flow = |(ends, text): &([Vec<String>; 2], String)| {
+            Some(([finder.find(&ends[0])?, finder.find(&ends[1])?], finder.formula(text, None)?))
+        };
+        let flows: Vec<_> = entry.flows.iter().filter_map(flow).collect();
+        if pieces.is_empty() && photos.is_empty() && gives.is_empty() && flows.is_empty() {
             return None;
         }
         // Lights for which there is nothing to do aren't there.
@@ -608,13 +872,17 @@ pub fn find(names: &str, legs: &[Leg]) -> Option<Fit> {
         let make =
             |(names, figures): &(Vec<String>, [f64; 3])| Some((finder.find(names)?, *figures));
         Some(Fit {
-            lacks: &entry.lacks,
+            lacks,
             on,
             pieces,
             ties: entry.ties.iter().filter_map(tie).collect(),
             makes: entry.makes.iter().filter_map(make).collect(),
             lamps,
             photos,
+            gives,
+            flows,
+            meters: finder.meters().map(|(_, ends, ohms)| (ends, ohms)).collect(),
+            feel: entry.feel,
         })
     })
 }
@@ -643,6 +911,7 @@ mod tests {
                 }
                 for term in &line.inputs {
                     let is_there = |l: char| entry.lamps.iter().any(|own| own.0 == l);
+                    let is_there = |l: char| l == 'T' && entry.feel.is_some() || is_there(l);
                     assert!(term.lamp.is_none_or(is_there), "{:?} {term:?}", entry.names);
                 }
             }

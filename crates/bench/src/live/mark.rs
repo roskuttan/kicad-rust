@@ -6,6 +6,7 @@ use super::{Doing, analog};
 use crate::Grade;
 use crate::known::{self, ChipKind, Way};
 use crate::stand::RESISTORS;
+use crate::triangle;
 use ecad_roles::Kind;
 
 /// How a part does its work on the running board, the best first.
@@ -41,7 +42,7 @@ pub(super) fn marks(plan: &Plan) -> Vec<Mark> {
         let is_out = stand.grade == Grade::Out;
         let has_current = plan.bench.elements.iter().any(|e| e.part == part);
         let is_network = RESISTORS.iter().any(|w| view.about(part).contains(w));
-        let chip = known::chip(&names).map(|k| k.kind);
+        let chip = view.known(part).map(|k| k.kind);
         let (like, says) = match kind {
             _ if plan.brains.iter().any(|b| b.part == part) => return None,
             _ if let Some(d) = plan.devices.iter().find(|d| d.part == part) => {
@@ -55,11 +56,12 @@ pub(super) fn marks(plan: &Plan) -> Vec<Mark> {
                 _ if let Some(fit) = plan.wired.get(&part) => {
                     let like = if fit.lacks.is_empty() { Likeness::Sheet } else { Likeness::Near };
                     let takes = if has_current && chip.is_none() { "its own current is guessed" } else { "" };
-                    let all = [fit.lacks, takes].into_iter().filter(|s| !s.is_empty());
+                    let all = [&*fit.lacks, takes].into_iter().filter(|s| !s.is_empty());
                     (like, all.collect::<Vec<_>>().join(", "))
                 }
                 _ => (Likeness::Sheet, String::new()),
             },
+            _ if has_current && known::shunt(&names).is_some() => (Likeness::Sheet, stand.says.clone()),
             _ if is_out && !kind.is_mechanical() => (Likeness::Not, stand.says.clone()),
             Kind::Regulator => match known::regulator(&names).map(|r| r.way) {
                 Some(Way::Linear | Way::Adjust) if stand.grade == Grade::Known => {
@@ -80,7 +82,10 @@ pub(super) fn marks(plan: &Plan) -> Vec<Mark> {
                 Some(ChipKind::Amplifiers(_)) => {
                     (Likeness::Near, "speed and limits are guessed".to_owned())
                 }
-                Some(ChipKind::Comparators(_)) => (Likeness::Near, "with a usual delay".to_owned()),
+                Some(ChipKind::Comparators(_)) => match triangle::delay(&names) {
+                    Some(_) => (Likeness::Sheet, String::new()),
+                    None => (Likeness::Near, "with a usual delay".to_owned()),
+                },
                 _ if kind == Kind::Connector && chip != Some(ChipKind::Program) => return None,
                 Some(ChipKind::Protector) => (Likeness::Near, stand.says.clone()),
                 Some(ChipKind::Program) => {

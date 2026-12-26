@@ -8,6 +8,7 @@ mod analog;
 mod brain;
 mod build;
 mod find;
+mod formula;
 mod hands;
 mod logic;
 mod mark;
@@ -28,12 +29,14 @@ pub(crate) use analog::amplifier;
 use crate::element::End;
 use crate::known::{self, ChipKind};
 use crate::time::{Made, Waits};
+use crate::triangle;
 use crate::{Bench, State, Story};
 use brain::Brain;
 use build::{Free, Handle, Lamp, Moves, Plan};
 use ecad_board::NetId;
 use ecad_mcu::Firmware;
 use ecad_roles::{NetKind, PadRef};
+use ecad_schematic::PinKind;
 use ecad_sim::{Method, Simulation};
 use ecad_spice::{Dialect, Netlist};
 use ports::{Input, Place, Scale, Sense};
@@ -231,6 +234,8 @@ pub struct Live {
     trace: Trace,
     /// How near to the real ones its parts are, without the processors.
     marks: Vec<Mark>,
+    /// What parts feel that aren't devices with a program of their own, and the resistor for it.
+    feels: Vec<(u32, Feel, usize)>,
 }
 
 impl Bench<'_> {
@@ -302,6 +307,9 @@ impl Live {
                 }
             }
         }
+        for feel in &mut plan.feels {
+            feel.2 = elements[feel.2];
+        }
         for lamp in &mut plan.lamps {
             lamp.element = elements[lamp.element];
         }
@@ -366,6 +374,7 @@ impl Live {
             host: Host::new(circuit, world),
             handles: plan.handles,
             lamps: plan.lamps,
+            feels: plan.feels,
             free: plan.pins,
             nets,
             watched: Vec::new(),
@@ -537,7 +546,8 @@ impl Live {
     /// What the sensors on the board feel, by the parts. All of it can be changed.
     pub fn feels(&self) -> Vec<(u32, Feel)> {
         let devices = self.host.world.devices.iter();
-        devices.flat_map(|d| d.act.feels().into_iter().map(|f| (d.part, f))).collect()
+        let own = devices.flat_map(|d| d.act.feels().into_iter().map(|f| (d.part, f)));
+        own.chain(self.feels.iter().map(|f| (f.0, f.1))).collect()
     }
 
     /// Changes what a sensor feels, by its place in [`Live::feels`].
@@ -553,6 +563,10 @@ impl Live {
                 }
                 None => left -= own.len(),
             }
+        }
+        if let Some((_, feel, element)) = self.feels.get_mut(left) {
+            feel.value = value.clamp(feel.least, feel.most);
+            self.host.circuit.set(*element, feel.value - feel.least + 1.0);
         }
     }
 
@@ -696,10 +710,16 @@ impl Live {
 
 /// How a chip of a library would do its work on a running board, by its names and the numbers and
 /// names of its pins. None if it would only take its current.
-pub fn work_of(names: &str, pins: &[(&str, &str)]) -> Option<&'static str> {
+pub fn work_of(names: &str, pins: &[(&str, &str, PinKind)]) -> Option<&'static str> {
     let names = names.to_uppercase();
     let legs = || -> Vec<wired::Leg> {
-        pins.iter().map(|(number, name)| wired::Leg::new(name, number, pins.len())).collect()
+        let leg = |(number, name, kind): &(&str, &str, PinKind)| {
+            let mut own = wired::Leg::new(name, number, pins.len());
+            own.is_input = *kind == PinKind::Input;
+            own.is_output = matches!(kind, PinKind::Output | PinKind::TriState);
+            own
+        };
+        pins.iter().map(leg).collect()
     };
     let known = known::chip(&names).map(|k| k.kind);
     Some(match known {
@@ -711,7 +731,17 @@ pub fn work_of(names: &str, pins: &[(&str, &str)]) -> Option<&'static str> {
         Some(ChipKind::Comparators(_)) => "comparator",
         Some(ChipKind::Protector) => "protector",
         _ if known::regulator(&names).is_some() => "regulator",
+        _ if known::shunt(&names).is_some() => "reference",
         _ if names.contains("555") => "timer",
-        _ => return None,
+        _ => {
+            let pin = |&(number, name, kind): &(&str, &str, PinKind)| triangle::Pin {
+                number: number.to_owned(),
+                name: name.trim_matches(['~', '{', '}']).to_uppercase(),
+                kind: Some(kind),
+                is_used: true,
+            };
+            let own = triangle::find(&names, &pins.iter().map(pin).collect::<Vec<_>>())?;
+            if own.is_comparator { "comparator" } else { "amplifier" }
+        }
     })
 }

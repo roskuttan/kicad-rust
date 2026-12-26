@@ -507,12 +507,12 @@ impl World {
     /// A chip acts on its inputs, a moment later.
     fn react(&mut self, i: usize) {
         let chip = &mut self.chips[i];
-        let at = self.time + chip.delay;
         let new = chip.react();
         for (k, drive) in new.into_iter().enumerate() {
             let Some(output) = self.chips[i].outputs[k] else { continue };
             self.forget(output);
             if self.outputs[output].now != drive {
+                let at = self.time + self.chips[i].delay_to(k, drive);
                 self.plan(at, output, drive);
             }
         }

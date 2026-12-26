@@ -3,6 +3,7 @@
 
 use ecad_bench::work_of;
 use ecad_library::{Libraries, Places, pack::built_in};
+use ecad_schematic::PinKind;
 use std::collections::BTreeMap;
 
 fn main() {
@@ -28,13 +29,14 @@ fn main() {
                             let own = doc.find(pin, head).and_then(|n| doc.arg(n, 0));
                             own.map(|a| doc.text(a).into_owned()).unwrap_or_default()
                         };
-                        pins.push((text("number"), text("name")));
+                        let kind = doc.arg(pin, 0).and_then(|a| PinKind::parse(&doc.text(a)));
+                        pins.push((text("number"), text("name"), kind.unwrap_or(PinKind::Unspecified)));
                     }
                 }
             }
-            pins.sort_unstable();
+            pins.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
             pins.dedup();
-            let pins: Vec<(&str, &str)> = pins.iter().map(|(a, b)| (&**a, &**b)).collect();
+            let pins: Vec<_> = pins.iter().map(|(a, b, k)| (&**a, &**b, *k)).collect();
             count += 1;
             match work_of(&part.name, &pins) {
                 Some(work) => {

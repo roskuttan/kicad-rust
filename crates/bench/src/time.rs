@@ -489,7 +489,7 @@ impl Bench<'_> {
                 Does::Linear { .. } | Does::Switching { .. } => {
                     self.regulator_over_time(i, e, &n, (rest, most), waits, moved, &mut out);
                 }
-                Does::Amplifier => {
+                Does::Amplifier | Does::Comparator { is_open: false } => {
                     let [_, _, output, high, low] = &n[..] else { continue };
                     let at = |k: usize| self.volts_of(rest, e.ends[k]);
                     // It stays where it is at rest.
@@ -503,7 +503,7 @@ impl Bench<'_> {
                          Bl{i} 0 {low} I=max(0,-i(V{i}))"
                     );
                 }
-                Does::Comparator => {
+                Does::Comparator { is_open: true } => {
                     let at = |k: usize| self.volts_of(rest, e.ends[k]);
                     if at(0) < at(1) {
                         let _ = writeln!(out, "R{i} {} {} 20", n[2], n[4]);

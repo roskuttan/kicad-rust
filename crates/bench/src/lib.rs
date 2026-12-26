@@ -40,6 +40,7 @@ mod report;
 mod stand;
 mod state;
 mod time;
+mod triangle;
 mod view;
 mod warm;
 
