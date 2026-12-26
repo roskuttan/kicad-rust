@@ -29,6 +29,7 @@ mod copper;
 mod drive;
 mod element;
 mod feed;
+mod figures;
 mod guard;
 mod heat;
 mod input;
@@ -197,7 +198,7 @@ impl<'a> Bench<'a> {
             }
             let found = feed::outputs(&view, &rails, part);
             if found.is_empty() && is_regulator {
-                match known::regulator(&view.names(part)).map(|k| k.way) {
+                match view.regulator(part).map(|k| k.way) {
                     Some(known::Way::Charger) => b.charger(part),
                     Some(known::Way::Lights) => {
                         b.say(part, Grade::Out, "sends a set current through lights")
@@ -271,6 +272,7 @@ impl<'a> Bench<'a> {
             self.parts[*part as usize].grade == Grade::Known
                 && matches!(view.part_kind(*part), Kind::Chip | Kind::Regulator)
                 && checked::checked(&view.names(*part)).is_none()
+                && view.facts(*part).is_none()
         };
         (0..self.parts.len() as u32).filter(is_one).collect()
     }

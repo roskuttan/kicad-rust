@@ -26,6 +26,9 @@ pub enum Likeness {
     Not,
 }
 
+/// The sheet of figures that somebody wrote into the part.
+const BY_HAND: &str = "the figures in its own field";
+
 /// How a part does its work.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Mark {
@@ -34,7 +37,7 @@ pub struct Mark {
     /// What is like the real one, and what isn't.
     pub says: String,
     /// The data sheet that its figures were compared with, if they were.
-    pub sheet: Option<&'static str>,
+    pub sheet: Option<String>,
 }
 
 /// The marks of all parts that do more than resist and keep, but for processors.
@@ -76,7 +79,7 @@ pub(super) fn marks(plan: &Plan) -> Vec<Mark> {
             },
             _ if has_current && known::shunt(&names).is_some() => (Likeness::Sheet, stand.says.clone()),
             _ if is_out && !kind.is_mechanical() => (Likeness::Not, stand.says.clone()),
-            Kind::Regulator => match known::regulator(&names).map(|r| r.way) {
+            Kind::Regulator => match view.regulator(part).map(|r| r.way) {
                 Some(Way::Linear | Way::Adjust) if stand.grade == Grade::Known => {
                     (Likeness::Sheet, stand.says.clone())
                 }
@@ -109,9 +112,18 @@ pub(super) fn marks(plan: &Plan) -> Vec<Mark> {
             Kind::Chip => (Likeness::Not, "nothing is known of it".to_owned()),
             _ => return None,
         };
+        let untold = if view.regulator(part).is_some() { view.untold(part) } else { Vec::new() };
+        let says = match (&untold[..], says.is_empty()) {
+            ([], _) => says,
+            (all, is_empty) => {
+                let start = if is_empty { String::new() } else { format!("{says}; ") };
+                format!("{start}its sheet doesn't say {}, so usual values stand in", all.join(", "))
+            }
+        };
         // Until somebody compares them, figures are only typical ones.
-        let sheet = checked(&names).map(|c| c.sheet);
-        let like = if like == Likeness::Sheet && sheet.is_none() { Likeness::Typical } else { like };
+        let told = view.facts(part).map(|f| f.sheet.clone().unwrap_or_else(|| BY_HAND.to_owned()));
+        let sheet = told.or_else(|| checked(&names).map(|c| c.sheet.to_owned()));
+        let like = if like == Likeness::Sheet && (sheet.is_none() || !untold.is_empty()) { Likeness::Typical } else { like };
         Some(Mark { part, like, says, sheet })
     };
     present.filter_map(of).collect()
