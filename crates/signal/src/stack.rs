@@ -233,6 +233,11 @@ impl Stack {
         out
     }
 
+    /// The permittivity of what fills the room between the copper of an inner layer.
+    pub(crate) fn beside(&self, i: usize) -> f64 {
+        self.beside_copper(i).permittivity
+    }
+
     /// What fills the room between tracks of an inner layer.
     fn beside_copper(&self, i: usize) -> Sheet {
         let before = i.checked_sub(1).map(|i| &self.between[i]);

@@ -7,6 +7,7 @@ mod drag;
 mod draw;
 mod drc;
 mod erc;
+mod eye;
 mod fab;
 mod files;
 mod fill;
@@ -181,6 +182,10 @@ ecad: tools for KiCad boards and schematics
                                 and which lines have to be equally long
       --set                     write it as net classes, tuning profiles and rules
       --all                     also signals that somebody chose a net class for
+  ecad eye BOARD [NET...]       what each receiver sees of the fast signals, whether that is enough,
+                                and what would make it better
+      --speed GBIT              other than the usual speed of each kind, in Gbit/s
+      --all                     each way, not only those that are too bad
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
       --write                   also change the board, or make it if there is none
       --delete-extra  --by-reference  --keep-footprints  --locked-too
@@ -292,6 +297,7 @@ fn main() -> ExitCode {
         ["layouts", schematic, options @ ..] => layouts::run(schematic, options),
         ["layers", path, options @ ..] => layers::run(path, options),
         ["signals", board, options @ ..] => signals::run(board, options),
+        ["eye", board, options @ ..] => eye::run(board, options),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),
         ["drc", board, options @ ..] => drc::run(board, options),
