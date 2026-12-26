@@ -192,8 +192,8 @@ fn load(live: &mut Live, names: &Names, file: &str, named: &[&str]) -> Result<()
         from(p.ok_or(none)?, Path::new(path), live)?;
     }
     if let ([], [p]) = (named, &all[..]) {
-        let folder = Path::new(file).parent().filter(|f| !f.as_os_str().is_empty());
-        for path in programs_near(folder.unwrap_or(Path::new("."))) {
+        let folder = Path::new(file).parent().unwrap_or(Path::new(""));
+        for path in programs_near(folder) {
             if from(p, &path, live).is_ok() {
                 break;
             }
