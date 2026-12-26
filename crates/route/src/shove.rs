@@ -1392,11 +1392,11 @@ impl Shove {
     ) -> Option<ItemId> {
         let filter = |id: ItemId, _: &Thing| {
             let item = world.item(id);
-            !item.is_locked()
+            (may_stay.asks_locked || !item.is_locked())
                 && !item.traits.is_virtual
                 && !may_stay.stuck.contains(&item.uid)
         };
-        let gap = may_stay.gap();
+        let gap = may_stay.gap(world);
         let search = Search { filter: Some(&filter), clearance: Some(&gap), ..Search::any(Kinds::ANY) };
         let kinds = [Kinds::VIA, Kinds::TRACK, Kinds::HOLE];
         let own = [Some(world.thing(solid)), Thing::hole_of(world.item(solid))];
@@ -1418,12 +1418,12 @@ impl Shove {
     ) -> Option<ItemId> {
         let filter = |id: ItemId, _: &Thing| {
             let item = world.item(id);
-            !item.is_locked()
+            (may_stay.asks_locked || !item.is_locked())
                 && !item.traits.is_virtual
                 && item.kind != Kinds::SOLID
                 && !may_stay.stuck.contains(&item.uid)
         };
-        let gap = may_stay.gap();
+        let gap = may_stay.gap(world);
         let search = Search { filter: Some(&filter), clearance: Some(&gap), ..Search::any(Kinds::ANY) };
         world.line_hit(self.current, line, &search).map(|h| h.item.whole())
     }
@@ -1570,13 +1570,15 @@ enum HeadShape {
 pub struct Allowed {
     /// Things that can't make way.
     pub stuck: HashSet<u64>,
-    /// Things that were too close to it right from the start. They only must not touch.
+    /// Things that were too close to it right from the start. They only must not come closer.
     pub close: HashSet<u64>,
+    /// Locked things count too, though they never make way.
+    pub asks_locked: bool,
 }
 
 impl Allowed {
-    fn gap(&self) -> impl Fn(&Thing, &Thing) -> Option<Nm> {
-        |a, b| [a, b].iter().any(|t| self.close.contains(&t.item.uid)).then_some(1)
+    fn gap<'a>(&'a self, world: &'a World) -> impl Fn(&Thing, &Thing) -> Option<Nm> + 'a {
+        |a, b| world.old_gap(a, b, |uid| self.close.contains(&uid))
     }
 }
 

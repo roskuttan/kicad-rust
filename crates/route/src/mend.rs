@@ -300,7 +300,7 @@ impl Mend {
             ..Line::default()
         };
         let Some((diameter, drill)) = self.via_size(world, demand.net) else { return false };
-        let gap = lenient(&demand.too_close);
+        let gap = lenient(world, &demand.too_close);
         let search = Search { clearance: Some(&gap), ..Search::default() };
         let mut hits: Vec<ItemId> = Vec::new();
         for (layer, chain) in &way.pieces {
@@ -314,6 +314,7 @@ impl Mend {
         for &p in &way.vias {
             hits.extend(world.hits(node, &(&via(p)).into(), &search).iter().map(|h| h.item));
         }
+        drop(gap);
         let mut hits: Vec<ItemId> = hits.into_iter().map(ItemId::whole).collect();
         hits.sort_unstable();
         hits.dedup();
@@ -341,6 +342,7 @@ impl Mend {
         let taken = self.lift(world, node, lines, &vias);
         let mut new: Vec<Line> = Vec::new();
         for (layer, chain) in way.pieces {
+            let gap = lenient(world, &demand.too_close);
             let mut line = line(layer, chain);
             let effort = Effort { merge: true, corners: self.corners, ..Effort::default() };
             let mut optimizer = Optimizer::new(world, node, effort);
@@ -490,8 +492,8 @@ impl Mend {
         ends: [bool; 2],
     ) -> bool {
         const PARTS: i32 = 32;
-        let gap = lenient(too_close);
         let is_free = |world: &World, side: Segment| {
+            let gap = lenient(world, too_close);
             let search = Search { clearance: Some(&gap), ..Search::any(Kinds::ANY) };
             world.hits(node, &(&line.track(side)).into(), &search).is_empty()
         };
@@ -631,10 +633,9 @@ impl Mend {
     }
 }
 
-/// What was too close from the start may stay so, but must not touch.
-fn lenient(too_close: &[u64]) -> impl Fn(&Thing, &Thing) -> Option<Nm> {
-    let is_known = |t: &Thing| too_close.contains(&t.item.uid);
-    move |a: &Thing, b: &Thing| (is_known(a) || is_known(b)).then_some(1)
+/// What was too close from the start may stay so, but not come closer.
+fn lenient<'a>(world: &'a World, too_close: &'a [u64]) -> impl Fn(&Thing, &Thing) -> Option<Nm> + 'a {
+    move |a: &Thing, b: &Thing| world.old_gap(a, b, |uid| too_close.contains(&uid))
 }
 
 /// What is closer to a line than the rules want, without what others have to make way for.
@@ -1074,7 +1075,7 @@ impl Look<'_, '_> {
             ..Line::default()
         };
         let is_fixed = |id: ItemId, _: &Thing| self.price(id) == CLOSED;
-        let gap = lenient(&demand.too_close);
+        let gap = lenient(self.world, &demand.too_close);
         let search = Search { filter: Some(&is_fixed), clearance: Some(&gap), ..Search::any(Kinds::ANY) };
         self.world.line_hit(self.node, &line, &search).is_none()
     }
@@ -1180,7 +1181,7 @@ impl Look<'_, '_> {
                 (all, layers)
             }
         };
-        let gap = lenient(&demand.too_close);
+        let gap = lenient(self.world, &demand.too_close);
         let search = Search { clearance: Some(&gap), ..Search::default() };
         let mut priced: HashSet<ItemId> = HashSet::new();
         for hit in world.hits(self.node, &(&all).into(), &search) {

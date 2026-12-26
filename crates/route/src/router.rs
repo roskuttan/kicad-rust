@@ -299,6 +299,7 @@ impl<'a> Router<'a> {
         if let Action::Carry(carry) = &self.action { carry.open() } else { 0 }
     }
 
+
     /// Follows the pointer. False if there is no way: a dragged thing then stays where it could
     /// go last. A single track always ends where it could get to.
     pub fn go_to(&mut self, to: Spot) -> bool {
@@ -543,13 +544,18 @@ impl<'a> Router<'a> {
             Action::Route(p) => p.is_ok(),
             Action::Drag(d) => d.is_ok(),
             Action::Tune(t) => t.is_enough(),
-            Action::Carry(c) => c.open() == 0,
+            Action::Carry(c) => c.open() == 0 && c.clashes().is_empty(),
         }
     }
 
-    /// Things that the head is too close to. Only if they are not avoided.
+    /// Things that the head is too close to. Only if they are not avoided. For moved parts: tracks
+    /// and vias that can't make way, because they are locked or part of a length pattern.
     pub fn clashes(&self) -> Vec<Place> {
         let mut found = std::collections::BTreeSet::new();
+        if let Action::Carry(c) = &self.action {
+            found.extend(c.clashes().iter().filter_map(|&id| self.world.item(id).parent));
+            return found.into_iter().map(|o| self.places[o as usize]).collect();
+        }
         for part in self.head_parts() {
             let hits = self.world.hits(self.node(), &(&part).into(), &Search::any(Kinds::ANY));
             found.extend(hits.iter().filter_map(|h| self.world.item(h.item).parent));

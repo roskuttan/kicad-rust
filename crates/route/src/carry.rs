@@ -132,6 +132,8 @@ pub struct Carry {
     moved: Vec<Moved>,
     /// How many of the strands have no way.
     open: usize,
+    /// Tracks and vias that could not make way.
+    clashes: Vec<ItemId>,
 }
 
 /// A via this near to a pad goes along with it, if nothing else needs it where it is.
@@ -478,6 +480,7 @@ impl Carry {
             last: None,
             moved: Vec::new(),
             open: 0,
+            clashes: Vec::new(),
             settings,
         }
     }
@@ -487,6 +490,7 @@ impl Carry {
         let until = Instant::now() + patience;
         world.kill_children(self.base);
         (self.last, self.open) = (None, 0);
+        self.clashes.clear();
         self.moved.clear();
         if pose.is_start() {
             return;
@@ -568,6 +572,7 @@ impl Carry {
                 self.clear_all(world, &shove, &mut mend, newcomer);
             }
         }
+        self.audit(world, shove.current(), &mend, "strands");
         self.open = self.join_lost(world, &mut shove, &mut mend, &unlaid);
         self.audit(world, shove.current(), &mend, "join");
         if pushes {
@@ -581,12 +586,22 @@ impl Carry {
                 world.item_mut(id).marker &= !LOCKED;
             }
         }
+        self.clashes = self.find_clashes(world, &shove, &new);
+        if std::env::var_os("MEND").is_some() { for &id in &self.clashes { println!("        CLASH {:?} {:?} {:?}", world.item(id).kind, world.item(id).net, world.item(id).pos); } }
         self.last = Some(node);
         self.joints = mend.joints;
     }
 
     fn audit(&self, world: &World, node: NodeId, mend: &Mend, what: &str) {
         if std::env::var_os("MEND").is_some() {
+            for id in world.changes(node).1 {
+                let item = world.item(id);
+                if id.is_hole() || item.traits.is_virtual { continue }
+                for h in world.hits(node, &world.thing(id), &Search::any(Kinds::ANY)) {
+                    let o = world.item(h.item.whole());
+                    println!("        TOUCH {what} {:?} {:?} {:?} w {:?} / {:?} {:?} {:?} {:?}", item.kind, item.net, item.pos, item.is_track().then(|| item.ends()), o.kind, o.net, o.pos, o.is_track().then(|| o.ends()));
+                }
+            }
             for (net, groups) in &self.groups {
                 for g in groups.iter().filter(|g| g.len() > 1) {
                     let all = world.in_net(node, *net, Kinds::SOLID);
@@ -763,14 +778,31 @@ impl Carry {
     /// better than one that joins what must not be joined.
     fn clear_all(&self, world: &mut World, shove: &Shove, mend: &mut Mend, new: &Newcomer) {
         const MOST: usize = 200;
-        let allowed = self.allowed(world, new);
+        let mut allowed = self.allowed(world, new);
         for _ in 0..MOST {
             let Some(id) = shove.in_way(world, new, &allowed) else { return };
             if std::env::var_os("MEND").is_some() { println!("        STILL IN WAY {:?} {:?}", world.item(id).net, world.item(id).ends()); }
+            let uid = world.item(id).uid;
             if !mend.take_off(world, shove.current(), id) {
-                return;
+                allowed.stuck.insert(uid);
             }
         }
+    }
+
+    /// What is still too close to something that moved. Only locked things and those of length
+    /// patterns can be left, or when others may not be pushed.
+    fn find_clashes(&self, world: &World, shove: &Shove, all: &[Newcomer]) -> Vec<ItemId> {
+        let mut out = Vec::new();
+        for new in all {
+            let mut allowed = Allowed { asks_locked: true, ..self.allowed(world, new) };
+            while let Some(id) = shove.in_way(world, new, &allowed) {
+                allowed.stuck.insert(world.item(id).uid);
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+        }
+        out
     }
 
     fn allowed(&self, world: &World, new: &Newcomer) -> Allowed {
@@ -780,7 +812,7 @@ impl Carry {
         };
         let own: HashSet<u64> = own.into_iter().map(|id| world.item(id).uid).collect();
         let close = self.were_close.iter().filter(|(a, _)| own.contains(a)).map(|(_, b)| *b);
-        Allowed { stuck: HashSet::new(), close: close.collect() }
+        Allowed { close: close.collect(), ..Allowed::default() }
     }
 
     /// Joins a track to its pad again. False if there is no way. With `settings` it may push others
@@ -877,9 +909,9 @@ impl Carry {
         let is_known = |id: ItemId| strand.too_close.contains(&world.item(id).uid);
         let others = |id: ItemId, t: &Thing| counts(id, t) && !is_known(id);
         let those = |id: ItemId, t: &Thing| counts(id, t) && is_known(id);
-        let none = |_: &Thing, _: &Thing| Some(1);
+        let old = |a: &Thing, b: &Thing| world.old_gap(a, b, |_| true);
         let search = Search { filter: Some(&others), ..Search::any(Kinds::ANY) };
-        let touching = Search { filter: Some(&those), clearance: Some(&none), ..search };
+        let touching = Search { filter: Some(&those), clearance: Some(&old), ..search };
         world.line_hit(node, line, &search).is_some()
             || (!strand.too_close.is_empty() && world.line_hit(node, line, &touching).is_some())
     }
@@ -900,6 +932,11 @@ impl Carry {
     /// How many tracks have no way to where their pad is now.
     pub fn open(&self) -> usize {
         self.open
+    }
+
+    /// The tracks and vias that are in the way of what moved and could not make way.
+    pub fn clashes(&self) -> &[ItemId] {
+        &self.clashes
     }
 }
 

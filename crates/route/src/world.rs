@@ -217,6 +217,14 @@ const TEMPORARY: u8 = 2;
 
 type HullKey = (ItemId, Nm, Nm, i16);
 
+/// What was nearer than the rules want before any branch changed the board.
+#[derive(Default)]
+struct Start {
+    ids: FastMap<u64, ItemId>,
+    /// By the number of a thing and by nets that are near it.
+    gaps: FastMap<(u64, Net), Option<Nm>>,
+}
+
 pub struct World<'a> {
     slots: Vec<Option<Slot>>,
     free: Vec<u32>,
@@ -237,6 +245,7 @@ pub struct World<'a> {
     /// Outlines follow the box around an item, for tracks that only turn by 90 degrees.
     pub square_hulls: bool,
     hulls: RefCell<FastMap<HullKey, Arc<Chain>>>,
+    start: RefCell<Start>,
     pub neighbours: RefCell<Neighbours>,
 }
 
@@ -256,6 +265,7 @@ impl<'a> World<'a> {
             edge_gaps: Vec::new(),
             square_hulls: false,
             hulls: RefCell::default(),
+            start: RefCell::default(),
             neighbours: RefCell::default(),
         }
     }
@@ -735,6 +745,7 @@ impl<'a> World<'a> {
             }
         }
         self.hulls.get_mut().clear();
+        *self.start.get_mut() = Start::default();
         self.tidy();
     }
 
@@ -1130,6 +1141,54 @@ impl<'a> World<'a> {
             });
         }
         found
+    }
+
+    /// How near something was to a net on the board, before any branch changed it. None if it was
+    /// as far away as the rules want. What touched may still come as near as it can without that.
+    pub fn gap_at_start(&self, uid: u64, net: Net) -> Option<Nm> {
+        if let Some(gap) = self.start.borrow().gaps.get(&(uid, net)) {
+            return *gap;
+        }
+        if self.start.borrow().ids.is_empty() {
+            let ids = self.placed().filter(|id| !id.is_hole());
+            let ids = ids.map(|id| (self.item(id).uid, id)).collect();
+            self.start.borrow_mut().ids = ids;
+        }
+        let id = self.start.borrow().ids.get(&uid).copied();
+        let gap = id.and_then(|id| {
+            let own = [Some(self.thing(id)), Thing::hole_of(self.item(id))];
+            let is_of_net = |_: ItemId, t: &Thing| t.item.net == net;
+            let near = |gap: &dyn Fn(&Thing, &Thing) -> Option<Nm>| {
+                let search = Search {
+                    filter: Some(&is_of_net),
+                    clearance: Some(gap),
+                    ..Search::any(Kinds::ANY)
+                };
+                let hits = own.iter().flatten().flat_map(|t| self.hits(ROOT, t, &search));
+                hits.map(|h| h.clearance).max()
+            };
+            let mut far = near(&|_, _| None)?;
+            let mut good = 1;
+            while far - good > 1 {
+                let middle = (good + far) / 2;
+                if near(&|_, _| Some(middle)).is_some() { far = middle } else { good = middle }
+            }
+            Some(good)
+        });
+        self.start.borrow_mut().gaps.insert((uid, net), gap);
+        gap
+    }
+
+    /// How far two things may be from each other instead of what the rules want, because one of
+    /// them was as near as that to the net of the other one from the start.
+    pub fn old_gap(&self, a: &Thing, b: &Thing, is_known: impl Fn(u64) -> bool) -> Option<Nm> {
+        let gap = |a: &Thing, b: &Thing| {
+            is_known(a.item.uid).then(|| self.gap_at_start(a.item.uid, b.item.net)).flatten()
+        };
+        match (gap(a, b), gap(b, a)) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     /// How far a track of another net has to stay away from something. None if it may touch.

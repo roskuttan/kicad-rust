@@ -144,14 +144,14 @@ fn parts_take_their_tracks_along() {
     let mode = if is_set("ROUTE_AROUND") { Mode::WalkAround } else { Mode::Shove };
     let patience = Duration::from_millis(number("ROUTE_PATIENCE", 500) as u64);
     let mut times: Vec<Duration> = Vec::new();
-    let mut all = [0usize; 7];
+    let mut all = [0usize; 8];
     for file in files.lines().filter(|l| !l.is_empty()) {
         let board = Board::open(std::path::Path::new(file)).unwrap();
         let rules = Rules::load(&board, &Places::new(&board));
         let places = Places::with_rules(&board, &rules);
         let before = faults(&board);
         let mut dice = Dice(0x2545_f491_4f6c_dd1d);
-        let mut sums = [0usize; 7];
+        let mut sums = [0usize; 8];
         let settings = Settings { mode, ..Settings::default() };
         let mut router = Router::new(rules.on(&board, &places), settings);
         for _ in 0..moves * 10 {
@@ -179,6 +179,7 @@ fn parts_take_their_tracks_along() {
             let time = clock.elapsed();
             times.push(time);
             let open = router.open_ends();
+            let clashes = router.clashes().len();
             let changes = router.changes();
             router.cancel();
             let pushed = changes.moved.iter().filter(|(_, c)| {
@@ -214,12 +215,13 @@ fn parts_take_their_tracks_along() {
                 sums[2 + k] += usize::from(worse[k]);
             }
             sums[1] += usize::from(!worse[0] && !worse[1]);
-            sums[5] += usize::from(open > 0);
+            sums[5] += usize::from(open + clashes > 0);
+            sums[7] += usize::from(open + clashes == 0 && (worse[0] || worse[1]));
             sums[6] += usize::from(pushed > 0);
             if is_set("ROUTE_TALK") && worse.iter().any(|w| *w) {
                 let (x, y) = (f64::from(by.x) / MM, f64::from(by.y) / MM);
                 println!(
-                    "  {}: {} ({} pads, {joined} with tracks) by {x},{y}: {open} open, {pushed} \
+                    "  {}: {} ({} pads, {joined} with tracks) by {x},{y}: {open} open, {clashes} clash, {pushed} \
                      pushed, {time:.1?}",
                     sums[0],
                     f.reference(),
@@ -249,10 +251,10 @@ fn parts_take_their_tracks_along() {
     }
 }
 
-fn told(sums: &[usize; 7]) -> String {
-    let [all, good, close, open, loose, given_up, pushed] = sums;
+fn told(sums: &[usize; 8]) -> String {
+    let [all, good, close, open, loose, given_up, pushed, silent] = sums;
     format!(
         "{good} of {all} moves are fine; new: {close} too close, {open} open, {loose} loose; \
-         {given_up} with tracks given up, {pushed} pushed others"
+         {given_up} with tracks given up, {pushed} pushed others, {silent} wrong and not told"
     )
 }
