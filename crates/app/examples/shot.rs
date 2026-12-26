@@ -4,7 +4,8 @@
 //! `at X Y`, `press`, `release`, `click`, `middle`, `wheel N`, `key NAME`, `type TEXT`, `new FOLDER/NAME`, `drop FILE`,
 //! `ctrl`, `shift`, `alt`, `up`, `wait SECONDS`, `sleep SECONDS` for work in the background, `models` until all 3D models
 //! are read, `router` until the router is done, `whole` until the whole board is made, `power` until the simulation is, `live` until the board runs, `save FILE`, `time`, and `took` for the step before
-//! it. Places are in points.
+//! it. `strip X Y WIDTH HEIGHT N SECONDS` takes N pictures of a place while something moves, and `sheet FILE` saves
+//! all strips below each other. Places are in points.
 
 use ecad_app::app::{App, Request};
 use ecad_app::gpu::Stage;
@@ -22,6 +23,8 @@ struct Run {
     now: f64,
     /// Milliseconds that the last event took.
     took: f64,
+    /// Strips of pictures: rows of pixels, all equally long.
+    strips: Vec<Vec<u8>>,
 }
 
 fn main() -> Outcome<()> {
@@ -58,7 +61,7 @@ fn main() -> Outcome<()> {
     if let Some(file) = std::env::var_os("ECAD_SCRIPTS") {
         app.scripts.load(file.into());
     }
-    let mut run = Run { app, stage, texture, size, now: 0.0, took: 0.0 };
+    let mut run = Run { app, stage, texture, size, now: 0.0, took: 0.0, strips: Vec::new() };
     if board != "-" {
         let from = Instant::now();
         run.app.open(board.into());
@@ -141,6 +144,21 @@ fn main() -> Outcome<()> {
             }
             "wait" => run.settle(next()?.parse()?),
             "save" => run.save(next()?)?,
+            "strip" => {
+                let mut place = [0.0; 4];
+                for v in &mut place {
+                    *v = next()?.parse::<f64>()? * scale;
+                }
+                run.strip(place.map(|v| v as usize), next()?.parse()?, next()?.parse()?)?;
+            }
+            "sheet" => {
+                let rows = std::mem::take(&mut run.strips);
+                let w = rows.first().map_or(0, |r| r.len() / 4);
+                if rows.iter().any(|r| r.len() != w * 4) {
+                    return Err("the strips are not equally long".into());
+                }
+                write(next()?, [w as u32, rows.len() as u32], &rows.concat())?;
+            }
             "time" => run.time(),
             "took" => run.took(),
             other => return Err(format!("unknown step '{other}'").into()),
@@ -265,6 +283,29 @@ impl Run {
             self.now += 1.0 / 60.0;
             self.app.update([], self.now);
         }
+        write(path, self.size, &self.pixels()?)
+    }
+
+    /// Pictures of a place beside each other, evenly over some seconds from now.
+    fn strip(&mut self, [x, y, w, h]: [usize; 4], n: usize, seconds: f64) -> Outcome<()> {
+        let mut rows = vec![Vec::new(); h];
+        for i in 0..n {
+            if i > 0 {
+                self.settle(seconds / (n - 1) as f64);
+            }
+            self.draw();
+            let pixels = self.pixels()?;
+            for (j, row) in rows.iter_mut().enumerate() {
+                let from = ((y + j) * self.size[0] as usize + x) * 4;
+                row.extend_from_slice(&pixels[from..from + w * 4]);
+            }
+        }
+        self.strips.extend(rows);
+        Ok(())
+    }
+
+    /// What was drawn last.
+    fn pixels(&mut self) -> Outcome<Vec<u8>> {
         let [w, h] = self.size;
         let row = (w * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = self.stage.device().create_buffer(&wgpu::BufferDescriptor {
@@ -292,11 +333,15 @@ impl Run {
         for line in data.chunks_exact(row as usize) {
             pixels.extend_from_slice(&line[..w as usize * 4]);
         }
-        let file = std::io::BufWriter::new(std::fs::File::create(path)?);
-        let mut png = png::Encoder::new(file, w, h);
-        png.set_color(png::ColorType::Rgba);
-        png.set_depth(png::BitDepth::Eight);
-        png.write_header()?.write_image_data(&pixels)?;
-        Ok(())
+        Ok(pixels)
     }
+}
+
+fn write(path: &str, [w, h]: [u32; 2], pixels: &[u8]) -> Outcome<()> {
+    let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+    let mut png = png::Encoder::new(file, w, h);
+    png.set_color(png::ColorType::Rgba);
+    png.set_depth(png::BitDepth::Eight);
+    png.write_header()?.write_image_data(pixels)?;
+    Ok(())
 }

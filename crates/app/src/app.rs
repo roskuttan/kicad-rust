@@ -14,6 +14,7 @@ use crate::compare::{Along, Compared};
 use crate::document::{Document, Goal, Preset, Target, is_zone};
 use crate::drawing::{Drawing, Habits, Tool};
 use crate::facts::Unit;
+use crate::film::Watched;
 use crate::gpu::{Frame, Grid, Part, Sample, Stage};
 use crate::guide::Guide;
 use crate::input::{Button, Cursor, Event, Key, Mods};
@@ -57,6 +58,7 @@ use ecad_render::{Paint, View};
 use ecad_scene::Surface;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Weak};
 
@@ -493,6 +495,9 @@ pub struct App {
     pub(crate) tip: Option<(Area, Command)>,
     /// The same in the frame before.
     pub(crate) tipped: Option<(Area, Command)>,
+    pub(crate) watched: Watched,
+    /// The system was told that things should not move.
+    pub wants_calm: Arc<AtomicBool>,
     pub(crate) asked: Option<Asked>,
     /// What the reasons of the last answer were worked out from.
     pub(crate) explained: crate::why::Before,
@@ -593,6 +598,8 @@ impl App {
             palette_pointer: None,
             tip: None,
             tipped: None,
+            watched: Watched::default(),
+            wants_calm: Arc::default(),
             asked: None,
             explained: Default::default(),
             space: false,
@@ -2013,6 +2020,7 @@ impl App {
         let own = own.chain(self.time_to_keep_scripts()).chain(self.time_to_count());
         let own = own.chain(self.time_to_keep_work()).chain(self.time_to_lay());
         let own = own.chain(self.time_to_make()).chain(self.time_to_compare());
+        let own = own.chain(self.time_to_film());
         notice.into_iter().chain(own).chain(self.time_to_follow()).reduce(f64::min)
     }
 }
