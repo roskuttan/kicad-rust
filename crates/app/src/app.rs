@@ -2,6 +2,7 @@
 
 use crate::add_parts::{self, Adding};
 use crate::advice::Advice;
+use crate::analyzer::Analyzer;
 use crate::around::Around;
 use crate::arrival::{self, Arrival};
 use crate::asked::Asked;
@@ -34,7 +35,6 @@ use crate::origin::{Heard, Stroke};
 use crate::pages::is_fill;
 use crate::panels::Palette;
 use crate::parts::{Chooser, Shelves};
-use crate::analyzer::Analyzer;
 use crate::power::Power;
 use crate::prefs::{Card, Prefs};
 use crate::print::{Printing, Wishes};

@@ -84,7 +84,8 @@ pub(crate) fn smith(
             s.trace.hertz.iter().zip(&s.trace.back).map(|(&f, &v)| (f, at(v))).collect();
         let is_in = |f: f64| band.is_none_or(|[a, b]| (a..=b).contains(&f));
         // Far from the band the trace only runs around the chart.
-        let near = |f: f64| band.is_none_or(|[a, b]| f > a - 4.0 * (b - a) && f < b + 4.0 * (b - a));
+        let near =
+            |f: f64| band.is_none_or(|[a, b]| f > a - 4.0 * (b - a) && f < b + 4.0 * (b - a));
         if s.is_dots {
             for (_, [x, y]) in all.iter().filter(|p| near(p.0)) {
                 ui.fill(Area::new(x - 1.5, y - 1.5, 3.0, 3.0), 1.5, s.color);
@@ -109,7 +110,10 @@ mod tests {
 
     #[test]
     fn reads_between_two_frequencies() {
-        let trace = Trace { hertz: vec![1.0, 3.0], back: vec![Complex::new(0.0, 0.0), Complex::new(1.0, -1.0)] };
+        let trace = Trace {
+            hertz: vec![1.0, 3.0],
+            back: vec![Complex::new(0.0, 0.0), Complex::new(1.0, -1.0)],
+        };
         let v = trace.at(2.0).unwrap();
         assert_eq!((v.re, v.im), (0.5, -0.5));
         assert!(trace.at(4.0).is_none() && trace.at(0.5).is_none());

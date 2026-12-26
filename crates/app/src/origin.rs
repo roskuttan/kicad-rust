@@ -273,7 +273,17 @@ const WORDS: &[(Command, &[Origin], &[&str])] = &[
     (
         Command::Analyzer,
         &[],
-        &["VNA", "Smith chart", "S-parameters", "S11", "S21", "Antenna", "Matching", "RF", "Impedance"],
+        &[
+            "VNA",
+            "Smith chart",
+            "S-parameters",
+            "S11",
+            "S21",
+            "Antenna",
+            "Matching",
+            "RF",
+            "Impedance",
+        ],
     ),
     (Command::Around, &[], &["Decoupling", "Pull-up", "Connect chips", "Missing parts"]),
     (

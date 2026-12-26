@@ -14,9 +14,9 @@ use ecad_antenna::{Band, Found, Model, Options, find};
 use ecad_board::{Board, NetId};
 use ecad_channel::SURFACE;
 use ecad_geom::Pt;
+use ecad_render::look;
 use ecad_roles::PadRef;
 use ecad_rules::Rules;
-use ecad_render::look;
 use ecad_scene::{Ink, Source, Surface};
 use ecad_shape::Places;
 use ecad_vna::{Advice, Load, OFF, Part, Radio, as_measured, radio, way};
@@ -213,12 +213,16 @@ impl Known {
             return Some(Place::Way(a, Some(b)));
         }
         let [one] = doc.selection[..] else { return None };
-        let (net, part) = (doc.net_of(one), match (one, pads.first()) {
-            (Target::Part(p), _) => Some(p),
-            (_, Some(p)) => Some(p.part),
-            _ => None,
-        });
-        let is_its = |a: &&Antenna| part.is_some() && a.part == part || net != NetId::NONE && a.net == net;
+        let (net, part) = (
+            doc.net_of(one),
+            match (one, pads.first()) {
+                (Target::Part(p), _) => Some(p),
+                (_, Some(p)) => Some(p.part),
+                _ => None,
+            },
+        );
+        let is_its =
+            |a: &&Antenna| part.is_some() && a.part == part || net != NetId::NONE && a.net == net;
         let own = self.antennas.iter().find(is_its).map(|a| Place::Antenna(a.name.clone()));
         own.or_else(|| Some(Place::Way(*pads.first()?, None)))
     }
@@ -261,13 +265,16 @@ impl Known {
         let range = format!("{:.0} to {:.1} MHz", band[0] / 1e6, band[1] / 1e6);
         said.push(match known {
             Some(_) => format!("For {range}."),
-            None => format!("For {range}, which is a guess: no name says what it is for. Pick another above."),
+            None => format!(
+                "For {range}, which is a guess: no name says what it is for. Pick another above."
+            ),
         });
         let (load, seen, sure) = match &a.found {
             Found::Copper(copper) => {
                 let middle = (band[0] * band[1]).sqrt();
                 let (from, to) = (0.6 * middle, 1.5 * middle);
-                let options = Options { from, to, step: None, case: [None, None], surface: SURFACE };
+                let options =
+                    Options { from, to, step: None, case: [None, None], surface: SURFACE };
                 let model = Model::new(&self.advisor, &self.board, copper, options)?;
                 said.extend(model.remarks.iter().map(|r| format!("{r}.")));
                 let seen = model.solve(&mut |_| !stop.load(Ordering::Relaxed));
@@ -277,7 +284,8 @@ impl Known {
                 said.push(format!("Its best match is at {:.3} GHz, with {back:.1} dB.", at / 1e9));
                 let far = at / middle - 1.0;
                 if far.abs() > 0.02 {
-                    let (is, make) = if far < 0.0 { ("long", "shorter") } else { ("short", "longer") };
+                    let (is, make) =
+                        if far < 0.0 { ("long", "shorter") } else { ("short", "longer") };
                     let by = 100.0 * far.abs();
                     said.push(format!(
                         "It is too {is} for this band. Make it about {by:.0} % {make}, or match it with parts."
@@ -291,7 +299,8 @@ impl Known {
                 (Load::copper(copper), as_measured(&seen), sure)
             }
             Found::Part { net, part } | Found::Plug { net, part } => {
-                let load = Load::part(&self.board, *net, *part).ok_or("it has no pad on this net")?;
+                let load =
+                    Load::part(&self.board, *net, *part).ok_or("it has no pad on this net")?;
                 let (seen, sure) = match maker {
                     Some(m) => (m.clone(), vec!["The antenna is as its maker's file says, so with the ground of the maker's own test board.".to_owned()]),
                     None => {
@@ -307,7 +316,8 @@ impl Known {
         if stop.load(Ordering::Relaxed) {
             return Err("it was stopped".to_owned());
         }
-        let on = radio(&self.advisor, &self.board, &load, &seen, band).map_err(|e| e.to_string())?;
+        let on =
+            radio(&self.advisor, &self.board, &load, &seen, band).map_err(|e| e.to_string())?;
         let with = |parts: &[Part]| Trace {
             hertz: on.fit.hertz.clone(),
             back: (0..on.fit.hertz.len()).map(|i| on.fit.at(i, &on.spots, parts).1).collect(),
@@ -357,7 +367,8 @@ impl Known {
         let hertz: Vec<f64> =
             (0..COUNT).map(|i| low + (high - low) * i as f64 / (COUNT - 1) as f64).collect();
         let seen = way(&self.advisor, &self.board, from, to, &hertz).map_err(|e| e.to_string())?;
-        let of = |i: usize| -> Vec<Complex> { seen.seen.values.iter().map(|s| s.at(i, 0)).collect() };
+        let of =
+            |i: usize| -> Vec<Complex> { seen.seen.values.iter().map(|s| s.at(i, 0)).collect() };
         let back = of(0);
         let through = to.map(|_| of(1).iter().map(|&v| decibels(v)).collect::<Vec<_>>());
         let head = match &through {
@@ -382,7 +393,9 @@ impl Known {
         let mut sure = Vec::new();
         if seen.unknown > 0.0 {
             let mm = seen.unknown;
-            sure.push(format!("{mm:.1} mm of it have no plane, so that piece is only about right."));
+            sure.push(format!(
+                "{mm:.1} mm of it have no plane, so that piece is only about right."
+            ));
         }
         let now = Trace { hertz, back };
         let (fixes, after) = Default::default();
@@ -536,7 +549,8 @@ impl App {
         });
         let (compute, wake) = (self.compute.clone(), self.wake.clone());
         std::thread::spawn(move || {
-            let answer = compute.pool.install(|| known.measure(&place, maker.as_ref(), band, &stop));
+            let answer =
+                compute.pool.install(|| known.measure(&place, maker.as_ref(), band, &stop));
             if send.send(answer).is_ok() {
                 wake();
             }
@@ -547,9 +561,8 @@ impl App {
     pub fn open_measured(&mut self, path: &Path) {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let read = std::fs::read_to_string(path).map_err(|e| e.to_string());
-        let read = read.and_then(|t| {
-            Touchstone::read(&t, ports_by_name(&name)).map_err(|e| e.to_string())
-        });
+        let read = read
+            .and_then(|t| Touchstone::read(&t, ports_by_name(&name)).map_err(|e| e.to_string()));
         let values = match read {
             Ok(v) => v,
             Err(e) => return self.tell(format!("{name} cannot be read: {e}"), true),
@@ -699,7 +712,8 @@ fn curve(
     let trace = line(first);
     let along = [trace.first()?[0], trace.last()?[0]];
     let all = shown.iter().flat_map(|s| line(s)).filter(|p| (along[0]..=along[1]).contains(&p[0]));
-    let lowest = all.map(|p| p[1]).fold(0.0, f64::min).clamp(-40.0, if is_back { -15.0 } else { -6.0 });
+    let lowest =
+        all.map(|p| p[1]).fold(0.0, f64::min).clamp(-40.0, if is_back { -15.0 } else { -6.0 });
     let step = plot::step(-lowest, 4.5);
     let count = (-lowest / step).floor() as i32;
     let levels = (0..=count).map(|i| {

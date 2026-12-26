@@ -250,7 +250,10 @@ impl Open {
                 Request::ChooseMeasured(folder) => {
                     let dialog = rfd::AsyncFileDialog::new()
                         .set_title("A file of a network analyzer")
-                        .add_filter("Touchstone", &["s1p", "s2p", "s4p", "ts", "S1P", "S2P", "S4P"]);
+                        .add_filter(
+                            "Touchstone",
+                            &["s1p", "s2p", "s4p", "ts", "S1P", "S2P", "S4P"],
+                        );
                     let dialog = match folder {
                         Some(folder) => dialog.set_directory(folder),
                         None => dialog,
