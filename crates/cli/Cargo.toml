@@ -51,6 +51,7 @@ ecad-paper.workspace = true
 ecad-parts.workspace = true
 ecad-render.workspace = true
 ecad-intent.workspace = true
+ecad-isolation.workspace = true
 ecad-shape.workspace = true
 ecad-stackup.workspace = true
 ecad-signal.workspace = true

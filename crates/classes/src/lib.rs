@@ -41,6 +41,9 @@ pub struct Plan {
     names: Vec<String>,
 }
 
+/// How classes begin that only say what a net has to be far from, not how its tracks are.
+const ISOLATION: &str = "isolation ";
+
 /// Which signals a plan is about.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Scope {
@@ -63,7 +66,7 @@ pub fn plan(board: &Board, scope: Scope) -> Plan {
 pub fn plan_with(board: &Board, rules: &Rules, advisor: &Advisor, scope: Scope) -> Plan {
     let is_free = |net: NetId| {
         let class = rules.net_class(net);
-        scope == Scope::All || class.parts.iter().all(|p| &**p == ecad_rules::DEFAULT || write::is_ours(p))
+        scope == Scope::All || class.parts.iter().all(|p| &**p == ecad_rules::DEFAULT || write::is_ours(p) || p.starts_with(ISOLATION))
     };
     let (classes, kept, smallest) = lines::classes(board, rules, advisor, &is_free);
     let groups = group::groups(&advisor.intent, &advisor.roles, &is_free);

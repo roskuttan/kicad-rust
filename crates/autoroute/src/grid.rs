@@ -17,7 +17,7 @@ use ecad_geom::{Nm, Rect, Vec2};
 use ecad_shape::Tree;
 use rayon::prelude::*;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// The lower bits of a cell: the net that can be there, or one of these.
 pub const FREE: u32 = 0;
@@ -137,10 +137,16 @@ pub struct Maps {
     history_sheet: usize,
     /// A bit for each point where a via would stand in a small pad. Empty where none may.
     in_pads: Vec<u64>,
+    /// What lines near slots are in the way of. That takes long to find, and searches come back to the
+    /// same lines again and again.
+    near_slots: NearSlots,
     /// What is not as it was when [`Prices`](crate::price::Prices) looked last. Until then `rough` is
     /// not up to date.
     pub changed: Changed,
 }
+
+/// The spans for a map, a line, and how far it reaches along the surface and through the air.
+type NearSlots = Arc<Mutex<HashMap<(usize, [u64; 6]), Arc<[Span]>>>>;
 
 /// Squares where the maps or the history are not as they were.
 #[derive(Clone, Debug, Default)]
@@ -331,6 +337,7 @@ impl Maps {
             plane_maps,
             via_of,
             squares_of: Vec::new(),
+            near_slots: NearSlots::default(),
         };
         maps.find_shifts(task, old);
         maps.find_walls(task);
@@ -531,10 +538,19 @@ impl Maps {
     fn cover(&self, task: &Task, map: usize, shift: &[[i16; 2]], line: [Vec2; 2], reach: f64, air: f64, out: &mut Vec<Span>) {
         let cuts = task.cuts.as_ref().filter(|c| air < reach && c.are_between(line, reach));
         let Some(cuts) = cuts else { return self.grid.cover(map as u16, shift, line[0], line[1], reach, out) };
-        self.grid.cover(map as u16, shift, line[0], line[1], air, out);
-        let mut wide = Vec::new();
-        self.grid.cover(map as u16, shift, line[0], line[1], reach, &mut wide);
-        self.grid.keep_near(cuts, shift, line, reach, &wide, out);
+        let key = (map, [line[0].x, line[0].y, line[1].x, line[1].y, reach, air].map(f64::to_bits));
+        let known = self.near_slots.lock().unwrap().get(&key).cloned();
+        let spans = known.unwrap_or_else(|| {
+            let (mut spans, mut wide) = (Vec::new(), Vec::new());
+            self.grid.cover(map as u16, shift, line[0], line[1], air, &mut spans);
+            self.grid.cover(map as u16, shift, line[0], line[1], reach, &mut wide);
+            self.grid.keep_near(cuts, shift, line, reach, &wide, &mut spans);
+            Maps::settle(&mut spans);
+            let spans: Arc<[Span]> = spans.into();
+            self.near_slots.lock().unwrap().insert(key, spans.clone());
+            spans
+        });
+        out.extend_from_slice(&spans);
     }
 
     /// Everything that a track is in the way of.

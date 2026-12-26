@@ -129,7 +129,7 @@ impl<'a> Site<'a> {
         }
         let doc = &self.board.doc;
         let option = doc.find(p.node, "options").and_then(|o| doc.find(o, "clearance"));
-        if option.and_then(|o| doc.arg(o, 0)).is_some_and(|o| doc.raw(o) == "convexhull") { hull(&area) } else { area }
+        if option.and_then(|o| doc.arg(o, 0)).is_some_and(|o| doc.raw(o) == "convexhull") { area.hull() } else { area }
     }
 
     fn disc(&self, center: Pt, radius: Nm) -> PolySet {
@@ -485,33 +485,4 @@ impl<'a> Site<'a> {
         cuts.simplify();
         cuts
     }
-}
-
-/// The smallest outline without notches around everything.
-fn hull(set: &PolySet) -> PolySet {
-    let mut points: Vec<Pt> = set.polygons.iter().flat_map(|p| p.outline.iter().copied()).collect();
-    points.sort_by_key(|p| (p.x, p.y));
-    let turns_right = |a: Pt, b: Pt, c: Pt| {
-        let d = |v: Nm, w: Nm| v as i64 - w as i64;
-        d(b.x, a.x) * d(c.y, a.y) - d(b.y, a.y) * d(c.x, a.x) <= 0
-    };
-    let mut out: Vec<Pt> = Vec::new();
-    let mut add = |p: Pt, least: usize| {
-        while out.len() >= least && turns_right(out[out.len() - 2], out[out.len() - 1], p) {
-            out.pop();
-        }
-        out.push(p);
-        out.len()
-    };
-    let mut count = 0;
-    for &p in &points {
-        count = add(p, 2);
-    }
-    for &p in points.iter().rev().skip(1) {
-        add(p, count + 1);
-    }
-    if out.len() > 1 && out.first() == out.last() {
-        out.pop();
-    }
-    out.into()
 }

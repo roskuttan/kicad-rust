@@ -67,6 +67,8 @@ pub struct Outcome {
     pub wanted: u32,
     /// What a person should know about the wishes, such as names that do not exist.
     pub notes: Vec<String>,
+    /// Whether [`route_soon`] stopped looking for ways that may be there.
+    pub is_cut_short: bool,
     /// How many of the vias join the ground areas of several layers. They are the last ones.
     pub ground_vias: usize,
 }
@@ -115,6 +117,16 @@ pub fn route(board: &Board, rules: &Rules, compute: &Compute, watch: &Watch) -> 
 /// The same with these wishes only. To see what they cost, compare with what comes out
 /// [without them](Wishes::without_shapes).
 pub fn route_as_wished(board: &Board, rules: &Rules, wishes: &Wishes, compute: &Compute, watch: &Watch) -> Outcome {
+    route_plans(board, rules, wishes, compute, watch, false)
+}
+
+/// The same, but it soon stops looking for the last connections on boards with gaps through all layers,
+/// where a net often has no way at all and each try takes long. Good for a first look at several layouts.
+pub fn route_soon(board: &Board, rules: &Rules, wishes: &Wishes, compute: &Compute, watch: &Watch) -> Outcome {
+    route_plans(board, rules, wishes, compute, watch, true)
+}
+
+fn route_plans(board: &Board, rules: &Rules, wishes: &Wishes, compute: &Compute, watch: &Watch, is_short: bool) -> Outcome {
     compute.pool.install(|| {
         let (plans, notes) = wishes.plans(board, rules);
         let mut out = Outcome { notes, ..Outcome::default() };
@@ -127,7 +139,9 @@ pub fn route_as_wished(board: &Board, rules: &Rules, wishes: &Wishes, compute: &
             if task.layers.is_empty() || task.pins.is_empty() {
                 break;
             }
-            let found = route_task(task, &board, rules, watch, false);
+            let is_short = is_short && task.nets.iter().zip(0..).any(|(n, i)| n.pins.len() > 1 && task.widest_gap(i) >= task.plan.through());
+            let found = route_with(task, &board, rules, watch, false, is_short);
+            out.is_cut_short |= found.is_cut_short;
             out.wanted += found.wanted;
             if i + 1 < count {
                 // What is still open is tried again with all others.
@@ -160,8 +174,12 @@ pub fn ground_vias(board: &Board, rules: &Rules, compute: &Compute, watch: &Watc
 
 /// Does a task that was made of a board. `log` tells on the way what is going on.
 pub fn route_task(task: Task, board: &Board, rules: &Rules, watch: &Watch, log: bool) -> Outcome {
+    route_with(task, board, rules, watch, log, false)
+}
+
+fn route_with(task: Task, board: &Board, rules: &Rules, watch: &Watch, log: bool, is_short: bool) -> Outcome {
     let mut best: Option<Outcome> = None;
-    let effort = Arc::new(Effort::default());
+    let effort = Arc::new(Effort::new(is_short));
     for (i, via_price) in task::VIA_PRICES.into_iter().enumerate() {
         // On full boards much depends on what goes first. Another price leads to another order.
         // A wished price is changed by as much.
@@ -179,6 +197,9 @@ pub fn route_task(task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
         let is_done = out.open.len() <= hopeless || watch.is_stopped();
         if best.as_ref().is_none_or(|b| out.open.len() < b.open.len()) {
             best = Some(out);
+        }
+        if let Some(best) = best.as_mut().filter(|_| is_short) {
+            best.is_cut_short = !is_done;
         }
         if is_done || is_last {
             break;
