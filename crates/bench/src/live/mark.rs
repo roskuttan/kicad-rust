@@ -44,6 +44,12 @@ pub(super) fn marks(plan: &Plan) -> Vec<Mark> {
         let chip = known::chip(&names).map(|k| k.kind);
         let (like, says) = match kind {
             _ if plan.brains.iter().any(|b| b.part == part) => return None,
+            _ if let Some(d) = plan.devices.iter().find(|d| d.part == part) => {
+                let like = if d.lacks.is_empty() { Likeness::Sheet } else { Likeness::Near };
+                let board = "with resistors of 10 kΩ at its bus, as such small boards have";
+                let all = [d.lacks, if d.is_board { board } else { "" }];
+                (like, all.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "))
+            }
             _ if plan.works.contains(&part) => match kind {
                 Kind::Relay => (Likeness::Near, "switches at a usual voltage and speed".to_owned()),
                 _ => (Likeness::Sheet, String::new()),
