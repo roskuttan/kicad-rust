@@ -107,7 +107,10 @@ fn own_parts_become_a_pack_for_others() {
     p.waits_for_packs();
     let (parts, notes) = p.app.packed().expect("it is made");
     assert_eq!(parts, 1);
-    assert!(notes.iter().any(|n| n.contains("Datasheet named a file of this computer")), "{notes:?}");
+    assert!(
+        notes.iter().any(|n| n.contains("Datasheet named a file of this computer")),
+        "{notes:?}"
+    );
 
     p.app.requests.clear();
     p.clicks_button("Save the file…");

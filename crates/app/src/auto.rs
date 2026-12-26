@@ -369,7 +369,9 @@ impl App {
         }
         match o.ground_vias {
             0 => {}
-            1 => more.push(("One via joins areas of copper on several layers.".into(), theme::QUIET)),
+            1 => {
+                more.push(("One via joins areas of copper on several layers.".into(), theme::QUIET))
+            }
             n => more.push((
                 format!("{n} of the vias join areas of copper on several layers, mostly ground."),
                 theme::QUIET,

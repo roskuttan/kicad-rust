@@ -250,7 +250,9 @@ impl Wanted {
             }
             let mut wishes = self.wishes.clone();
             wishes.widths.retain(|w| !nets.contains(&w.0));
-            wishes.widths.extend(width.into_iter().flat_map(|w| nets.iter().map(move |n| (n.clone(), w))));
+            wishes
+                .widths
+                .extend(width.into_iter().flat_map(|w| nets.iter().map(move |n| (n.clone(), w))));
             return (wishes != self.wishes).then_some(wishes);
         }
         let mut texts = [""; VARIABLES.len()];

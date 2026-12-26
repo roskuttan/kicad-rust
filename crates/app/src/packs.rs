@@ -260,7 +260,8 @@ impl Packs {
         rest.cut_top(14.0);
         ui.text(rest.cut_top(22.0), Side::Left, "Packs from others", body.semibold());
         if self.rows.is_empty() {
-            let words = "None yet. A pack brings many parts at once, from a friend, a team or a website.";
+            let words =
+                "None yet. A pack brings many parts at once, from a friend, a team or a website.";
             let h = ui.paragraph(rest, words, LINE, small);
             rest.cut_top(h + GAP);
         }
@@ -333,13 +334,19 @@ impl Packs {
             if made.models > 0 {
                 all.push(count(made.models, "3D model"));
             }
-            let words = format!("{}: {}, {}", sharing.name, all.join(", "), megabytes(made.bytes.len()));
+            let words =
+                format!("{}: {}, {}", sharing.name, all.join(", "), megabytes(made.bytes.len()));
             let h = ui.paragraph(rest, &words, 20.0, body.medium());
             rest.cut_top(h + 10.0);
             if made.notes.is_empty() {
                 ui.text(rest.cut_top(20.0), Side::Left, "Everything is in it.", small);
             } else {
-                ui.text(rest.cut_top(22.0), Side::Left, "What others get in another way", body.semibold());
+                ui.text(
+                    rest.cut_top(22.0),
+                    Side::Left,
+                    "What others get in another way",
+                    body.semibold(),
+                );
             }
             for note in &made.notes {
                 let h = ui.paragraph(rest, note, LINE, small);
@@ -351,7 +358,8 @@ impl Packs {
             rest.cut_top(h);
             return rest.y - at.y;
         }
-        let words = "Your parts become one file, with their 3D models inside and no path of this computer.";
+        let words =
+            "Your parts become one file, with their 3D models inside and no path of this computer.";
         let h = ui.paragraph(rest, words, LINE, small);
         rest.cut_top(h + 12.0);
         if sharing.libraries.len() > 1 {

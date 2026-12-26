@@ -432,15 +432,23 @@ impl Open {
     }
 
     /// Asks for a script, or for a file to save one in.
-    fn ask(&mut self, proxy: &EventLoopProxy<Call>, dialog: rfd::AsyncFileDialog, save: Option<fn(PathBuf) -> Call>) {
+    fn ask(
+        &mut self,
+        proxy: &EventLoopProxy<Call>,
+        dialog: rfd::AsyncFileDialog,
+        save: Option<fn(PathBuf) -> Call>,
+    ) {
         if self.choosing {
             return;
         }
         self.choosing = true;
         let dialog = dialog.set_parent(&self.window);
         let proxy = proxy.clone();
-        let answer: std::pin::Pin<Box<dyn Future<Output = _> + Send>> =
-            if save.is_some() { Box::pin(dialog.save_file()) } else { Box::pin(dialog.pick_file()) };
+        let answer: std::pin::Pin<Box<dyn Future<Output = _> + Send>> = if save.is_some() {
+            Box::pin(dialog.save_file())
+        } else {
+            Box::pin(dialog.pick_file())
+        };
         std::thread::spawn(move || {
             let file = pollster::block_on(answer).map(|f| f.path().to_owned());
             let call = match (file, save) {
