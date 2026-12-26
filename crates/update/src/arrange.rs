@@ -83,3 +83,23 @@ impl Yard {
         places
     }
 }
+
+/// Whether the parts of a board still stand in rows as [`Yard`] leaves them, so that nobody has
+/// given them a place yet.
+pub fn wait(board: &Board) -> bool {
+    let parts: Vec<Rect> = board.footprints.iter().filter(|f| !f.locked).map(extent).collect();
+    if parts.is_empty() {
+        return false;
+    }
+    let is_near = |a: i64, b: i64| (a - b).abs() <= 2 * i64::from(GRID);
+    let left = parts.iter().map(|r| r.min.x).min().unwrap_or(0);
+    let is_in_row = |r: &&Rect| {
+        let is_before = |o: &Rect| {
+            is_near(i64::from(o.min.y), i64::from(r.min.y))
+                && is_near(i64::from(o.max.x) + i64::from(GAP), i64::from(r.min.x))
+        };
+        is_near(i64::from(r.min.x), i64::from(left)) || parts.iter().any(is_before)
+    };
+    // A few may have been moved or turned meanwhile.
+    parts.iter().filter(is_in_row).count() * 10 >= parts.len() * 9
+}

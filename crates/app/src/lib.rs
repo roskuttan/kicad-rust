@@ -82,6 +82,7 @@ pub mod search;
 pub mod settings;
 mod shelf;
 mod signal;
+mod shapes;
 mod sketch;
 pub mod space;
 mod spots;

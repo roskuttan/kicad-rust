@@ -8,8 +8,8 @@ use crate::layers::{chosen, count};
 use crate::mini::Mini;
 use crate::theme;
 use crate::ui::Area;
-use ecad_board::{Board, Layer};
-use ecad_finish::{Built, Doubt, Wish, build_with};
+use ecad_board::{Board, EditError};
+use ecad_finish::{Built, Doubt, Wish, build_with, is_open};
 use ecad_guide::{Stage, State};
 use ecad_library::Libraries;
 use ecad_schematic::{Audience, Component};
@@ -92,11 +92,6 @@ pub(crate) struct Progress {
 
 fn lacks_footprint(c: &Component) -> bool {
     c.footprint.is_empty() && !c.dnp
-}
-
-fn is_untouched(board: &Board) -> bool {
-    let has_edge = board.shapes.iter().any(|s| s.layers.contains(Layer::EDGE));
-    !has_edge && board.tracks.is_empty() && board.vias.is_empty()
 }
 
 fn facts(board: &Board, layers: Option<&str>, unit: crate::facts::Unit) -> String {
@@ -222,6 +217,20 @@ impl App {
         self.make(again, Some(layers.layers()));
     }
 
+    /// Makes the board again in another shape. One undo brings the last one back.
+    pub(crate) fn make_in_shape(
+        &mut self,
+        mut again: Again,
+        edge: impl FnOnce(&mut Board) -> Result<(), EditError>,
+        layers: Option<usize>,
+    ) -> Result<(), EditError> {
+        let mut board = Board::clone(&again.board);
+        edge(&mut board)?;
+        again.board = Arc::new(board);
+        self.make(again, layers);
+        Ok(())
+    }
+
     fn make(&mut self, again: Again, layers: Option<usize>) {
         let made = std::mem::take(&mut self.whole.made);
         self.whole = Whole { made, ..Whole::default() };
@@ -255,7 +264,7 @@ impl App {
         // Its own thread, as the work itself spreads over the pool.
         std::thread::spawn(move || {
             let own = Board::clone(&again.board);
-            let anew = is_untouched(&own);
+            let anew = is_open(&own);
             let picture = |b: &Board| {
                 if show.send(Mini::of_board(b)).is_ok() {
                     wake();
@@ -441,7 +450,7 @@ impl App {
         };
         let is_done = path.step(Stage::Schematic).state == State::Done;
         let board = self.halves().find(|d| !d.is_schematic());
-        let is_new = board.is_none_or(|d: &Document| is_untouched(&d.board));
+        let is_new = board.is_none_or(|d: &Document| is_open(&d.board));
         is_done && is_new && !self.is_making_whole() && !self.looks_only()
     }
 

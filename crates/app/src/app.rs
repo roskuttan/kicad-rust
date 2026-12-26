@@ -1292,6 +1292,7 @@ impl App {
             || self.power.is_typing()
             || self.live.is_typing()
             || self.types_length()
+            || self.types_size()
             || self.new_part.open
             || self.naming.is_some()
     }
@@ -1378,7 +1379,8 @@ impl App {
             return;
         }
         let clipboard = matches!(key, Key::Letter('c' | 'v' | 'x'));
-        let types = self.power.is_typing() || self.live.is_typing() || self.types_length();
+        let types = self.power.is_typing() || self.live.is_typing();
+        let types = types || self.types_length() || self.types_size();
         if types && self.palette.is_none() && (!mods.command || clipboard) {
             return self.ui.input.keys.push(key);
         }

@@ -14,4 +14,4 @@ pub use doubts::{About, Doubt, doubts};
 pub use files::{Output, files};
 pub use ground::add_ground;
 pub use layers::stacks;
-pub use ready::{Ready, marked, ready};
+pub use ready::{Ready, is_open, marked, ready};

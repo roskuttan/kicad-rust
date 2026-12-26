@@ -86,6 +86,10 @@ fn sizes_are_changed_one_at_a_time() {
     assert!(form.with(0, 0).is_err());
     let ell: Form = "L 60x40/30x20".parse().unwrap();
     assert_eq!(ell.pulled(30 * MM, 80 * MM).to_string(), "L 30x80/15x40");
+    let grown = |t: &str, area| t.parse::<Form>().unwrap().grown_to(area).to_string();
+    assert_eq!(grown("40x30 r3", 4800.0), "80.5x60.5 r3");
+    assert_eq!(grown("ring 30/20", 1000.0), "ring 41/20");
+    assert_eq!(grown("circle 50", 100.0), "circle 50");
     assert_eq!("ring 60/20".parse::<Form>().unwrap().pulled(90 * MM, 5).to_string(), "ring 90/30");
 }
 

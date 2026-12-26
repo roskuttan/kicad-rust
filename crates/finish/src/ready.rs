@@ -68,6 +68,13 @@ pub fn marked(board: Board) -> Board {
     if has_copper { board } else { with_planes(&board).unwrap_or(board) }
 }
 
+/// Whether nobody has begun with a board: there are no tracks, and either no outline or no part that
+/// was put into it.
+pub fn is_open(board: &Board) -> bool {
+    let is_bare = board.tracks.is_empty() && board.vias.is_empty();
+    is_bare && (!has_outline(board) || placed(board).is_empty())
+}
+
 /// The parts of a board that somebody put there: they are on it, locked, or have tracks. Without an
 /// outline nobody can tell, so then it is all of them.
 pub(crate) fn placed(board: &Board) -> HashSet<NodeId> {
@@ -75,6 +82,10 @@ pub(crate) fn placed(board: &Board) -> HashSet<NodeId> {
     let closed = board_area(board, 50_000);
     if !has_outline(board) || !closed.is_good {
         return all.map(|f| f.node).collect();
+    }
+    let is_bare = board.tracks.is_empty() && board.vias.is_empty();
+    if is_bare && ecad_update::wait(board) {
+        return all.filter(|f| f.locked).map(|f| f.node).collect();
     }
     let ends = board.tracks.iter().flat_map(|t| [t.start, t.end]).chain(board.vias.iter().map(|v| v.position));
     let ends: Vec<Pt> = ends.collect();

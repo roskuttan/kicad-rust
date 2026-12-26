@@ -245,6 +245,32 @@ impl Form {
         .tidy()
     }
 
+    /// The same in larger, so that it holds so many square millimetres.
+    pub fn grown_to(&self, area: f64) -> Form {
+        let mut new = *self;
+        let half = f64::from(MM / 2);
+        for _ in 0..20 {
+            let by = (area / new.area().max(1.0)).sqrt();
+            if by <= 1.0 {
+                break;
+            }
+            let up = |v: Nm| ((f64::from(v) * by / half).ceil() * half) as Nm;
+            new = match new {
+                Form::Rectangle { width, height, radius } => {
+                    Form::Rectangle { width: up(width), height: up(height), radius }
+                }
+                Form::Circle { diameter } => Form::Circle { diameter: up(diameter) },
+                // The hole is there for something that goes through it.
+                Form::Ring { diameter, hole } => Form::Ring { diameter: up(diameter), hole },
+                Form::Ell { width, height, cut, radius, corner } => {
+                    let cut = cut.map(up);
+                    Form::Ell { width: up(width), height: up(height), cut, radius, corner }
+                }
+            };
+        }
+        new.checked().unwrap_or(*self)
+    }
+
     /// Its edge, and the edge of the hole in a ring.
     pub fn paths(&self, center: Pt) -> Vec<Path> {
         match *self {
