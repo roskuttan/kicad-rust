@@ -238,14 +238,18 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     }
 
     let noise = &runs.noise;
-    let is_loud = |s: &&Hum| {
+    let share = |v: f64, s: &Hum| v / s.volts.abs();
+    let loudest = |s: &Hum| {
         let most = s.chips.first().map_or(0.0, Quiet::volts);
-        options.all || s.ripples.iter().map(|r| r.volts).fold(most, f64::max) > 0.002
+        s.ripples.iter().map(|r| r.volts).fold(most, f64::max)
     };
-    let rows: Vec<Vec<String>> = noise.supplies.iter().filter(is_loud).map(|s| {
-        let of = |v: f64| format!("{} ({} %)", volts(v), three(100.0 * v / s.volts.abs()));
+    let (loud, quiet): (Vec<&Hum>, Vec<&Hum>) =
+        noise.supplies.iter().partition(|s| options.all || share(loudest(s), s) >= 0.005);
+    let rows: Vec<Vec<String>> = loud.iter().map(|s| {
+        let of = |v: f64| format!("{} ({} %)", volts(v), three(100.0 * share(v, s)));
         let chip = s.chips.first().map_or(String::new(), |c| {
-            format!("{} by steps of {} at {}, {} Ω at {}", of(c.volts()), amps(c.step),
+            let on = if c.net == s.net { String::new() } else { format!(" on {}", net(c.net)) };
+            format!("{} by steps of {} at {}{on}, {} Ω at {}", of(c.volts()), amps(c.step),
                 roles.parts[c.part as usize].reference, three(c.worst.1), hertz(c.worst.0))
         });
         let ripple = s.ripples.iter().max_by(|a, b| a.volts.total_cmp(&b.volts)).map_or(String::new(), |r| {
@@ -254,9 +258,14 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
         });
         vec![net(s.net).to_owned(), chip, ripple]
     }).collect();
-    if !rows.is_empty() {
-        println!("\nNoise on the supplies, by the steps of chips and by regulators that switch");
+    if !noise.supplies.is_empty() {
+        let guess = if noise.has_plane { "" } else { ", without a plane of ground only roughly" };
+        println!("\nNoise on the supplies, by the steps of chips and by regulators that switch{guess}");
         table(&rows);
+        if !quiet.is_empty() {
+            let names: Vec<&str> = quiet.iter().map(|s| net(s.net)).collect();
+            println!("  Below 0.5 %: {}", names.join(", "));
+        }
     }
 
     let is_shown = |w: &&Way| options.all || w.to.first().is_some_and(|r| r.volts.abs() >= 1e-3);

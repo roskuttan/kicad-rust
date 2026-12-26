@@ -138,6 +138,34 @@ pub fn switches(name: &str) -> Option<f64> {
     find(&SWITCHING, name)
 }
 
+/// The families that beads against noise are sold under.
+const BEADS: [&str; 10] =
+    ["BLM", "MPZ", "MMZ", "BKP", "BKH", "PBY", "GZ1608", "GZ2012", "742792", "CBG"];
+
+/// The ohms of a bead at 100 MHz by its name, as `BLM18PG121SN1D` or `MPZ1608S221A`. None if it
+/// isn't the name of one.
+pub fn bead(name: &str) -> Option<f64> {
+    let at = BEADS.iter().find_map(|b| name.find(b).map(|i| i + b.len()))?;
+    let word = name[at..].split([' ', '@']).next()?;
+    let groups = word.split(|c: char| !c.is_ascii_digit());
+    // Two digits and a number of zeros. Some families have no such code.
+    let code = |g: &str| {
+        let c: u32 = g.parse().ok().filter(|_| g.len() == 3)?;
+        Some(f64::from(c / 10) * 10_f64.powi((c % 10) as i32)).filter(|o| (5.0..5000.0).contains(o))
+    };
+    Some(groups.filter_map(code).next().unwrap_or(300.0))
+}
+
+/// Radio modules: a chip with its capacitors on a small board of their own.
+const MODULES: [&str; 12] = [
+    "WROOM", "WROVER", "-MINI-1", "-MINI-2", "ESP-12", "ESP-07", "RN2483", "RFM95", "MDBT",
+    "BL54L", "BL65", "BC95",
+];
+
+pub fn is_module(name: &str) -> bool {
+    MODULES.iter().any(|m| name.contains(m))
+}
+
 /// The entry with the longest name that a word of the text starts with. Names of makers in front of
 /// the type, as in `SN74LVC1G14`, are looked behind as well.
 fn find<T: Copy>(table: &HashMap<&'static str, T>, text: &str) -> Option<T> {
@@ -237,6 +265,11 @@ mod tests {
     fn knows_chips() {
         assert_eq!(chip("ESP32-S3-WROOM-1").unwrap().amps, (0.09, 0.5));
         assert_eq!(chip("ESP32-S3-WROOM-1").unwrap().kind, ChipKind::Program);
+        assert_eq!(bead("IND0603_MURATA_BLM18PG121SN1D"), Some(120.0));
+        assert_eq!(bead("PBY201209T-601Y-N L0805"), Some(600.0));
+        assert_eq!(bead("IND0805_WURTH_742792040"), Some(300.0));
+        assert_eq!(bead("SRP5030HMT2R2M"), None);
+        assert!(is_module("ESP32-C6-MINI-1") && !is_module("ESP32-C6"));
         assert_eq!(chip("TL072CD").unwrap().kind, ChipKind::Amplifiers(2));
         assert_eq!(chip("SN74LVC1G14DBVR").unwrap().amps.0, 0.0001);
         assert_eq!(chip("MaxLinear_XR22417-48").unwrap().amps.0, 0.07);

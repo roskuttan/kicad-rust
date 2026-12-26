@@ -93,6 +93,7 @@ impl Bench<'_> {
         notes.extend(self.copper_notes(&runs.most, &runs.losses));
         notes.extend(self.warm_note(&runs.most, body, &runs.warmth));
         notes.extend(runs.story.iter().flat_map(|story| self.story_notes(story)));
+        notes.extend(self.noise_notes(&runs.noise));
         notes
     }
 

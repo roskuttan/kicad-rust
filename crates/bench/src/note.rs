@@ -4,7 +4,7 @@ use crate::cell::LEAST;
 use crate::element::{Curve, Does, End};
 use crate::heat::resistor_watts;
 use crate::known;
-use crate::{Bench, Grade, Losses, Mostly, Reached, State, Story, Work, amps, three};
+use crate::{Bench, Grade, Losses, Mostly, Noise, Quiet, Reached, State, Story, Work, amps, three};
 use ecad_board::{Layer, NetId};
 use ecad_heat::{Body, Warmth};
 use ecad_roles::{Kind, NetKind};
@@ -47,6 +47,12 @@ const MOMENT: f64 = 1.1;
 const JUMP: f64 = 1.6;
 /// The part of a supply that may be missing for a moment.
 const DIP: f64 = 0.05;
+/// The part of a supply by which steps of a chip may shake it, and that by which a regulator may.
+/// Chips take 5 %, but how much current changes at once is only a guess.
+const SHAKES: f64 = 0.08;
+const RIPPLES: f64 = 0.05;
+/// What is slower than this, in hertz, is seen over time.
+const FAST: f64 = 5e4;
 
 impl Bench<'_> {
     /// The parts that live from a net, with the highest voltage that they are made for if it is known.
@@ -76,6 +82,64 @@ impl Bench<'_> {
         let takers = self.takers(net);
         let limits = takers.iter().filter_map(|&(part, limit)| Some((part, limit?)));
         limits.min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// Supplies that are far from quiet where a chip needs them.
+    pub fn noise_notes(&self, noise: &Noise) -> Vec<Note> {
+        let view = self.view();
+        let mut out = Vec::new();
+        for s in &noise.supplies {
+            let mut add = |part: u32, net: NetId, text: String| {
+                out.push(Note {
+                    part: Some(part),
+                    net: Some(net),
+                    during: None,
+                    is_bad: false,
+                    text,
+                });
+            };
+            let of = |volts: f64| {
+                let part = 100.0 * volts / s.volts.abs();
+                format!("{} V ({part:.0} %)", three(volts))
+            };
+            // Slower ones are part of the story over time.
+            let shakes = |c: &&Quiet| c.volts() > SHAKES * s.volts.abs() && c.worst.0 > FAST;
+            for c in s.chips.iter().filter(shakes).take(2) {
+                let (hertz, ohms) = c.worst;
+                let helps = match hertz > 1e6 {
+                    true => {
+                        "A capacitor of 100 nF right beside its supply pin helps, with a short way to \
+                         ground."
+                    }
+                    false => {
+                        "A coil and its capacitor ring there. A larger capacitor helps, or a resistor \
+                         in place of the coil."
+                    }
+                };
+                let text = format!(
+                    "{} may shake by about {} at {}, when that changes its current by {} (a guess) \
+                     some {} million times a second. Its supply has {} Ω there. {helps}",
+                    view.net_name(c.net),
+                    of(c.volts()),
+                    view.name(c.part),
+                    amps(c.step),
+                    three(hertz * 1e-6),
+                    three(ohms),
+                );
+                add(c.part, c.net, text);
+            }
+            for r in s.ripples.iter().filter(|r| r.volts > RIPPLES * s.volts.abs()) {
+                let text = format!(
+                    "{} goes up and down by about {} as {} switches. More ceramic capacitors close to \
+                     it make that smaller.",
+                    view.net_name(s.net),
+                    of(r.volts),
+                    view.name(r.part),
+                );
+                add(r.part, s.net, text);
+            }
+        }
+        out
     }
 
     /// What goes wrong when the board is plugged in, or when its chips suddenly take more.

@@ -13,6 +13,7 @@
 use crate::capacitor::make;
 use crate::element::{Does, Element, End};
 use crate::known;
+use crate::view::View;
 use crate::{Bench, State};
 use ecad_board::NetId;
 use ecad_copper::{Grounds, Loops, Picture};
@@ -44,6 +45,11 @@ const SKIN: f64 = 3.5e6;
 const LIFTED: f64 = 0.15;
 /// Ripple is told without the spikes of each switching, which are much faster than this, in hertz.
 const SEEN: f64 = 1e7;
+/// The current of a chip doesn't go up and down for ever, but some turns in a row. Without this,
+/// filters of a coil and a capacitor would look far too bad.
+const FADES: f64 = 0.1;
+/// What modules have inside: the capacitors that are left under voltage, and their coil.
+const INSIDE: (f64, f64) = (5e-6, 1.5e-9);
 /// Points in one turn of what a regulator does.
 const TURN: usize = 512;
 
@@ -56,7 +62,7 @@ pub struct Quiet {
     pub step: f64,
     /// The impedance of the supply at its pins, in ohms, for each of [`Noise::hertz`].
     pub ohms: Vec<f32>,
-    /// Where it is highest, up to [`ABOVE`].
+    /// Where it is highest for a current that goes up and down some times, up to [`ABOVE`].
     pub worst: (f64, f64),
 }
 
@@ -122,24 +128,32 @@ enum Link {
 }
 
 impl Link {
-    /// What flows through it at one volt.
-    fn gives(self, turn: f64) -> Complex {
-        let one = Complex::new(1.0, 0.0);
+    /// What flows through it at one volt that turns and grows by `s`.
+    fn gives(self, s: Complex) -> Complex {
+        let one: Complex = 1.0.into();
         match self {
             Link::Series { ohms, henries, farads } => {
-                let back = if farads > 0.0 { 1.0 / (turn * farads) } else { 0.0 };
-                one / Complex::new(ohms.max(1e-5), turn * henries - back)
+                let mut sum = Complex::from(ohms.max(1e-5)) + s * henries.into();
+                if farads > 0.0 {
+                    sum += one / (s * farads.into());
+                }
+                one / sum
             }
             Link::Bead { ohms, most } => {
                 // Coil and resistance of the core are alike at about 60 MHz.
-                let coil = Complex::new(0.0, turn * most / (TAU * 6e7));
-                one / (Complex::new(ohms, 0.0)
-                    + coil * Complex::new(most, 0.0) / (coil + most.into()))
+                let coil = s * (most / (TAU * 6e7)).into();
+                one / (Complex::from(ohms) + coil * most.into() / (coil + most.into()))
             }
             Link::Regulator { gain, growth, speed } => {
-                Complex::new(gain, -growth / turn) / Complex::new(1.0, turn / (GIVES_UP * speed))
+                (Complex::from(gain) + Complex::from(growth) / s)
+                    / (one + s / (GIVES_UP * speed).into())
             }
         }
+    }
+
+    /// Whether steady current flows through it.
+    fn is_steady(self) -> bool {
+        !matches!(self, Link::Series { farads, .. } if farads > 0.0)
     }
 }
 
@@ -149,6 +163,14 @@ struct Pulse {
     ripple: Ripple,
     /// The current over one turn.
     shape: Vec<f64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Brings {
+    Nothing,
+    /// Capacitors, for a short time.
+    Fast,
+    Steady,
 }
 
 /// A supply as a circuit.
@@ -169,9 +191,45 @@ impl Web {
         })
     }
 
+    /// For each place, what brings current to it: nothing, only capacitors, or something steady.
+    fn brings(&self) -> Vec<Brings> {
+        let mut of: Vec<usize> = (0..self.places.len()).collect();
+        fn top(of: &mut [usize], mut i: usize) -> usize {
+            while of[i] != i {
+                of[i] = of[of[i]];
+                i = of[i];
+            }
+            i
+        }
+        let mut join = |a: usize, b: usize| {
+            let (a, b) = (top(&mut of, a), top(&mut of, b));
+            of[a] = b;
+        };
+        for (own, loops) in &self.coppers {
+            for (i, &a) in own.iter().enumerate() {
+                let row = &loops.growth[i * loops.count..][..i];
+                row.iter().zip(own).filter(|l| *l.0 != 0.0).for_each(|(_, &b)| join(a, b));
+            }
+        }
+        for &(a, b, _) in &self.links {
+            b.into_iter().for_each(|b| join(a, b));
+        }
+        let mut brings = vec![Brings::Nothing; self.places.len()];
+        for &(a, b, link) in &self.links {
+            if b.is_none() {
+                let a = top(&mut of, a);
+                let own = if link.is_steady() { Brings::Steady } else { Brings::Fast };
+                brings[a] = brings[a].max(own);
+            }
+        }
+        (0..self.places.len()).map(|i| brings[top(&mut of, i)]).collect()
+    }
+
     /// The voltages at `at` for a current of 1 A into each of `from`, one row for each of these.
-    fn solve(&self, hertz: f64, from: &[usize], at: &[usize]) -> Vec<Vec<Complex>> {
+    /// The current goes up and down `hertz` times a second, for ever or only some times in a row.
+    fn solve(&self, hertz: f64, fades: bool, from: &[usize], at: &[usize]) -> Vec<Vec<Complex>> {
         let (n, turn) = (self.places.len(), TAU * hertz);
+        let s = Complex::new(if fades { FADES * turn } else { 0.0 }, turn);
         // The lower half of a matrix that is the same along both sides of its diagonal.
         let mut m = vec![Complex::default(); n * n];
         for i in 0..n {
@@ -180,7 +238,7 @@ impl Web {
         for (own, loops) in &self.coppers {
             // Copper resists as well, more so where currents only use its skin.
             let ohms = loops.ratio * (1.0 + hertz / SKIN).sqrt();
-            let factor = Complex::new(1.0, 0.0) / Complex::new(ohms, turn);
+            let factor = Complex::from(1.0) / (s + ohms.into());
             for (i, &a) in own.iter().enumerate() {
                 for (j, &b) in own.iter().enumerate().filter(|(_, b)| **b <= a) {
                     m[a * n + b] += factor * loops.growth[i * loops.count + j].into();
@@ -188,7 +246,7 @@ impl Web {
             }
         }
         for &(a, b, link) in &self.links {
-            let gives = link.gives(turn);
+            let gives = link.gives(s);
             m[a * n + a] += gives;
             if let Some(b) = b {
                 m[b * n + b] += gives;
@@ -367,23 +425,44 @@ impl Bench<'_> {
                         _ => {}
                     }
                 }
-                Does::Resistor { .. } | Does::Coil { .. } => {
-                    let (Some(a), Some(b)) = (own(e.ends[0]), own(e.ends[1])) else { continue };
-                    if a == b {
-                        continue;
-                    }
+                Does::Resistor { .. }
+                | Does::Coil { .. }
+                | Does::Switch { .. }
+                | Does::Diode(_)
+                | Does::Bipolar { .. }
+                | Does::Field { .. } => {
+                    let last = e.ends.len() - 1;
+                    let amps = most.amps[i][0].abs();
+                    let series = |ohms, henries| Link::Series { ohms, henries, farads: 0.0 };
                     let link = match e.does {
-                        Does::Coil { henries, ohms } => Link::Series { ohms, henries, farads: 0.0 },
-                        Does::Resistor { ohms } if view.part(e.part).kind == Kind::Ferrite => {
-                            Link::Bead { ohms, most: bead(view.footprint(e.part).value()) }
+                        Does::Coil { henries, ohms } => series(ohms, henries),
+                        Does::Resistor { ohms } if view.part_kind(e.part) == Kind::Ferrite => {
+                            Link::Bead { ohms, most: bead(&view, e.part) }
                         }
-                        Does::Resistor { ohms } => {
-                            Link::Series { ohms, henries: 1e-9, farads: 0.0 }
-                        }
-                        _ => continue,
+                        Does::Resistor { ohms }
+                        | Does::Switch { ohms }
+                        | Does::Field { ohms, .. } => series(ohms, 1e-9),
+                        // Those that hardly conduct aren't a way.
+                        _ => series(0.05 + 0.04 / amps.max(1e-9), 1e-9),
                     };
-                    let (a, b) = (web.place(e.part, a), web.place(e.part, b));
-                    web.links.push((a, Some(b), link));
+                    let is_way =
+                        matches!(e.does, Does::Resistor { .. } | Does::Coil { .. }) || amps > 1e-6;
+                    match (own(e.ends[0]), own(e.ends[last])) {
+                        (Some(a), Some(b)) if a != b && is_way => {
+                            let (a, b) = (web.place(e.part, a), web.place(e.part, b));
+                            web.links.push((a, Some(b), link));
+                        }
+                        // From another supply, which is taken as quiet.
+                        (Some(net), None) | (None, Some(net)) => {
+                            let volts = [0, last].map(|k| self.volts_of(most, e.ends[k]).abs());
+                            let from = volts[0].max(volts[1]);
+                            if is_way && from > self.volts_of(most, End::Net(net)).abs() + 1e-6 {
+                                let place = web.place(e.part, net);
+                                web.links.push((place, None, link));
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 Does::Load { most, .. } => {
                     let Some(net) = own(e.ends[0]) else { continue };
@@ -392,9 +471,18 @@ impl Bench<'_> {
                     } else {
                         web.place(e.part, net)
                     };
-                    match loads.iter_mut().find(|l| l.0 == place) {
-                        Some(l) => l.1 += most,
-                        None => loads.push((place, most)),
+                    if let Some(load) = loads.iter_mut().find(|l| l.0 == place) {
+                        load.1 += most;
+                        continue;
+                    }
+                    loads.push((place, most));
+                    if known::is_module(&view.names(e.part)) {
+                        let (farads, henries) = INSIDE;
+                        web.links.push((
+                            place,
+                            None,
+                            Link::Series { ohms: 0.005, henries, farads },
+                        ));
                     }
                 }
                 Does::Source { ohms, .. } => {
@@ -456,23 +544,38 @@ impl Bench<'_> {
         });
         web.coppers = coppers.collect();
 
+        // Boards that aren't finished have chips that nothing reaches.
+        let brings = web.brings();
+        loads.retain(|l| brings[l.0] != Brings::Nothing);
+        pulses.retain(|p| brings[p.place] != Brings::Nothing);
+        let largest = largest.filter(|l| brings[l.1] != Brings::Nothing);
+        if loads.is_empty() && pulses.is_empty() {
+            return None;
+        }
+
         // Everywhere it is asked for the voltage at all chips and at the largest capacitor.
         let mut from: Vec<usize> = loads.iter().map(|l| l.0).collect();
         from.extend(pulses.iter().map(|p| p.place));
         let mut at: Vec<usize> = loads.iter().map(|l| l.0).collect();
         at.extend(largest.map(|l| l.1));
         let solved: Vec<Vec<Vec<Complex>>> =
-            hertz.par_iter().map(|&f| web.solve(f, &from, &at)).collect();
+            hertz.par_iter().map(|&f| web.solve(f, false, &from, &at)).collect();
+        let below: Vec<f64> = hertz.iter().copied().filter(|&f| f <= ABOVE).collect();
+        let fading: Vec<Vec<Vec<Complex>>> =
+            below.par_iter().map(|&f| web.solve(f, true, &from[..loads.len()], &at)).collect();
         let mut chips: Vec<Quiet> = loads
             .iter()
             .enumerate()
             .map(|(i, &(place, most))| {
-                let ohms: Vec<f64> = solved.iter().map(|s| s[i][i].magnitude()).collect();
-                let below =
-                    hertz.iter().copied().zip(ohms.iter().copied()).filter(|p| p.0 <= ABOVE);
-                let worst = below.max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0.0, 0.0));
                 let (part, net) = web.places[place];
-                let ohms = ohms.into_iter().map(|o| o as f32).collect();
+                let ohms = solved.iter().map(|s| s[i][i].magnitude() as f32).collect();
+                let own: Vec<f64> = fading.iter().map(|s| s[i][i].magnitude()).collect();
+                // Where it isn't known what fills the capacitors, slow currents tell nothing.
+                let is_steady = brings[place] == Brings::Steady;
+                let falls = own.windows(2).take_while(|w| w[1] <= w[0]).count();
+                let first = if is_steady { 0 } else { falls };
+                let own = below.iter().copied().zip(own).skip(first);
+                let worst = own.max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0.0, 0.0));
                 Quiet { part, net, step: STEP * most.abs(), ohms, worst }
             })
             .collect();
@@ -587,9 +690,87 @@ impl Bench<'_> {
     }
 }
 
-/// Ohms of a bead at 100 MHz, by its value.
-fn bead(value: &str) -> f64 {
+/// Ohms of a bead at 100 MHz, by its value or its name.
+fn bead(view: &View, part: u32) -> f64 {
+    let value = view.footprint(part).value();
     let first = value.split(['@', ' ', '/', ',']).next().unwrap_or(value);
-    let usual = 300.0;
-    crate::stand::ohms(first).filter(|o| (5.0..5000.0).contains(o)).unwrap_or(usual)
+    let told = crate::stand::ohms(first).filter(|o| (5.0..5000.0).contains(o));
+    let is_told = value.contains('@') || !first.contains(|c: char| c.is_ascii_alphabetic());
+    let named = known::bead(&view.names(part));
+    told.filter(|_| is_told).or(named).or(told).unwrap_or(300.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ecad_sim::Simulation;
+    use ecad_spice::{Dialect, Netlist};
+
+    /// A chip, two capacitors and a supply behind a bead, with copper between them, against the
+    /// circuit simulator.
+    #[test]
+    fn same_as_the_simulator() {
+        let mut web = Web::default();
+        let [chip, near, far, before, after] = [0, 1, 2, 3, 4].map(|p| web.place(p, NetId(1)));
+        let series = |ohms, henries, farads| Link::Series { ohms, henries, farads };
+        web.links = vec![
+            (near, None, series(0.02, 1e-9, 1e-7)),
+            (far, None, series(0.004, 2e-9, 1e-5)),
+            (before, Some(after), Link::Bead { ohms: 0.03, most: 600.0 }),
+            (before, None, series(0.05, 1e-7, 0.0)),
+        ];
+        // Copper of 2 nH from the chip to the first capacitor, and 5 nH from there to the others.
+        let mut growth = vec![0.0; 16];
+        for (a, b, henries) in [(0, 1, 2e-9), (1, 2, 5e-9), (2, 3, 1e-9)] {
+            for (i, j, sign) in [(a, a, 1.0), (b, b, 1.0), (a, b, -1.0), (b, a, -1.0)] {
+                growth[i * 4 + j] += sign / henries;
+            }
+        }
+        web.coppers = vec![(vec![chip, near, far, after], Loops { count: 4, growth, ratio: 0.0 })];
+
+        let bead = 600.0 / (TAU * 6e7);
+        let text = format!(
+            "test\nI1 0 chip AC 1\nL1 chip near 2n\nL2 near far 5n\nL3 far after 1n\n\
+             C1 near a1 100n\nL4 a1 a2 1n\nR1 a2 0 0.02\nC2 far b1 10u\nL5 b1 b2 2n\nR2 b2 0 0.004\n\
+             R3 after c 0.03\nL6 c before {bead:e}\nR4 c before 600\nL7 before d 100n\nR5 d 0 0.05\n\
+             .ac dec 5 10k 100meg\n.end\n"
+        );
+        let netlist = Netlist::parse(&text, Dialect::LTSPICE_PSPICE).unwrap();
+        let simulation = Simulation::new(&netlist).unwrap();
+        let probes = ["chip", "far"].map(|n| simulation.voltage(n).unwrap());
+        let analysis = &netlist.analyses().unwrap()[0];
+        let results = simulation.run(analysis, &probes, &mut |_| true).unwrap();
+        assert_eq!(results.axis.len(), 21);
+        for (i, &hertz) in results.axis.iter().enumerate() {
+            let own = &web.solve(hertz, false, &[chip], &[chip, far])[0];
+            for (own, theirs) in own.iter().zip([0, 1].map(|p| results.complex(p)[i])) {
+                let error = (*own - theirs).magnitude() / theirs.magnitude();
+                assert!(error < 1e-3, "{hertz}: {own:?}, {theirs:?}");
+            }
+        }
+    }
+
+    /// A coil and a capacitor without any loss would ring for ever.
+    #[test]
+    fn sharp_peaks() {
+        let mut web = Web::default();
+        let place = web.place(0, NetId(1));
+        for (henries, farads) in [(1e-5, 0.0), (0.0, 1e-7)] {
+            web.links.push((place, None, Link::Series { ohms: 1e-5, henries, farads }));
+        }
+        assert_eq!(web.brings(), [Brings::Steady]);
+        let hertz = 1.0 / (TAU * (1e-5_f64 * 1e-7).sqrt());
+        let ohms = web.solve(hertz, true, &[place], &[place])[0][0].magnitude();
+        // 10 ohms is what one step makes of it, and 5 times that some steps in a row.
+        assert!((ohms - 50.0).abs() < 1.0, "{ohms}");
+    }
+
+    /// Slow parts of a current pass a ripple unchanged, and its shape is kept.
+    #[test]
+    fn swing_through_a_resistor() {
+        let grid: Vec<f64> = (0..=96).map(|i| 1e4 * 10_f64.powf(f64::from(i) / 24.0)).collect();
+        let ohms = vec![Complex::from(0.1); grid.len()];
+        let volts = swing(&triangle(2.0, 0.3), 2e4, &grid, &ohms);
+        assert!((volts - 0.2).abs() < 0.004, "{volts}");
+    }
 }
