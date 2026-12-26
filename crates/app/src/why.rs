@@ -149,7 +149,8 @@ impl App {
     /// Takes the reasons that were found, and closes the answer once the board is another.
     pub(crate) fn hear_why(&mut self) {
         let Some(why) = self.asked.as_mut().and_then(|a| a.why.as_mut()) else { return };
-        let is_shown = self.doc.as_ref().is_some_and(|d| why.board.ptr_eq(&Arc::downgrade(&d.board)));
+        let is_shown =
+            self.doc.as_ref().is_some_and(|d| why.board.ptr_eq(&Arc::downgrade(&d.board)));
         if !is_shown {
             self.asked = None;
             return;
@@ -192,7 +193,8 @@ impl App {
         let marks = why.all.iter().flat_map(|b| {
             let ghost = b.fix.iter().flat_map(|f| &f.ghost);
             // What is new instead of what is there would lie over it.
-            let own = b.marks.iter().filter(|m| b.fix.as_ref().is_none_or(|f| !f.ghost.contains(m)));
+            let own =
+                b.marks.iter().filter(|m| b.fix.as_ref().is_none_or(|f| !f.ghost.contains(m)));
             own.map(|m| (m, color_of(b.verdict))).chain(ghost.map(move |m| (m, light)))
         });
         let marks: Vec<(&Mark, Color)> = marks.collect();

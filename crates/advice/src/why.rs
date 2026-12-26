@@ -915,7 +915,14 @@ impl About<'_> {
             let ends = [r.points[0], r.points[r.points.len() - 1]];
             r.layer == from && r.tracks != run.tracks && ends.iter().any(|&p| is_near(p, run.width))
         };
-        if has_area || is_plane || on.len() > 2 || self.runs.iter().any(is_along) {
+        // A line that has to have an impedance or a partner is meant for its layer, and so is a
+        // width that a rule asks for.
+        let it = a.intent.net(self.net);
+        let is_right = a.ruled.get(&(self.net, to));
+        let is_right = is_right.is_none_or(|r| r.width.clamp(run.width) == run.width);
+        let is_meant = it.ohms.is_some() || it.partner.is_some() || !is_right;
+        let is_shared = has_area || is_plane || on.len() > 2;
+        if is_meant || is_shared || self.runs.iter().any(is_along) {
             return OtherWay::Unknown;
         }
         // What is at the other end has to be reached from there as well.

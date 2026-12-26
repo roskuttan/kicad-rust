@@ -117,3 +117,7 @@ Enter clicks there. A new tool that follows `App::pointer` gets this for free.
 `?` says what is under the pointer, or what is selected, or what a button does, and pressed again it
 opens the lesson. The words are in `explain.rs`: first what such a thing is, then what this one does
 here. A new kind of thing needs a sentence there, and a new command its lesson in `asked.rs`.
+
+Reasons have a sign before them: a tick for good, `!` in `WARNING` for what could be better, `?` for
+what the board does not tell, none for a plain fact. What a repair would draw is on the board in
+`ui.light` before one clicks.

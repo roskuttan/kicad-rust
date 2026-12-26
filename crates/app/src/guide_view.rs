@@ -730,7 +730,10 @@ impl App {
     }
 
     /// Where the lines and areas of some marks are now.
-    pub(crate) fn lines_of<'a>(&self, marks: impl IntoIterator<Item = (&'a ecad_guide::Mark, Color)>) -> Marks {
+    pub(crate) fn lines_of<'a>(
+        &self,
+        marks: impl IntoIterator<Item = (&'a ecad_guide::Mark, Color)>,
+    ) -> Marks {
         let on = |p: Pt| self.shown_at(p);
         let mut lines: Vec<(Vec<[f32; 2]>, Color)> = Vec::new();
         for (mark, color) in marks {
