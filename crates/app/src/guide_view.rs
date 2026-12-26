@@ -312,6 +312,7 @@ impl App {
                 Piece::Buttons(vec![
                     ("Make the files".to_owned(), Click::Run(Command::Make)),
                     ("See it in 3D".to_owned(), Click::Run(Command::Space)),
+                    ("Smaller or cheaper".to_owned(), Click::Run(Command::Compare)),
                 ]),
             ];
         }
@@ -492,7 +493,9 @@ impl App {
     pub(crate) fn measure_prompt(&mut self, window: Area) {
         if self.panels && self.guide.is_open() {
             let w = self.rooms(window).prompt.w;
-            self.guide.height = self.laid_out(w).height();
+            if w > 0.0 {
+                self.guide.height = self.laid_out(w).height();
+            }
         }
     }
 

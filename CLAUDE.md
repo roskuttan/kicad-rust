@@ -63,13 +63,13 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Area | Next |
 | --- | --- |
 | Design checks | Teardrops switched on and off by a command and in the window (in work); then refill of only some zones |
-| Autorouter | No fast tracks over gaps in the ground (in work), fewer rounds on full boards, 12-layer boards, graphics card, blind vias, numbers against other routers |
+| Autorouter | A track width for each layer and wishes of a person (in work), no fast tracks over gaps in the ground, fewer rounds on full boards, 12-layer boards, graphics card, blind vias, numbers against other routers |
 | Placement | Vias in pads and buried vias for very small boards, names placed alike in equal circuits, vme-wren again once the router is faster |
 | Fast signals | Loss, eye diagrams and crosstalk (in work), then a virtual network analyzer: S-parameters, antennas and their matching, noise next to the limits |
 | Router | Parts that push tracks aside, BGA fanout |
 | Simulation | Drivers of motors and lines, level shifters and seven-segment digits from their data sheets (next), models from chip makers; more processors (ATmega328P and STM32F103 run) and ready modules; tolerances, static discharge, lost voltage in colours, digital parts of SPICE |
 | Importers | The rest of PADS (its own files, schematics, libraries), then others by use; STEP out |
 | Factory files | IPC-2581, ODB++, searchable text on boards |
-| Window | Finished layouts side by side (in work), then moving pictures of tools |
+| Window | Moving pictures of tools (next) |
 | Not started | Factory check with panels and cost, compare two versions of a design, several people on one board (on a server people run themselves), several boards in one project, rigid-flex, test and bring-up helper |
-| Never tried | A real graphics card (a download for a first try exists), Windows, macOS |
+| Never tried | Windows, macOS |

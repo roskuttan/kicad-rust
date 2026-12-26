@@ -368,3 +368,92 @@ fn others_keep_their_distance_from_a_line_of_a_pair() {
     let gaps = task.things.iter().filter(|t| t.is_copper).map(|t| task.gaps[t.gaps as usize][0].track);
     assert_eq!(gaps.collect::<Vec<_>>(), [300_000.0; 4]);
 }
+
+/// The board without anything on its back.
+fn one_layer() -> String {
+    r#"(zone (layer "B.Cu") (uuid "k") (hatch edge 0.5) (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+        (polygon (pts (xy 0 0) (xy 20 0) (xy 20 20) (xy 0 20))))"#.into()
+}
+
+#[test]
+fn nets_go_around_the_ends_of_others_when_there_is_no_other_way() {
+    let mut b = board(&CROSSING, &one_layer());
+    let found = routed(&mut b, 1);
+    assert_eq!((found.wanted, found.open.len(), found.copper.vias.len()), (4, 0, 0));
+    assert_eq!((open(&b), too_close(&b)), (0, 0));
+}
+
+#[test]
+fn what_has_to_cross_on_one_layer_is_left_open() {
+    // Each net reaches from edge to edge, so there is no way around.
+    let mut b = board(&[(0.9, 10.0, "A"), (19.1, 10.0, "A"), (10.0, 0.9, "B"), (10.0, 19.1, "B"), (5.0, 5.0, "C"), (15.0, 5.0, "C")], &one_layer());
+    let found = routed(&mut b, 1);
+    assert_eq!((found.wanted, found.open.len()), (3, 1));
+    assert_eq!((open(&b), too_close(&b)), (1, 0));
+}
+
+#[test]
+fn all_pads_of_a_fine_chip_get_out() {
+    // Between tracks of 0.2 mm that leave pads 0.4 mm apart there is just the distance they need.
+    let pad = |i: usize| {
+        let (x, y) = (if i < 7 { -2.0 } else { 2.0 }, (i % 7) as f64 * 0.4 - 1.2);
+        format!(r#"(pad "{i}" smd rect (at {x} {y}) (size 0.75 0.2) (layers "F.Cu") (net "N{i}") (uuid "u{i}"))"#)
+    };
+    let chip: String = (0..14).map(pad).collect();
+    // The others are in another order, so many have to cross.
+    let names: Vec<String> = [3, 0, 5, 1, 6, 2, 4, 10, 13, 8, 12, 7, 11, 9].map(|i| format!("N{i}")).into();
+    let others: Vec<(f64, f64, &str)> = names.iter().enumerate().map(|(i, n)| (if i < 7 { 3.0 } else { 17.0 }, 3.0 + 2.2 * (i % 7) as f64, n.as_str())).collect();
+    let mut b = board(&others, &format!(r#"(footprint "U" (layer "F.Cu") (uuid "u") (at 10 10) {chip})"#));
+    let found = routed(&mut b, 2);
+    assert_eq!((found.wanted, found.open.len()), (14, 0));
+    assert_eq!((open(&b), too_close(&b)), (0, 0));
+}
+
+#[test]
+fn ways_out_are_only_kept_where_there_is_room_for_them() {
+    let chip = |more: &str| {
+        let pad = |i: usize| format!(r#"(pad "{i}" smd rect (at {} 0) (size 0.2 0.75) (layers "F.Cu") (net "N{i}") (uuid "u{i}"))"#, i as f64 * 0.4);
+        let pads: String = (0..4).map(pad).collect();
+        let others: Vec<(f64, f64, String)> = (0..4).map(|i| (3.0 + 4.0 * i as f64, 17.0, format!("N{i}"))).collect();
+        let others: Vec<(f64, f64, &str)> = others.iter().map(|o| (o.0, o.1, o.2.as_str())).collect();
+        let b = board(&others, &format!(r#"(footprint "U" (layer "F.Cu") (uuid "u") (at 10 10) {pads}){more}"#));
+        let places = Places::new(&b);
+        let task = ecad_autoroute::task::Task::new(&b, &Rules::load(&b, &places), &places);
+        // How many at the upper and at the lower ends.
+        let kept = |is_up: bool| task.kept.iter().filter(|t| (t.solid.bounds.max.y < 10_000_000) == is_up).count();
+        (kept(true), kept(false))
+    };
+    assert_eq!(chip(""), (4, 4));
+    // Something above the second one: it has to turn there, so its neighbours must not be in its way.
+    let wall = r#"(footprint "R" (layer "F.Cu") (uuid "r") (at 10.4 9) (pad "1" smd rect (at 0 0) (size 0.2 0.2) (layers "F.Cu") (net "X") (uuid "r1")))"#;
+    assert_eq!(chip(wall), (1, 4));
+}
+
+#[test]
+fn copper_without_a_net_that_belongs_to_a_pad_does_not_shut_it_in() {
+    let antenna = r#"(footprint "AE" (layer "F.Cu") (uuid "a") (at 10 10) (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu") (net "A") (uuid "a1"))
+        (fp_poly (pts (xy 0 -1) (xy 2 -1) (xy 2 1) (xy 0 1)) (stroke (width 0) (type solid)) (fill yes) (layer "F.Cu") (uuid "a2")))"#;
+    let mut b = board(&[(3.0, 10.0, "A"), (10.0, 5.0, "B"), (10.0, 15.0, "B")], antenna);
+    let found = routed(&mut b, 1);
+    assert_eq!((found.wanted, found.open.len()), (2, 0));
+    // Others stay away from it.
+    let of_b = found.copper.tracks.iter().filter(|t| b.nets[t.net.0 as usize] == "B" && t.layer == Layer::F_CU);
+    let is_out = |p: Vec2| (p.x - 11e6).abs().max((p.y - 10e6).abs()) >= 1.29e6;
+    assert!(of_b.into_iter().all(|t| (0..=20).all(|i| is_out(t.a.vec() + (t.b - t.a).vec().scaled(i as f64 / 20.0)))));
+}
+
+#[test]
+fn the_lines_of_a_crystal_are_no_pair() {
+    let pairs = |value: &str, lib: &str, reference: &str| {
+        let part = |name: &str, lib: &str, value: &str, x: f64| format!(
+            r#"(footprint "{lib}" (layer "F.Cu") (uuid "{name}") (at {x} 10) (property "Reference" "{name}") (property "Value" "{value}")
+            (pad "1" smd rect (at 0 -1) (size 1 1) (layers "F.Cu") (net "X_P") (pinfunction "XIN") (uuid "{name}1"))
+            (pad "2" smd rect (at 0 1) (size 1 1) (layers "F.Cu") (net "X_N") (pinfunction "XOUT") (uuid "{name}2"))
+            (pad "3" smd rect (at 0 3) (size 1 1) (layers "F.Cu") (net "GND") (uuid "{name}3")))"#);
+        let parts = part("U1", "Package_SO:SOIC-8", "MCU", 5.0) + &part(reference, lib, value, 15.0);
+        let b = Board::parse(format!("{START}{parts})")).unwrap();
+        let places = Places::new(&b);
+        ecad_autoroute::task::Task::new(&b, &Rules::load(&b, &places), &places).pairs.len()
+    };
+    assert_eq!((pairs("USB", "Connector:USB", "J1"), pairs("32.768kHz", "Crystal:Crystal_SMD", "Y1")), (1, 0));
+}

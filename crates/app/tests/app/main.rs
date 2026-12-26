@@ -41,6 +41,7 @@ mod sketch;
 mod space;
 #[cfg(target_os = "linux")]
 mod start;
+mod tiny;
 mod tracks;
 mod typing;
 mod update;

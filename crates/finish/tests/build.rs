@@ -3,7 +3,7 @@
 use ecad_board::{BLANK, Board};
 use ecad_compute::{Choice, Compute, Watch};
 use ecad_arrange::Form;
-use ecad_finish::{About, Aim, Allowed, Built, build, files, layouts};
+use ecad_finish::{About, Aim, Allowed, Ask, Built, build, files, layouts};
 use ecad_library::{Libraries, Places};
 use ecad_schematic::Design;
 use std::fs;
@@ -164,8 +164,7 @@ fn a_schematic_gives_several_boards_to_choose_from() {
         &path,
         &to,
         &libraries,
-        Form::Round,
-        Allowed { both_sides: true, ..Allowed::NONE },
+        Ask { form: Form::Round, allowed: Allowed { both_sides: true, ..Allowed::NONE }, ..Ask::default() },
         &Compute::new(Choice::default()),
         &Watch::default(),
         &mut |l| seen.push(l.name.clone()),
@@ -183,6 +182,19 @@ fn a_schematic_gives_several_boards_to_choose_from() {
         let board = Board::open(&to.join(&l.name).join("p.kicad_pcb")).unwrap();
         assert_eq!(board.footprints.len(), 12);
     }
+    // Beginning with one of them, only smaller ones are made, and the page stays as it is.
+    let file = path.with_extension("kicad_pcb");
+    let text = fs::read_to_string(to.join("usual/p.kicad_pcb")).unwrap();
+    fs::write(&file, text.replace("\"A4\"", "\"A3\"")).unwrap();
+    let begin = Board::open(&file).unwrap();
+    let again = folder.0.join("again");
+    let ask = Ask { allowed: Allowed::NONE, begin: Some(&begin), only_smaller: true, ..Ask::default() };
+    let (compute, watch) = (Compute::new(Choice::default()), Watch::default());
+    let smaller = layouts(&design, &path, &again, &libraries, ask, &compute, &watch, &mut |_| ()).unwrap();
+    assert_eq!(smaller[0].facts, all[0].facts);
+    assert!(smaller.len() == 2 && smaller[1].uses == Allowed::NONE);
+    assert!(smaller[1].built.board.doc.write(Default::default()).contains("\"A3\""));
+    assert_eq!(fs::read_dir(&again).unwrap().count(), 1);
     // Nothing is left of tries that were not worth it.
     assert_eq!(fs::read_dir(&to).unwrap().count(), all.len());
 }

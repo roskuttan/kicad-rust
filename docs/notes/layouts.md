@@ -1,8 +1,16 @@
 # Several finished boards of one schematic
 
-- State 2026-12-26. `ecad layouts SCHEMATIC [--to FOLDER] [--round] [--keep packages|one-side|tracks|layers|all] [--seconds N]`, engine `ecad_finish::layouts`. Not in the window yet.
+- State 2026-12-26. `ecad layouts SCHEMATIC [--to FOLDER] [--round] [--keep packages|one-side|tracks|layers|all] [--seconds N]`, engine `ecad_finish::layouts`. In the window: Alt F8.
 - Every board is placed, routed, filled and checked to the end before it gets a name, so "smallest", "cheapest" and "coolest" are measured, not estimated. Each lies in its own folder with its own project file, as the design rules are read from beside the board.
 - `made` is called with each board as soon as it is done, so a window can show them one by one. `Facts` has size, area, layers, vias, tracks, warmth, open connections, faults and tips; `Layout::why` what sets a board apart, `extras` what about it costs more, `Built::swaps` the packages that were changed.
+
+## In the window (`compare.rs`)
+- Alt F8, "Smaller or cheaper" on the finished board, or "Show smaller boards" where "Why?" on the board's edge says how large it is and what its parts need.
+- The boards stand at one scale beside the present one, which is `Ask::begin`: it is not made again, and its page and settings go to the others. The smallest is picked until somebody picks. Four ticks are `Allowed`; what is ticked off hides its boards at once, more ticks search again. Boards are searched in a temporary folder of ours that is removed afterwards.
+- Taking one is one change: `Board::in_place_of`, packages in the schematic (`Along`), and the rules. One undo takes all three back. Taking a second board first undoes the first.
+- Rules: a board with fine tracks needs other settings in its project. `Board::beside` holds them until it is saved, then `keep_sizes` (`fine.rs`) writes only the sizes of the usual class and the limits into the project; `ecad_classes::keep` writes the classes of fast signals. The board that was replaced gets its own in `beside` too, so undo and save brings them back.
+- The panel says what the present board has and the other one lacks, such as drawings that somebody made.
+- Checked with KiCad 11: taken and saved, the lamp (8.5 × 6 mm) and ecc83 (55.5 × 25.5 mm) have no errors.
 
 ## Steps to a smaller board
 - In this order: closer parts, smaller packages for resistors and capacitors, parts on both sides, tracks of 0.12 mm with vias of 0.45/0.2, two layers more. A person says what may be given up (`Allowed`).
@@ -39,4 +47,5 @@ KiCad 11 finds no errors and nothing open on any of these boards but the usual b
 - It takes 1 to 9 minutes on 4 cores, nearly all of it in the router.
 
 ## Next
+- In the window: round and other shapes among the boards.
 - The smallest ring or L (`ecad-outline` has those shapes; `ecad make --shape` places in them), sockets at any angle on round boards, vias in pads, blind and buried vias, smaller packages of chips.

@@ -42,6 +42,8 @@ Goal: very accurate, no LLM, one click without setup. Report numbers honestly, a
 - KiCad 11 `pcb drc` on the output: look only at errors between two different parts that moved.
 - StickHub is an outlier: its human layout has 116 overlapping courtyards and chips at 45 degrees. We keep courtyards legal and lose there.
 
+- Layouts are compared once their fast lines have their lengths (`with_lengths` in `trial.rs`, by `ecad-tune`). One where some cannot get them loses, and another is searched first, then a larger board.
+
 ## Who uses it
 - The window calls `arrange`, `adapt` and `old_tracks`; the EMC guide calls `place_near`.
 - Boards where our placement routes worse than the human one are good cases to calibrate `ecad-congest` with.
