@@ -45,5 +45,5 @@
 ## Not done
 
 - `ecad route` and tracks laid by hand on a board that was not made by us only go by the gaps if the project has them as rules. The warning before the files comes all the same.
-- Tracks end at 1.5 mm, which is not enough for 10 A.
+- Tracks end at 3 mm (`WIDTHS` of the router). At 10 A that gets warm on usual copper.
 - The rules write the way along the surface as clearance as well, as the router did not know slots when this was made.
