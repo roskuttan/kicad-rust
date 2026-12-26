@@ -180,13 +180,14 @@ impl<'a> View<'a> {
     }
 
     /// Whether a net is called like the lower side of a battery that something can cut off from
-    /// ground: `BAT-`, `BATT_N`, `B-`.
+    /// ground, `BAT-`, `BATT_N` or `B-`, or is where the current of a module goes back.
     pub fn is_low(&self, net: NetId) -> bool {
         let name = self.net_name(net).rsplit('/').next().unwrap_or("").to_uppercase();
         let ends = ["_NEG", "NEG", "_N", "_MINUS", "MINUS", "-"];
         let bare = ends.iter().find_map(|end| name.strip_suffix(end));
         let batteries = ["B", "BAT", "BATT", "BATTERY", "VBAT", "CELL", "PACK", "LIPO"];
         bare.is_some_and(|b| batteries.contains(&b.trim_end_matches(['_', ' '])))
+            || self.is_return(net)
     }
 
     /// Whether only one part and capacitors are at a net, as where a chip makes a supply for itself.

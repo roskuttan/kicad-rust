@@ -14,6 +14,7 @@
 
 mod found;
 mod old;
+pub mod sheet;
 mod store;
 
 pub use found::{Found, LeftOut, Part};

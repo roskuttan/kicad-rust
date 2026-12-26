@@ -3,7 +3,7 @@
 //! The numbers are chosen so that parts on the boards that makers measure on (JESD51-7, EN 140400)
 //! get as warm as their data sheets say. Parts in the same package differ by up to a third.
 
-use ecad_board::{Footprint, PadKind};
+use ecad_board::{Footprint, Layer, PadKind};
 use ecad_geom::{MM, Rect};
 use std::collections::BTreeMap;
 
@@ -121,6 +121,26 @@ fn plugged(f: &Footprint, name: &str) -> Option<f64> {
     (w.max(h) > OWN_BOARD && f.pads.len() > 20).then(|| 1.0 / (BOTH_SIDES * w * h))
 }
 
+/// What still air and the glow take from a case for each square millimetre and degree, in watts.
+const CASE: f64 = 12e-6;
+
+/// The way to the air of a potted power module, which loses its warmth over its case. It is about as
+/// high as the shorter of its sides, but not lower than 10 mm and not higher than 20 mm.
+fn potted(f: &Footprint, lib: &str) -> Option<f64> {
+    let is_one = lib.starts_with("CONVERTER") && f.pads.iter().any(|p| p.kind == PadKind::ThroughHole);
+    if !is_one {
+        return None;
+    }
+    let front = if f.side == Layer::B_CU { Layer::B_COURTYARD } else { Layer::F_COURTYARD };
+    let (w, h) = ecad_shape::closed::courtyard(f, front).area.bounds().size();
+    let [w, h] = [w, h].map(|v| v as f64 / f64::from(MM) - 0.5);
+    if w < 5.0 || h < 5.0 {
+        return None;
+    }
+    let high = w.min(h).clamp(10.0, 20.0);
+    Some(1.0 / (CASE * (w * h + 2.0 * high * (w + h))))
+}
+
 impl Paths {
     pub fn of(f: &Footprint) -> Paths {
         let lib = f.lib_id.to_uppercase();
@@ -150,7 +170,7 @@ impl Paths {
             // The pins of connectors are long and thin.
             return Paths { leads: leads.max(20.0), bed: None, air: Some(air) };
         }
-        let air = (is_through && has(&["DIP"])).then_some(150.0);
+        let air = potted(f, &lib).or((is_through && has(&["DIP"])).then_some(150.0));
         Paths { leads, bed, air }
     }
 }

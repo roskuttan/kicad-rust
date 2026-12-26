@@ -12,6 +12,7 @@ mod write;
 
 pub use group::Group;
 pub use lines::{Class, Line, Smallest};
+pub use write::{set_block, set_classes};
 
 use ecad_advice::Advisor;
 use ecad_board::{Beside, Board, NetId};

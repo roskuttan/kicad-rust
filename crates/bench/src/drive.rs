@@ -144,11 +144,10 @@ impl Builder<'_> {
         let v = self.view;
         let is_one =
             |part: u32| known::chip(&v.names(part)).is_some_and(|k| k.kind == ChipKind::Protector);
-        if (0..self.parts.len() as u32).any(is_one) {
-            return;
-        }
+        let is_guarded = (0..self.parts.len() as u32).any(is_one);
         for net in (0..v.board.nets.len() as u32).map(NetId).filter(|&n| v.is_low(n)) {
-            if !v.on(net).is_empty() {
+            // What is isolated has no other way, so that no current flows here.
+            if !v.on(net).is_empty() && (!is_guarded || v.is_return(net)) {
                 self.add(NOBODY, Does::Switch { ohms: 0.02 }, [End::Net(net), End::Ground]);
             }
         }

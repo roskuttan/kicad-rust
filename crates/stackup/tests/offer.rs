@@ -157,6 +157,21 @@ fn a_choice_is_written_the_way_kicad_keeps_it() {
 }
 
 #[test]
+fn colours_stay_with_another_choice() {
+    let board = joined(&["GND", "+3V3"]);
+    let offer = of(&board);
+    let plain = with_layers(&board, &offer.with(2)).doc.write(Default::default());
+    assert!(plain.contains("(copper_finish \"None\")"), "{plain}");
+    let flat: String = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let black = flat.replace("(type \"Top Solder Mask\")", "(type \"Top Solder Mask\") (color \"Black\")");
+    let black = black.replace("(copper_finish \"None\")", "(copper_finish \"ENIG\")");
+    assert_ne!(black, flat);
+    let new = with_layers(&Board::parse(black).unwrap(), &offer.with(4)).doc.write(Default::default());
+    assert_eq!(new.matches("(color \"Black\")").count(), 1, "{new}");
+    assert!(new.contains("(copper_finish \"ENIG\")"), "{new}");
+}
+
+#[test]
 fn widths_are_those_of_a_maker() {
     // JLCPCB's help page 331 has these results of its own calculator for a board of two layers.
     const MIL: f64 = 25_400.0;

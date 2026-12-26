@@ -476,7 +476,7 @@ impl App {
     }
 
     /// A box on the board as an area of the window, in points.
-    fn on_screen(&self, r: Rect) -> Area {
+    pub(crate) fn on_screen(&self, r: Rect) -> Area {
         let k = f64::from(self.ui.scale);
         let at = |p: Pt| self.camera.to_screen([f64::from(p.x), f64::from(p.y)]).map(|v| v / k);
         let ([ax, ay], [bx, by]) = (at(r.min), at(r.max));

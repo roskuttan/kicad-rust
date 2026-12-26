@@ -83,6 +83,11 @@ fn tell(f: &Proposal, why: bool) {
     if !names.is_empty() {
         println!("  no room for {}", names.join(", "));
     }
+    let names = f.moves.iter().filter(|m| f.on_others.contains(&m.node)).map(|m| m.reference.as_str());
+    let names: Vec<&str> = names.collect();
+    if !names.is_empty() {
+        println!("  something is in the way where a person wants {}", names.join(", "));
+    }
     if why {
         let mut moves: Vec<_> = f.moves.iter().collect();
         moves.sort_by_key(|m| (m.reference.len(), &m.reference));

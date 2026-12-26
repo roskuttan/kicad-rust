@@ -28,6 +28,7 @@ pub(crate) use analog::amplifier;
 
 use crate::element::End;
 use crate::known::{self, ChipKind};
+use crate::module;
 use crate::time::{Made, Waits};
 use crate::triangle;
 use crate::view::View;
@@ -736,7 +737,7 @@ pub(crate) fn fit(view: &View, part: u32) -> Option<wired::Fit> {
 
 /// How a chip of a library would do its work on a running board, by its names and the numbers and
 /// names of its pins. None if it would only take its current.
-pub fn work_of(names: &str, pins: &[(&str, &str, PinKind)]) -> Option<&'static str> {
+pub fn work_of(names: &str, about: &str, pins: &[(&str, &str, PinKind)]) -> Option<&'static str> {
     let names = names.to_uppercase();
     let legs = || -> Vec<wired::Leg> {
         let leg = |(number, name, kind): &(&str, &str, PinKind)| {
@@ -753,6 +754,9 @@ pub fn work_of(names: &str, pins: &[(&str, &str, PinKind)]) -> Option<&'static s
         if is_regulator {
             return Some("regulator");
         }
+    }
+    if module::is_module(&names, about, pins) {
+        return Some("module");
     }
     let known = known::chip(&names).map(|k| k.kind);
     Some(match known {

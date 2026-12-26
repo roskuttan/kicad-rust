@@ -2,8 +2,10 @@
 
 use crate::document::{Document, Target};
 use crate::facts::Unit;
+use crate::keep;
 use crate::measure;
 use crate::pages::{Owner, Pages, What};
+use ecad_arrange::FIELD;
 use ecad_board::{EditError, Footprint, Layer, NetId, Text};
 use ecad_edit::values::{format_angle, set_value};
 use ecad_geom::{Angle, Nm, Pt, format_mm, pt};
@@ -40,6 +42,8 @@ pub enum Setting {
     Fitted,
     InPartsList,
     OnBoard,
+    /// Where a person wants a part.
+    Place,
 }
 
 /// How a setting is changed.
@@ -66,7 +70,7 @@ pub(crate) fn shape_name(s: Shape) -> &'static str {
 }
 
 impl Setting {
-    fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         match self {
             Setting::Reference => "name",
             Setting::Value => "value",
@@ -86,6 +90,7 @@ impl Setting {
             Setting::Layer => "layer",
             Setting::Shape => "shape",
             Setting::Fitted | Setting::InPartsList | Setting::OnBoard => "use",
+            Setting::Place => "place",
         }
     }
 
@@ -129,6 +134,7 @@ impl Document {
                 ("X", X),
                 ("Y", Y),
                 ("Rotation", Angle),
+                ("Place", Place),
                 ("Fitted", Fitted),
             ]),
             Target::Item(i) => match self.item(i).source {
@@ -166,11 +172,13 @@ impl Document {
                     ("Value", Value),
                     ("X", X),
                     ("Y", Y),
+                    ("Place", Place),
                     ("Fitted", Fitted),
                     ("In the parts list", InPartsList),
                     ("On the board", OnBoard),
                 ]);
-                let own = s.fields.iter().filter(|f| f.name != "Reference" && f.name != "Value");
+                let has_row = |name: &str| ["Reference", "Value", FIELD].contains(&name);
+                let own = s.fields.iter().filter(|f| !has_row(&f.name));
                 all.extend(own.map(|f| (f.name.clone(), Field(f.name.clone()))));
                 all
             }
@@ -226,6 +234,7 @@ impl Document {
                 Control::Choose(all.map(|r| r.name.clone()).collect())
             }
             Setting::Net => Control::Choose(self.nets_by_size()),
+            Setting::Place => Control::Choose(keep::choices(!self.is_schematic())),
             Setting::Words => {
                 let is_long = |t: &Target| match (&self.pages, *t) {
                     (Some(p), t) => matches!(self.meant(p, t), Meant::Note(_)),
@@ -266,6 +275,7 @@ impl Document {
                     Setting::Field(_) => Some(f.lib_id.clone()),
                     Setting::X | Setting::Y => place(f.transform.translate),
                     Setting::Angle => Some(format_angle(f.transform.rotate)),
+                    Setting::Place => Some(keep::field_of(f).to_owned()),
                     Setting::Fitted => {
                         Some(if f.has_attribute("dnp") { "no" } else { "yes" }.to_owned())
                     }
@@ -337,6 +347,7 @@ impl Document {
                 match s {
                     Setting::Value => field(o, "Value"),
                     Setting::Field(name) => field(o, name),
+                    Setting::Place => field(o, FIELD),
                     Setting::X => Some(unit.length(symbol.at.x as f64)),
                     Setting::Y => Some(unit.length(symbol.at.y as f64)),
                     Setting::Fitted => yes(!symbol.dnp),
@@ -529,6 +540,8 @@ impl Document {
         if let Some(done) = self.set_in_variant(targets, s, &new, &label) {
             return done;
         }
+        let field = Setting::Field(FIELD.to_owned());
+        let s = if *s == Setting::Place { &field } else { s };
         let done = match self.is_schematic() {
             true => self.set_on_page(targets, s, &new, &label),
             false => self.set_on_board(targets, s, &new, &label),
@@ -830,7 +843,9 @@ impl New {
                     return Err("This needs a name".to_owned());
                 }
             }
-            Setting::Value | Setting::Field(_) => new.text = text.trim().to_owned(),
+            Setting::Value | Setting::Field(_) | Setting::Place => {
+                new.text = text.trim().to_owned()
+            }
             Setting::Words => {
                 new.text = text.trim_end().to_owned();
                 if new.text.trim().is_empty() {

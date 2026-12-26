@@ -771,6 +771,53 @@ fn parts_go_where_a_person_wants_them() {
     }
 }
 
+/// Every part says that it is to stay where it is, and all are placed anew.
+#[test]
+fn parts_stay_where_a_person_keeps_them() {
+    let options = Options { count: 1, room: 3.0, ..Options::default() };
+    let mut first = with_fields(&new_board(), &[("R1", wish::FIELD, "back turned 90 at 12 8")]);
+    let best = arrange(&first, Roles::of(&first), &options, &|_| true).remove(0);
+    first.edit("Place", |e| best.apply(e)).unwrap();
+    let here = Here::of(&first).unwrap();
+    let wishes: Vec<Wish> = first.footprints.iter().map(|f| here.wish(f)).collect();
+    let of = |name: &str| wishes[first.footprints.iter().position(|f| f.reference() == name).unwrap()].to_string();
+    assert_eq!(of("R1"), "at 12 8 back turned 90");
+    assert!(of("J1").contains(" edge "), "{}", of("J1"));
+    let mut again = first.clone();
+    again.edit("Keep", |e| {
+        let all: Vec<_> = e.board().footprints.iter().map(|f| f.node).collect();
+        all.iter().zip(&wishes).try_for_each(|(n, w)| e.set_field(*n, wish::FIELD, &w.to_string()))
+    }).unwrap();
+    assert_eq!(broken(&again), []);
+    // Moved away, they find back.
+    again.edit("Move", |e| {
+        let all: Vec<_> = e.board().footprints.iter().map(|f| f.node).collect();
+        all.iter().enumerate().try_for_each(|(i, n)| e.translate(&[*n], pt(i as i32 * MM, MM)))
+    }).unwrap();
+    let best = arrange(&again, Roles::of(&again), &Options { count: 1, ..Options::default() }, &|_| true).remove(0);
+    again.edit("Place", |e| best.apply(e)).unwrap();
+    for (a, b) in first.footprints.iter().zip(&again.footprints) {
+        let away = a.transform.translate.distance(b.transform.translate);
+        assert!(away < 2_000.0 && a.side == b.side, "{}: {} became {}", a.reference(), here.wish(a), here.wish(b));
+        assert_eq!(a.transform.rotate.normalized(), b.transform.rotate.normalized(), "{}", a.reference());
+    }
+}
+
+/// A place that was named exactly counts, also if something is there. Then that is said.
+#[test]
+fn says_what_is_in_the_way_of_a_named_place() {
+    let plain = board();
+    let here = Here::of(&plain).unwrap();
+    let chip = plain.footprints.iter().find(|f| f.reference() == "U1").unwrap();
+    let wish = here.wish(chip).to_string();
+    let board = with_fields(&plain, &[("C1", wish::FIELD, &wish)]);
+    let node = board.footprints.iter().find(|f| f.reference() == "C1").unwrap().node;
+    let options = Options { only: Some(HashSet::from([node])), ..Options::default() };
+    let found = arrange(&board, Roles::of(&board), &options, &|_| true);
+    assert_eq!(found[0].on_others, [node], "{wish}");
+    assert!(found[0].no_room.is_empty());
+}
+
 #[test]
 fn says_what_is_not_as_wanted() {
     let mut board = with_fields(&board(), &[

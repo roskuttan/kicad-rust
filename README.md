@@ -21,6 +21,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `fill` | Pours the copper of zones, with the same points as KiCad |
 | `teardrop` | Copper that widens the ends of tracks towards pads, vias and wider tracks, in the same places and shapes as KiCad |
 | `drc` | Finds what breaks the design rules of a board, with KiCad's words and numbers |
+| `isolation` | Finds what carries the mains and which parts isolate, how far apart that has to be by IEC 60664-1, and where a board has less |
 | `route` | Lays and drags tracks, vias and differential pairs that go around others or push them aside, like KiCad's router |
 | `tune` | Makes tracks of a whole board as long as its rules and its fast pairs need, with calm shapes where there is room |
 | `autoroute` | Routes whole boards by itself: plans all nets at once, settles their fights, pulls the tracks tight, and says what could not be connected and where |
@@ -28,6 +29,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |
 | `arrange` | Finds good places for the parts: searches many layouts at once and gives the best few, with a reason for each part. New boards get an outline, connectors at its edge and holes in its corners. Circuits that repeat are laid out alike, also without a repeated sheet, radio parts go under their metal shield, and knobs and connectors stand in rows. The names of the parts go where they can be read. Can route the best few to see which one really is the best |
 | `outline` | The shape of a board: rectangle, round corners, circle, ring or L with typed sizes, found again on any board, or an outline with holes from a DXF drawing of the case |
+| `mend` | Repairs mistakes on a board: works each repair out on a copy, checks everything again, and only offers what works. In the list of mistakes and as `ecad repair` |
 | `guide` | What a design still needs and why: open points as tips, short [lessons](crates/guide/lessons/en), and courses that build a real board |
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `solid` | Reads the 3D models of parts, STEP and VRML, as triangles with colours |
@@ -87,6 +89,7 @@ cargo run --release -p ecad-cli -- vna board.kicad_pcb   # what a network analyz
 cargo run --release -p ecad-cli -- roles board.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb -o placed.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb --route -o routed.kicad_pcb
+cargo run --release -p ecad-cli -- parts get TPS54331DR   # you save its datasheet, the part is made from it
 cargo run --release -p ecad-cli -- layouts project.kicad_sch   # finished boards to choose from: smallest, cheapest, coolest
 cargo run --release -p ecad-cli -- fix project.kicad_sch J1 left edge 12   # where you want a part; the rest goes around it
 cargo run --release -p ecad-cli -- heights project.kicad_pcb front 5     # how tall parts may be, and how tall they are

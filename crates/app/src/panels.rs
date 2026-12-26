@@ -264,8 +264,9 @@ impl App {
 
     /// Buttons in a row: icon, whether it can be used, whether it is lit, and what it does.
     fn tools(&mut self, mut row: Area, tools: &[(Icon, bool, bool, Command)]) {
+        let step = TOOL.min(row.w / tools.len().max(1) as f32);
         for &(icon, usable, lit, command) in tools {
-            let place = row.cut_left(TOOL).inset(1.0, 0.0);
+            let place = row.cut_left(step).inset(1.0, 0.0);
             if !usable {
                 self.ui.icon(place, icon, 18.0, theme::FAINT.fade(0.5));
             } else if self.ui.icon_button(command.name(), place, icon, lit) {
@@ -290,6 +291,9 @@ impl App {
             (Icon::Copy, free, false, Command::Duplicate),
         ];
         if !doc.is_schematic() {
+            let is_part = |t: &Target| matches!(t, Target::Part(_));
+            let has_parts = doc.selection.iter().any(is_part);
+            tools.push((Icon::Pin, has_parts, self.has_place(), Command::Keep));
             tools.push((Icon::Lock, !only_nets, locked, Command::Lock));
         }
         tools.push((Icon::Delete, !locked, false, Command::Delete));

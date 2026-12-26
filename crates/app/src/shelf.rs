@@ -175,6 +175,12 @@ fn kind_of_value(word: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether a library in the program is KiCad's, and not one of our own.
+fn is_kicads(library: &str) -> bool {
+    let pack = ecad_library::pack::of_kicad();
+    pack.symbols.iter().chain(&pack.footprints).any(|l| l.name == library)
+}
+
 /// `R`, `R_US` and `C_Small`, but not `R_Photo`.
 fn is_plain(kind: &str, name: &str) -> bool {
     let rest = name.strip_prefix(kind);
@@ -270,6 +276,7 @@ impl Shelf {
             Scope::Project => "This project",
             Scope::User if from.name == OWN_LIBRARY => "Added by you",
             Scope::User => "Your libraries",
+            Scope::BuiltIn if !is_kicads(&from.name) => "Made from its datasheet, built in",
             Scope::BuiltIn => "KiCad's library, built in",
         })
     }
