@@ -765,6 +765,7 @@ dependencies = [
  "ecad-shape",
  "ecad-space",
  "ecad-tune",
+ "ecad-update",
  "rayon",
  "serde_json",
 ]
