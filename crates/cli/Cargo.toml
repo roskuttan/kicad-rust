@@ -21,6 +21,7 @@ ecad-casing.workspace = true
 ecad-channel.workspace = true
 ecad-antenna.workspace = true
 ecad-vna.workspace = true
+ecad-noise.workspace = true
 ecad-classes.workspace = true
 ecad-datasheet.workspace = true
 ecad-compute.workspace = true
@@ -56,7 +57,7 @@ ecad-signal.workspace = true
 ecad-sim.workspace = true
 ecad-simulate.workspace = true
 ecad-space.workspace = true
-ecad-library.workspace = true
+ecad-library = { workspace = true, features = ["net"] }
 ecad-mend.workspace = true
 ecad-migrate.workspace = true
 ecad-trace.workspace = true

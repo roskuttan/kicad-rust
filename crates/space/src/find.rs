@@ -3,6 +3,7 @@
 use crate::Source;
 use ecad_board::Board;
 use ecad_library::Places;
+use ecad_sexpr::NodeId;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -26,15 +27,17 @@ impl Finder {
         Finder { places, ..Finder::default() }
     }
 
-    pub fn find(&mut self, board: &Board, name: &str) -> Option<Source> {
+    /// A model of this footprint. Files that are inside are in the footprint or in the board.
+    pub fn find(&mut self, board: &Board, footprint: NodeId, name: &str) -> Option<Source> {
         if let Some(inside) = name.strip_prefix("kicad-embed://") {
             let doc = &board.doc;
-            let all = doc.find(doc.root(), "embedded_files")?;
             let word = |f, what| Some(doc.text(doc.arg(doc.find(f, what)?, 0)?).into_owned());
-            let file = doc
-                .find_all(all, "file")
-                .find(|f| word(*f, "name").is_some_and(|n| n == inside))?;
-            let sum = word(file, "checksum").unwrap_or_default();
+            let is_it = |f: &NodeId| word(*f, "name").is_some_and(|n| n == inside);
+            let look = |node| {
+                let file = doc.find_all(doc.find(node, "embedded_files")?, "file").find(is_it)?;
+                Some(word(file, "checksum").unwrap_or_default())
+            };
+            let sum = look(footprint).or_else(|| look(doc.root()))?;
             return Some(Source::Embedded(inside.to_owned(), sum));
         }
         if let Some(found) = self.known.get(name) {
@@ -153,7 +156,7 @@ mod tests {
     fn has_models_without_kicad() {
         let board = Board::parse("(kicad_pcb (version 20240108))").unwrap();
         let mut finder = Finder::default();
-        let mut find = |name: &str| match finder.find(&board, name) {
+        let mut find = |name: &str| match finder.find(&board, board.doc.root(), name) {
             Some(Source::BuiltIn(i)) => ecad_models::built_in().names().nth(i),
             _ => None,
         };
@@ -182,7 +185,7 @@ mod tests {
         };
         let mut finder = Finder::new(places);
         let board = Board::parse("(kicad_pcb (version 20240108))").unwrap();
-        let mut find = |name: &str| match finder.find(&board, name) {
+        let mut find = |name: &str| match finder.find(&board, board.doc.root(), name) {
             Some(Source::File(p)) => {
                 p.strip_prefix(&library).ok().map(|p| p.to_string_lossy().replace('\\', "/"))
             }

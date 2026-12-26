@@ -1,6 +1,6 @@
 use crate::footprints::packed;
-use crate::pack::{built_in, tight};
-use crate::{Libraries, Library, LibraryError, Scope};
+use crate::pack::{Pack, tight};
+use crate::{Libraries, Library, LibraryError};
 use ecad_sexpr::markup::unescape;
 use ecad_sexpr::{Doc, NodeId, Style};
 use rayon::prelude::*;
@@ -62,8 +62,7 @@ pub struct Symbol {
 impl Library {
     /// Reads a symbol library: a file, or a folder of them.
     pub fn read_symbols(&self) -> Result<SymbolLibrary, LibraryError> {
-        if self.scope == Scope::BuiltIn {
-            let pack = built_in();
+        if let Some(pack) = &self.pack {
             let own = packed(&pack.symbols, self)?;
             let texts =
                 pack.texts(own).map_err(|e| LibraryError::File(self.name.clone().into(), e))?;
@@ -170,9 +169,8 @@ fn packed_path(library: &str, name: &str) -> PathBuf {
     PathBuf::from(format!("{library}.kicad_symdir/{name}.kicad_sym"))
 }
 
-/// A symbol of the program's own libraries, read with only those that it is based on.
-fn built_in_symbol(library: &Library, name: &str) -> Result<Symbol, LibraryError> {
-    let pack = built_in();
+/// A symbol of a pack, read with only those that it is based on.
+fn packed_symbol(library: &Library, pack: &Pack, name: &str) -> Result<Symbol, LibraryError> {
     let own = packed(&pack.symbols, library)?;
     let missing = |name: &str| LibraryError::NotFound {
         library: library.name.clone(),
@@ -202,11 +200,11 @@ fn built_in_symbol(library: &Library, name: &str) -> Result<Symbol, LibraryError
 
 impl Library {
     /// Reads a single symbol. This is quick for libraries that are part of the program; of others
-    /// it reads all.
+    /// it reads all. One from a pack outside may have to be loaded first.
     pub fn symbol(&self, name: &str) -> Result<Symbol, LibraryError> {
-        match self.scope {
-            Scope::BuiltIn => built_in_symbol(self, name),
-            _ => {
+        match &self.pack {
+            Some(pack) => packed_symbol(self, pack, name),
+            None => {
                 let folder = self.place()?;
                 let single = folder.is_dir().then(|| symbol_in_folder(&self.name, folder, name));
                 match single.flatten() {
@@ -220,8 +218,8 @@ impl Library {
     /// The symbols in this library by the names that files write, with what a chooser shows of
     /// them.
     pub fn symbol_infos(&self) -> Result<Vec<(String, SymbolInfo)>, LibraryError> {
-        if self.scope == Scope::BuiltIn {
-            let library = packed(&built_in().symbols, self)?;
+        if let Some(pack) = &self.pack {
+            let library = packed(&pack.symbols, self)?;
             return Ok(library.parts.iter().map(|p| (p.name.clone(), p.info.clone())).collect());
         }
         let place = self.place()?;
@@ -271,7 +269,8 @@ impl SymbolLibrary {
         self.add_text(path, text)
     }
 
-    fn add_text(&mut self, path: &Path, text: String) -> Result<(), LibraryError> {
+    /// Adds the symbols of a file with this text.
+    pub fn add_text(&mut self, path: &Path, text: String) -> Result<(), LibraryError> {
         let doc = Doc::parse(text).map_err(|e| LibraryError::Syntax(path.to_owned(), e))?;
         if doc.head(doc.root()) != Some("kicad_symbol_lib") {
             return Err(LibraryError::WrongFile(path.to_owned()));

@@ -288,6 +288,19 @@ impl Solved<'_> {
         (0..n).map(mean).collect()
     }
 
+    /// The charge that each track of a stretch holds, in coulombs.
+    pub fn held(&self, stretch: usize, volts: &[Complex]) -> Vec<Complex> {
+        let (points, admittance) = (&self.loaded.network.parts[stretch].1, &self.admittances[stretch]);
+        let n = points.len() / 2;
+        let into = |i: usize| {
+            let each = points.iter().enumerate().map(|(j, &p)| admittance.at(i, j) * volts[p]);
+            each.fold(ZERO, |a, b| a + b)
+        };
+        // What goes in at both ends stays there until the voltage turns.
+        let per = Complex::new(0.0, -1.0 / (TAU * self.hertz));
+        (0..n).map(|i| (into(i) + into(i + n)) * per).collect()
+    }
+
     pub fn scattering(&mut self) -> Square {
         let ports = self.loaded.ports.clone();
         let mut out = Square::zero(ports.len());

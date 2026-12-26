@@ -41,6 +41,7 @@ ecad-channel = { path = "crates/channel" }
 ecad-fields = { path = "crates/fields" }
 ecad-antenna = { path = "crates/antenna" }
 ecad-vna = { path = "crates/vna" }
+ecad-noise = { path = "crates/noise" }
 ecad-chips = { path = "crates/chips" }
 ecad-mcu = { path = "crates/mcu" }
 ecad-copper = { path = "crates/copper" }
@@ -106,6 +107,9 @@ opt-level = 1
 # What people download: small, without anything for debugging.
 # Its tests follow fields for thousands of steps.
 [profile.dev.package.ecad-fields]
+opt-level = 3
+
+[profile.dev.package.ecad-noise]
 opt-level = 3
 
 [profile.download]

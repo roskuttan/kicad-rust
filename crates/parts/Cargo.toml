@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 ecad-formats.workspace = true
 ecad-library.workspace = true
+ecad-project.workspace = true
 ecad-sexpr.workspace = true
 # Only reads, and in Rust.
 flate2 = "1"

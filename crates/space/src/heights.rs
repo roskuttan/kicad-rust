@@ -65,8 +65,8 @@ fn bounds(board: &Board, source: &Source, thickness: f32) -> Bounds {
             let f = board.footprints.get(*footprint as usize);
             f.and_then(|f| Plan::new(f, thickness)).and_then(|p| p.solid().bounds())
         }
-        Source::Embedded(name, _) => {
-            let bytes = ecad_project::embedded_file(&board.doc, name);
+        Source::Embedded(name, sum) => {
+            let bytes = ecad_project::embedded_model(&board.doc, name, sum);
             crate::shelf::read(source, bytes, None).ok().and_then(|s| s.bounds())
         }
         _ => crate::shelf::read(source, None, None).ok().and_then(|s| s.bounds()),
