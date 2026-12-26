@@ -75,53 +75,249 @@ pub(super) enum Turn {
 pub(super) enum Op {
     Unknown,
     Nop,
-    Imm { alu: Alu, flags: Flags, d: u8, n: u8, v: u32 },
+    Imm {
+        alu: Alu,
+        flags: Flags,
+        d: u8,
+        n: u8,
+        v: u32,
+    },
     /// The same with a value that was turned, which gives a carry.
-    Turned { alu: Alu, flags: Flags, d: u8, n: u8, v: u32 },
-    Reg { alu: Alu, flags: Flags, d: u8, n: u8, m: u8 },
-    Shifted { alu: Alu, flags: Flags, d: u8, n: u8, m: u8, shift: Shift, by: u8 },
-    ShiftBy { shift: Shift, flags: Flags, d: u8, n: u8, m: u8 },
+    Turned {
+        alu: Alu,
+        flags: Flags,
+        d: u8,
+        n: u8,
+        v: u32,
+    },
+    Reg {
+        alu: Alu,
+        flags: Flags,
+        d: u8,
+        n: u8,
+        m: u8,
+    },
+    Shifted {
+        alu: Alu,
+        flags: Flags,
+        d: u8,
+        n: u8,
+        m: u8,
+        shift: Shift,
+        by: u8,
+    },
+    ShiftBy {
+        shift: Shift,
+        flags: Flags,
+        d: u8,
+        n: u8,
+        m: u8,
+    },
     /// Goes on somewhere else.
-    MovPc { m: u8 },
-    AddPc { m: u8 },
-    Load { size: Size, t: u8, n: u8, off: i32 },
-    LoadMoves { size: Size, t: u8, n: u8, off: i16, mode: Mode },
-    LoadReg { size: Size, t: u8, n: u8, m: u8, by: u8 },
-    LoadAt { size: Size, t: u8, at: u32 },
-    Store { size: Size, t: u8, n: u8, off: i32 },
-    StoreMoves { size: Size, t: u8, n: u8, off: i16, mode: Mode },
-    StoreReg { size: Size, t: u8, n: u8, m: u8, by: u8 },
-    LoadTwo { t: u8, u: u8, n: u8, off: i16, mode: Mode },
-    StoreTwo { t: u8, u: u8, n: u8, off: i16, mode: Mode },
-    LoadMany { n: u8, list: u16, down: bool, moves: bool },
-    StoreMany { n: u8, list: u16, down: bool, moves: bool },
-    LoadAlone { size: Size, t: u8, n: u8, off: u16 },
-    StoreAlone { size: Size, d: u8, t: u8, n: u8, off: u16 },
+    MovPc {
+        m: u8,
+    },
+    AddPc {
+        m: u8,
+    },
+    Load {
+        size: Size,
+        t: u8,
+        n: u8,
+        off: i32,
+    },
+    LoadMoves {
+        size: Size,
+        t: u8,
+        n: u8,
+        off: i16,
+        mode: Mode,
+    },
+    LoadReg {
+        size: Size,
+        t: u8,
+        n: u8,
+        m: u8,
+        by: u8,
+    },
+    LoadAt {
+        size: Size,
+        t: u8,
+        at: u32,
+    },
+    Store {
+        size: Size,
+        t: u8,
+        n: u8,
+        off: i32,
+    },
+    StoreMoves {
+        size: Size,
+        t: u8,
+        n: u8,
+        off: i16,
+        mode: Mode,
+    },
+    StoreReg {
+        size: Size,
+        t: u8,
+        n: u8,
+        m: u8,
+        by: u8,
+    },
+    LoadTwo {
+        t: u8,
+        u: u8,
+        n: u8,
+        off: i16,
+        mode: Mode,
+    },
+    StoreTwo {
+        t: u8,
+        u: u8,
+        n: u8,
+        off: i16,
+        mode: Mode,
+    },
+    LoadMany {
+        n: u8,
+        list: u16,
+        down: bool,
+        moves: bool,
+    },
+    StoreMany {
+        n: u8,
+        list: u16,
+        down: bool,
+        moves: bool,
+    },
+    LoadAlone {
+        size: Size,
+        t: u8,
+        n: u8,
+        off: u16,
+    },
+    StoreAlone {
+        size: Size,
+        d: u8,
+        t: u8,
+        n: u8,
+        off: u16,
+    },
     ClearAlone,
-    Table { n: u8, m: u8, half: bool },
-    Jump { far: i32 },
-    JumpIf { cond: u8, far: i32 },
-    Call { far: i32 },
-    JumpTo { m: u8 },
-    CallTo { m: u8 },
+    Table {
+        n: u8,
+        m: u8,
+        half: bool,
+    },
+    Jump {
+        far: i32,
+    },
+    JumpIf {
+        cond: u8,
+        far: i32,
+    },
+    Call {
+        far: i32,
+    },
+    JumpTo {
+        m: u8,
+    },
+    CallTo {
+        m: u8,
+    },
     /// If the register is zero, or if it isn't.
-    JumpZero { n: u8, not: bool, far: u8 },
-    If { state: u8 },
-    Mul { flags: Flags, d: u8, n: u8, m: u8 },
-    MulAdd { d: u8, n: u8, m: u8, a: u8 },
-    MulSub { d: u8, n: u8, m: u8, a: u8 },
-    Long { signed: bool, adds: bool, low: u8, high: u8, n: u8, m: u8 },
-    Div { signed: bool, d: u8, n: u8, m: u8 },
-    Extend { size: Size, d: u8, n: u8, m: u8, by: u8 },
-    Turn { turn: Turn, d: u8, m: u8 },
-    MovTop { d: u8, v: u16 },
-    Insert { d: u8, n: u8, low: u8, count: u8 },
-    Extract { signed: bool, d: u8, n: u8, low: u8, count: u8 },
-    Saturate { signed: bool, d: u8, n: u8, bits: u8, shift: Shift, by: u8 },
-    ReadSpecial { d: u8, which: u8 },
-    WriteSpecial { n: u8, which: u8 },
+    JumpZero {
+        n: u8,
+        not: bool,
+        far: u8,
+    },
+    If {
+        state: u8,
+    },
+    Mul {
+        flags: Flags,
+        d: u8,
+        n: u8,
+        m: u8,
+    },
+    MulAdd {
+        d: u8,
+        n: u8,
+        m: u8,
+        a: u8,
+    },
+    MulSub {
+        d: u8,
+        n: u8,
+        m: u8,
+        a: u8,
+    },
+    Long {
+        signed: bool,
+        adds: bool,
+        low: u8,
+        high: u8,
+        n: u8,
+        m: u8,
+    },
+    Div {
+        signed: bool,
+        d: u8,
+        n: u8,
+        m: u8,
+    },
+    Extend {
+        size: Size,
+        d: u8,
+        n: u8,
+        m: u8,
+        by: u8,
+    },
+    Turn {
+        turn: Turn,
+        d: u8,
+        m: u8,
+    },
+    MovTop {
+        d: u8,
+        v: u16,
+    },
+    Insert {
+        d: u8,
+        n: u8,
+        low: u8,
+        count: u8,
+    },
+    Extract {
+        signed: bool,
+        d: u8,
+        n: u8,
+        low: u8,
+        count: u8,
+    },
+    Saturate {
+        signed: bool,
+        d: u8,
+        n: u8,
+        bits: u8,
+        shift: Shift,
+        by: u8,
+    },
+    ReadSpecial {
+        d: u8,
+        which: u8,
+    },
+    WriteSpecial {
+        n: u8,
+        which: u8,
+    },
     /// Holds interrupts off or lets them come.
-    Mask { off: bool, primask: bool, faultmask: bool },
+    Mask {
+        off: bool,
+        primask: bool,
+        faultmask: bool,
+    },
     Service,
     Break,
     WaitInterrupt,
@@ -246,9 +442,7 @@ fn short(w: u16, at: u32) -> Op {
         },
         21 => Op::Imm { alu: Alu::Add, flags: Flags::Keep, d: wide, n: SP, v: k * 4 },
         22 | 23 => mixed(w),
-        24 => {
-            Op::StoreMany { n: wide, list: w & 0xFF, down: false, moves: true }
-        }
+        24 => Op::StoreMany { n: wide, list: w & 0xFF, down: false, moves: true },
         25 => {
             // What is loaded itself keeps that.
             let moves = w >> wide & 1 == 0;
@@ -417,7 +611,8 @@ fn long(w: u16, x: u16, at: u32) -> Op {
             }
         }
         (2, op) if x & 0x8000 == 0 => {
-            let v = u32::from(w >> 10 & 1) << 11 | u32::from(x >> 12 & 7) << 8 | u32::from(x & 0xFF);
+            let v =
+                u32::from(w >> 10 & 1) << 11 | u32::from(x >> 12 & 7) << 8 | u32::from(x & 0xFF);
             if op & 0x20 != 0 {
                 return plain(w, x, v, at);
             }
@@ -461,7 +656,11 @@ fn long(w: u16, x: u16, at: u32) -> Op {
             let far = i32::from(x & 0xFFF);
             if n == PC {
                 let far = if w & 0x80 != 0 { far } else { -far };
-                return Op::LoadAt { size, t, at: (at & !3).wrapping_add(4).wrapping_add_signed(far) };
+                return Op::LoadAt {
+                    size,
+                    t,
+                    at: (at & !3).wrapping_add(4).wrapping_add_signed(far),
+                };
             }
             if w & 0x80 != 0 {
                 return Op::Load { size, t, n, off: far };

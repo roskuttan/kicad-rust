@@ -355,7 +355,8 @@ impl Parts {
 
     /// Whether the part at an address has its clock. None if no part is there.
     fn is_clocked(&self, at: u32) -> Option<bool> {
-        let (one, two) = (|k: u32| self.clocks.slow >> k & 1 != 0, |k| self.clocks.fast >> k & 1 != 0);
+        let (one, two) =
+            (|k: u32| self.clocks.slow >> k & 1 != 0, |k| self.clocks.fast >> k & 1 != 0);
         Some(match (at - 0x4000_0000) >> 10 {
             k @ 0x00..=0x02 => one(k),
             0x0A => one(27) || self.clocks.backup & 1 << 15 != 0,
@@ -418,7 +419,13 @@ impl Parts {
             0x4E => self.serials[0].read(k),
             w @ (0x15 | 0x16) => self.wires[w as usize - 0x15].read(k, now),
             0x1B => self.backup.get(k as usize / 4).copied().unwrap_or(0),
-            0x1C => if k == 0 { self.power } else { 0 },
+            0x1C => {
+                if k == 0 {
+                    self.power
+                } else {
+                    0
+                }
+            }
             0x40 => match k {
                 0x04 => self.remap,
                 0x08..=0x14 => self.edges_from[(k as usize - 8) / 4],
@@ -453,7 +460,13 @@ impl Parts {
                 0x20 => !0,
                 _ => 0,
             },
-            0x8C => if k == 0 { self.sum } else { 0 },
+            0x8C => {
+                if k == 0 {
+                    self.sum
+                } else {
+                    0
+                }
+            }
             _ => 0,
         })
     }
@@ -562,7 +575,8 @@ impl Parts {
                     _ => {}
                 }
                 if self.guard_at == Some(now) {
-                    let ticks = f64::from(4u32 << self.guard.0.min(6)) * f64::from(self.guard.1 + 1);
+                    let ticks =
+                        f64::from(4u32 << self.guard.0.min(6)) * f64::from(self.guard.1 + 1);
                     self.guard_at = Some(now + (ticks / SLOW * self.hz) as u64);
                 }
             }
@@ -612,8 +626,7 @@ impl Parts {
     fn route(&mut self) {
         for pin in 0..PORTS * 16 {
             let mode = self.ports[pin / 16].modes >> (4 * (pin % 16)) & 15;
-            self.routes[pin] =
-                if mode & 3 != 0 && mode & 8 != 0 { self.signal(pin) } else { None };
+            self.routes[pin] = if mode & 3 != 0 && mode & 8 != 0 { self.signal(pin) } else { None };
         }
     }
 
@@ -701,9 +714,7 @@ impl Parts {
         let drives = |s: &Signal| {
             self.is_working(*s)
                 && match *s {
-                    Signal::Wave(t, k, not) => {
-                        self.timers[usize::from(t)].drives(k.into(), not)
-                    }
+                    Signal::Wave(t, k, not) => self.timers[usize::from(t)].drives(k.into(), not),
                     Signal::Send(k) => self.serials[usize::from(k)].output(0).is_some(),
                     _ => true,
                 }
@@ -729,7 +740,13 @@ impl Parts {
         let mode = port.modes >> (4 * (pin % 16)) & 15;
         let out = port.out >> (pin % 16) & 1 != 0;
         let does = match (mode & 3, mode >> 2) {
-            (0, 2) => if out { Pin::Up } else { Pin::Down },
+            (0, 2) => {
+                if out {
+                    Pin::Up
+                } else {
+                    Pin::Down
+                }
+            }
             (0, _) => Pin::Free,
             (_, kind) => {
                 let level = if kind & 2 == 0 {
@@ -762,8 +779,8 @@ impl Parts {
         for (k, s) in self.serials.iter_mut().enumerate() {
             s.is_watched = false;
             for pin in 0..PORTS * 16 {
-                s.is_watched |= self.routes[pin] == Some(Signal::Send(k as u8))
-                    && self.watched >> pin & 1 != 0;
+                s.is_watched |=
+                    self.routes[pin] == Some(Signal::Send(k as u8)) && self.watched >> pin & 1 != 0;
             }
         }
         self.see_levels(now);
@@ -968,7 +985,8 @@ impl Parts {
     /// Passes on what the timers did.
     fn see_happened(&mut self, now: u64) {
         /// The channels of the mover for the updates and compares of each timer.
-        const MOVES: [[u8; 5]; 4] = [[5, 2, 3, 6, 4], [2, 5, 7, 1, 7], [3, 6, 0, 2, 3], [7, 1, 4, 5, 0]];
+        const MOVES: [[u8; 5]; 4] =
+            [[5, 2, 3, 6, 4], [2, 5, 7, 1, 7], [3, 6, 0, 2, 3], [7, 1, 4, 5, 0]];
         for t in 0..4 {
             let happened = std::mem::take(&mut self.timers[t].happened);
             if happened == 0 {

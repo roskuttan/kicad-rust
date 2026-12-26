@@ -55,17 +55,18 @@ pub(crate) fn pin_of(name: &str) -> Option<usize> {
 
 /// The names of the pins of a package, from 1 on, for boards that don't have them.
 const FEW: [&str; 48] = [
-    "VBAT", "PC13", "PC14", "PC15", "PD0", "PD1", "NRST", "VSSA", "VDDA", "PA0", "PA1", "PA2", "PA3",
-    "PA4", "PA5", "PA6", "PA7", "PB0", "PB1", "PB2", "PB10", "PB11", "VSS", "VDD", "PB12", "PB13",
-    "PB14", "PB15", "PA8", "PA9", "PA10", "PA11", "PA12", "PA13", "VSS", "VDD", "PA14", "PA15", "PB3",
-    "PB4", "PB5", "PB6", "PB7", "BOOT0", "PB8", "PB9", "VSS", "VDD",
+    "VBAT", "PC13", "PC14", "PC15", "PD0", "PD1", "NRST", "VSSA", "VDDA", "PA0", "PA1", "PA2",
+    "PA3", "PA4", "PA5", "PA6", "PA7", "PB0", "PB1", "PB2", "PB10", "PB11", "VSS", "VDD", "PB12",
+    "PB13", "PB14", "PB15", "PA8", "PA9", "PA10", "PA11", "PA12", "PA13", "VSS", "VDD", "PA14",
+    "PA15", "PB3", "PB4", "PB5", "PB6", "PB7", "BOOT0", "PB8", "PB9", "VSS", "VDD",
 ];
 const MORE: [&str; 64] = [
-    "VBAT", "PC13", "PC14", "PC15", "PD0", "PD1", "NRST", "PC0", "PC1", "PC2", "PC3", "VSSA", "VDDA",
-    "PA0", "PA1", "PA2", "PA3", "VSS", "VDD", "PA4", "PA5", "PA6", "PA7", "PC4", "PC5", "PB0", "PB1",
-    "PB2", "PB10", "PB11", "VSS", "VDD", "PB12", "PB13", "PB14", "PB15", "PC6", "PC7", "PC8", "PC9",
-    "PA8", "PA9", "PA10", "PA11", "PA12", "PA13", "VSS", "VDD", "PA14", "PA15", "PC10", "PC11", "PC12",
-    "PD2", "PB3", "PB4", "PB5", "PB6", "PB7", "BOOT0", "PB8", "PB9", "VSS", "VDD",
+    "VBAT", "PC13", "PC14", "PC15", "PD0", "PD1", "NRST", "PC0", "PC1", "PC2", "PC3", "VSSA",
+    "VDDA", "PA0", "PA1", "PA2", "PA3", "VSS", "VDD", "PA4", "PA5", "PA6", "PA7", "PC4", "PC5",
+    "PB0", "PB1", "PB2", "PB10", "PB11", "VSS", "VDD", "PB12", "PB13", "PB14", "PB15", "PC6",
+    "PC7", "PC8", "PC9", "PA8", "PA9", "PA10", "PA11", "PA12", "PA13", "VSS", "VDD", "PA14",
+    "PA15", "PC10", "PC11", "PC12", "PD2", "PB3", "PB4", "PB5", "PB6", "PB7", "BOOT0", "PB8",
+    "PB9", "VSS", "VDD",
 ];
 
 pub(crate) fn name_of(number: usize, count: usize) -> Option<&'static str> {

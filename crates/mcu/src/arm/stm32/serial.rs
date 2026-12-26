@@ -115,8 +115,12 @@ impl Serial {
             bits |= self.parity(bits) << (width - 1);
         }
         let begun = now.max(self.quiet);
-        self.sends =
-            Some(Frame { bits: bits << 1 | !0 << (width + 1), halves: self.halves(), begun, value });
+        self.sends = Some(Frame {
+            bits: bits << 1 | !0 << (width + 1),
+            halves: self.halves(),
+            begun,
+            value,
+        });
         self.status |= EMPTY;
     }
 

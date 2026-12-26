@@ -169,7 +169,8 @@ impl Arm {
         let odd = self.irq.config >> 9 & 1 != 0 && to & 4 != 0;
         to = to.wrapping_sub(32) & if odd { !7 } else { !3 };
         let r = &self.core.r;
-        let frame = [r[0], r[1], r[2], r[3], r[12], r[LR], self.core.pc, status | u32::from(odd) << 9];
+        let frame =
+            [r[0], r[1], r[2], r[3], r[12], r[LR], self.core.pc, status | u32::from(odd) << 9];
         for (k, value) in frame.into_iter().enumerate() {
             self.store_word(to.wrapping_add(k as u32 * 4), value);
         }

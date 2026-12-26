@@ -156,7 +156,13 @@ impl Chip {
     pub fn wait(&self, hz: f64, is_power: bool) -> f64 {
         match self {
             Chip::Avr(_) => 65e-3 + 16_384.0 / hz,
-            Chip::Stm32(_) => if is_power { 2.5e-3 } else { 20e-6 },
+            Chip::Stm32(_) => {
+                if is_power {
+                    2.5e-3
+                } else {
+                    20e-6
+                }
+            }
         }
     }
 
@@ -198,7 +204,8 @@ impl Chip {
             }
             Chip::Stm32(c) => {
                 // Every program begins with the end of its memory and where it starts.
-                let word = |k: usize| Some(u32::from_le_bytes(flash.get(k..k + 4)?.try_into().ok()?));
+                let word =
+                    |k: usize| Some(u32::from_le_bytes(flash.get(k..k + 4)?.try_into().ok()?));
                 let is_program = word(0).is_some_and(|w| w >> 24 == 0x20)
                     && word(4).is_some_and(|w| w >> 24 == 0x08 && w & 1 != 0);
                 if !is_program {

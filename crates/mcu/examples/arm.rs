@@ -36,7 +36,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let took = begun.elapsed().as_secs_f64();
-    eprintln!("{seconds} s in {took:.3} s, {:.1} times as fast, at {} MHz", seconds / took, arm.hz() / 1e6);
+    eprintln!(
+        "{seconds} s in {took:.3} s, {:.1} times as fast, at {} MHz",
+        seconds / took,
+        arm.hz() / 1e6
+    );
     eprintln!("It is at {:#x} now.", arm.place());
     if let Some((at, fault)) = arm.trouble {
         eprintln!("{fault:?} at {at:#x}.");

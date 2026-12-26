@@ -10,12 +10,12 @@ mod model;
 mod ops;
 mod stm32;
 
+use crate::{Pin, Stop};
 use interrupts::Interrupts;
 use memory::Tick;
-use ops::{Alu, Flags, Mode, Op, Shift, Size, Turn, decode, is_long};
-use crate::{Pin, Stop};
 pub use model::Stm32;
 pub(crate) use model::{name_of, pin_of};
+use ops::{Alu, Flags, Mode, Op, Shift, Size, Turn, decode, is_long};
 use std::sync::Arc;
 use stm32::Parts;
 
@@ -647,7 +647,11 @@ impl Arm {
                     _ => a / b,
                 };
                 let size = |x: u32| {
-                    if signed { (x as i32).unsigned_abs().leading_zeros() } else { x.leading_zeros() }
+                    if signed {
+                        (x as i32).unsigned_abs().leading_zeros()
+                    } else {
+                        x.leading_zeros()
+                    }
                 };
                 // Two to twelve cycles, by how long the result is.
                 2 + u64::from((size(b).saturating_sub(size(a)) + 1).min(32)) * 10 / 32
@@ -775,7 +779,8 @@ impl Arm {
         if self.mark.age % 8 == 0 {
             let mut r = [0; 16];
             r.copy_from_slice(&self.core.r[..16]);
-            self.mark = Mark { is_set: true, pc: self.core.pc, r, flags: self.flags(), at: now, age: 0 };
+            self.mark =
+                Mark { is_set: true, pc: self.core.pc, r, flags: self.flags(), at: now, age: 0 };
             self.is_busy = false;
         }
     }

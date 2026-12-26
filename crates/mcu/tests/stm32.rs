@@ -172,9 +172,7 @@ fn the_flash_slows_jumps_down() {
         0x3801, // subs r0, #1
         0xD8FD, // bhi
         0xE7FE, // b, for ever
-        0xBF00,
-        0x2000,
-        0x4002,
+        0xBF00, 0x2000, 0x4002,
     ];
     let time = |waits: u16| {
         let mut half = half.clone();

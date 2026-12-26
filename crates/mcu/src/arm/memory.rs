@@ -253,7 +253,8 @@ impl Arm {
         match at {
             0xE000_1000 => {
                 // Starting and stopping keeps the count.
-                let count = if self.counts.0 & 1 != 0 { now - self.counts.1 } else { self.counts.1 };
+                let count =
+                    if self.counts.0 & 1 != 0 { now - self.counts.1 } else { self.counts.1 };
                 self.counts.0 = value;
                 self.counts.1 = if value & 1 != 0 { now.wrapping_sub(count) } else { count };
             }
