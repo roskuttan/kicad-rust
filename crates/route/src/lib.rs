@@ -5,6 +5,7 @@
 mod alike;
 mod bent;
 mod bundle;
+mod carry;
 mod chain;
 mod changes;
 mod circle;
@@ -53,6 +54,7 @@ mod walk;
 mod wide;
 mod world;
 
+pub use carry::Pose;
 pub use changes::{Added, Changes, Copper};
 pub use dir::CornerMode;
 pub use pick::{Grid, Pointer, Spot};

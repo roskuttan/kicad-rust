@@ -1,6 +1,7 @@
 //! Runs one drag or one new track at a time on a board.
 
 use crate::bundle::Bundle;
+use crate::carry::{Carry, Pose};
 use crate::changes::Changes;
 use crate::drag::{Drag, Dragger, Moved};
 use crate::hash::FastSet;
@@ -22,6 +23,7 @@ use ecad_board::{Layer, NetId, PadKind, Track, ViaKind};
 use ecad_geom::{Nm, Pt, Rect};
 use ecad_rules::{Checker, Item as Thing, Kind, Limit};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// What the user is doing.
 #[derive(Debug, Default)]
@@ -31,6 +33,7 @@ pub(crate) enum Action {
     Route(Box<dyn Lay>),
     Drag(Box<dyn Drag>),
     Tune(Box<Tuner>),
+    Carry(Box<Carry>),
 }
 
 /// Why no track can start at a place.
@@ -273,6 +276,29 @@ impl<'a> Router<'a> {
         if let Action::Tune(tuner) = &self.action { Some(tuner) } else { None }
     }
 
+    /// Takes hold of parts, by their numbers on the board, and of tracks and vias that move with
+    /// them. What is joined to them stays so, and others make way. The parts and `others`
+    /// themselves are not among the changes: whoever asks moves those. It starts where they are.
+    pub fn start_carry(&mut self, parts: &[u32], others: &[Place]) {
+        self.cancel();
+        let (settings, layers) = (self.settings.clone(), self.layers.count());
+        let places = self.places.clone();
+        let carry = Carry::new(&mut self.world, settings, &places, layers, parts, others);
+        self.action = Action::Carry(Box::new(carry));
+    }
+
+    /// Puts what is carried somewhere. It takes no longer than about `patience`.
+    pub fn carry_to(&mut self, pose: &Pose, patience: Duration) {
+        if let Action::Carry(carry) = &mut self.action {
+            carry.go_to(&mut self.world, pose, patience);
+        }
+    }
+
+    /// How many tracks have no way to where their pad is now. They are not joined any more.
+    pub fn open_ends(&self) -> usize {
+        if let Action::Carry(carry) = &self.action { carry.open() } else { 0 }
+    }
+
     /// Follows the pointer. False if there is no way: a dragged thing then stays where it could
     /// go last. A single track always ends where it could get to.
     pub fn go_to(&mut self, to: Spot) -> bool {
@@ -379,6 +405,7 @@ impl<'a> Router<'a> {
             Action::Route(p) => p.finish(&mut self.world),
             Action::Drag(d) => d.finish(&mut self.world, force),
             Action::Tune(t) => t.shaped().next().map(|_| t.node()),
+            Action::Carry(c) => Some(c.node()),
         };
         if let Some(node) = node {
             self.world.remove_doubles(node);
@@ -432,6 +459,7 @@ impl<'a> Router<'a> {
             Action::Route(p) => p.layer(),
             Action::Drag(d) => d.layer()?,
             Action::Tune(t) => t.layer()?,
+            Action::Carry(_) => return None,
         })
     }
 
@@ -442,6 +470,7 @@ impl<'a> Router<'a> {
             Action::Route(p) => p.nets(),
             Action::Drag(d) => d.nets(),
             Action::Tune(t) => t.nets(),
+            Action::Carry(_) => Vec::new(),
         };
         nets.into_iter().map(|net| NetId(net.code().unwrap_or(0))).collect()
     }
@@ -514,6 +543,7 @@ impl<'a> Router<'a> {
             Action::Route(p) => p.is_ok(),
             Action::Drag(d) => d.is_ok(),
             Action::Tune(t) => t.is_enough(),
+            Action::Carry(c) => c.open() == 0,
         }
     }
 
@@ -540,6 +570,7 @@ impl<'a> Router<'a> {
             Action::Route(p) => p.node(),
             Action::Drag(d) => d.node(),
             Action::Tune(t) => t.node(),
+            Action::Carry(c) => c.node(),
         }
     }
 
@@ -549,6 +580,7 @@ impl<'a> Router<'a> {
             Action::Route(p) => p.lines().into_iter().map(Moved::Line).collect(),
             Action::Drag(d) => d.moved().to_vec(),
             Action::Tune(t) => t.moved().to_vec(),
+            Action::Carry(c) => c.moved().to_vec(),
         }
     }
 
@@ -612,7 +644,7 @@ impl<'a> Router<'a> {
 
     pub(crate) fn move_to(&mut self, to: Pt, target: Option<ItemId>) -> bool {
         match &mut self.action {
-            Action::None | Action::Tune(_) => false,
+            Action::None | Action::Tune(_) | Action::Carry(_) => false,
             Action::Route(p) => p.go_to(&mut self.world, to, target),
             Action::Drag(d) => d.go_to(&mut self.world, to),
         }

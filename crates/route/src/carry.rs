@@ -1,0 +1,908 @@
+//! Moves parts, with their tracks still joined to them, and lets others make way.
+//!
+//! For each place of the part all is worked out anew from how the board was before, so what was
+//! pushed aside comes back once the part is gone. First the part is put down, with whatever goes
+//! along as it is. Then each track that is joined to it gets a new way, that keeps as much of the
+//! old one as possible. A search on a fine grid finds one where that does not work. In the end all
+//! others make way.
+
+use crate::bent::Bent;
+use crate::bundle::{too_close_to, way_out};
+use crate::chain::Chain;
+use crate::dir::{CornerMode, Dir};
+use crate::drag::Moved;
+use crate::item::{Item, Kinds, LOCKED, Layers, Origin, Thing};
+use crate::line::Line;
+use crate::maze::{Fineness, Maze, Port};
+use crate::optimize::{Effort, Optimizer};
+use crate::places::Place;
+use crate::seg::distance;
+use crate::settings::{Mode, Settings};
+use crate::shove::{Newcomer, Shove};
+use crate::slide::{Part, Style, ways};
+use crate::world::{Along, ItemId, NodeId, ROOT, Search, World};
+use ecad_geom::{Angle, Nm, Pt, pt};
+use ecad_shape::Shape;
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+/// Where something is, seen from where it was.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Pose {
+    /// It is turned and seen from the other side around this point, and moved after that.
+    pub about: Pt,
+    /// On the other side of the board, with left and right swapped. This comes before the turn.
+    pub is_flipped: bool,
+    pub turn: Angle,
+    pub by: Pt,
+}
+
+impl Pose {
+    pub fn is_start(&self) -> bool {
+        !self.is_flipped && self.turn.normalized() == Angle::ZERO && self.by == pt(0, 0)
+    }
+
+    pub fn point(&self, p: Pt) -> Pt {
+        let p = p - self.about;
+        let p = if self.is_flipped { pt(-p.x, p.y) } else { p };
+        p.rotated(self.turn) + self.about + self.by
+    }
+
+    fn shape(&self, shape: &Shape) -> Shape {
+        let shape = shape.placed(Angle::ZERO, pt(0, 0) - self.about);
+        let shape = if self.is_flipped { shape.mirrored() } else { shape };
+        shape.placed(self.turn, self.about + self.by)
+    }
+
+    /// The layer that one becomes, of so many.
+    fn layer(&self, layer: i16, count: i16) -> i16 {
+        if self.is_flipped { count - 1 - layer } else { layer }
+    }
+
+    fn layers(&self, layers: Layers, count: i16) -> Layers {
+        Layers::new(self.layer(layers.start, count), self.layer(layers.end, count))
+    }
+
+    fn item(&self, old: &Item, count: i16) -> Item {
+        let mut new = old.clone();
+        new.rank = -1;
+        new.pos = self.point(old.pos);
+        new.shape = self.shape(&old.shape);
+        new.layers = self.layers(old.layers, count);
+        new.anchors.iter_mut().for_each(|p| *p = self.point(*p));
+        if let Some(hole) = &mut new.hole {
+            hole.shape = self.shape(&hole.shape);
+            hole.layers = self.layers(hole.layers, count);
+        }
+        if let Some(via) = &mut new.via {
+            for (layer, shape) in &mut via.discs {
+                *layer = if via.stack == crate::item::Stack::Same { *layer } else { self.layer(*layer, count) };
+                *shape = self.shape(shape);
+            }
+        }
+        if self.is_flipped {
+            let has = |l: i16| old.flashed >> self.layer(l, count).max(0) & 1 == 1;
+            new.flashed = (0..count.min(63)).filter(|&l| has(l)).fold(0, |bits, l| bits | 1 << l);
+        }
+        new
+    }
+}
+
+/// A line of which one end goes along. That is the last point.
+#[derive(Clone, Debug)]
+struct Strand {
+    /// Without its tracks on the board.
+    line: Line,
+    bent: Bent,
+    /// How far it goes straight on from its fixed end before it turns.
+    stubs: [Nm; 4],
+    /// The layers of what holds it. It can only be joined where that has copper.
+    held_on: Layers,
+    /// Things that were too close to it right from the start.
+    too_close: Vec<u64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Carry {
+    settings: Settings,
+    layers: i16,
+    /// What moves as it is.
+    rigid: Vec<Item>,
+    /// Those whose new place somebody else takes care of.
+    given: HashSet<Origin>,
+    /// Lines between two things that move, which do so too.
+    pieces: Vec<Line>,
+    strands: Vec<Strand>,
+    /// Things that were too close to something that moves right from the start.
+    were_close: HashSet<(u64, u64)>,
+    /// The board without all of that.
+    base: NodeId,
+    last: Option<NodeId>,
+    moved: Vec<Moved>,
+    /// How many of the strands have no way.
+    open: usize,
+}
+
+/// A via this near to a pad goes along with it, if nothing else needs it where it is.
+const COMPANION: i64 = 2_500_000;
+/// The grid on which ways are searched is not finer than this part of the width.
+const FINE: Nm = 4;
+/// How many places a side of it may have.
+const MOST: Nm = 400;
+/// Pushing one line aside takes no longer than this.
+const PER_LINE: Duration = Duration::from_millis(40);
+
+/// Whether a point is on the copper of something that a track could be joined to.
+fn has_copper(item: &Item, p: Pt, layer: i16) -> bool {
+    let joins = item.kind != Kinds::SOLID || item.routable;
+    joins && item.layers.has(layer) && item.shape_on(layer).contains(p)
+}
+
+/// Places on a line that something holds, in order, with what does.
+fn held_at(world: &World, line: &mut Line, rigid: &[ItemId]) -> Vec<(usize, ItemId)> {
+    let layer = line.layer();
+    let area = line.chain.bounds();
+    let own: Vec<ItemId> = rigid
+        .iter()
+        .copied()
+        .filter(|&id| {
+            let item = world.item(id);
+            item.net == line.net && item.layers.has(layer) && item.shape.bounds().touches(&area)
+        })
+        .collect();
+    let holds = |p: Pt| own.iter().copied().find(|&id| has_copper(world.item(id), p, layer));
+    // Where a track goes right over a pad.
+    for &id in &own {
+        let item = world.item(id);
+        if item.is_track() {
+            continue;
+        }
+        let passes = |line: &Line| {
+            line.chain.iter().find_map(|side| {
+                let p = side.nearest(item.pos);
+                let is_new = p != side.a && p != side.b;
+                let is_there = |p: Pt| has_copper(item, p, layer);
+                (is_new && is_there(p) && !is_there(side.a) && !is_there(side.b)).then_some(p)
+            })
+        };
+        if let Some(p) = passes(line) {
+            line.chain.split(p, true);
+        }
+    }
+    let points = line.chain.points().iter().enumerate();
+    points.filter_map(|(i, &p)| Some((i, holds(p)?))).collect()
+}
+
+/// What moves, and how the lines at it are cut into pieces.
+struct Cut {
+    /// Tracks that are taken off the board.
+    links: Vec<ItemId>,
+    pieces: Vec<Line>,
+    /// With what holds the last point.
+    strands: Vec<(Line, ItemId)>,
+    /// What is left of tracks that were cut where something else is joined to them.
+    rests: Vec<Line>,
+}
+
+fn cut(world: &World, rigid: &[ItemId]) -> Cut {
+    let mut out = Cut { links: Vec::new(), pieces: Vec::new(), strands: Vec::new(), rests: Vec::new() };
+    let is_rigid: HashSet<ItemId> = rigid.iter().copied().collect();
+    let mut seen: HashSet<ItemId> = HashSet::new();
+    let touching = |_: &Thing, _: &Thing| Some(1);
+    for &id in rigid {
+        let item = world.item(id);
+        if !item.net.is_some() || !(item.routable || item.is_via() || item.is_track()) {
+            continue;
+        }
+        let same = |id: ItemId, t: &Thing| {
+            t.net() == item.net && !is_rigid.contains(&id) && !t.item.traits.is_virtual
+        };
+        let search = Search {
+            other_nets_only: false,
+            override_exempt: true,
+            kinds: Kinds::TRACK,
+            clearance: Some(&touching),
+            filter: Some(&same),
+            ..Search::default()
+        };
+        for hit in world.hits(ROOT, &item.into(), &search) {
+            if seen.contains(&hit.item) {
+                continue;
+            }
+            let (mut line, _) = world.line_with(ROOT, hit.item, &Along::default());
+            seen.extend(&line.links);
+            if line.links.iter().any(|&l| world.item(l).is_locked() && !is_rigid.contains(&l)) {
+                continue;
+            }
+            let held = held_at(world, &mut line, rigid);
+            let (Some(&first), Some(&last)) = (held.first(), held.last()) else { continue };
+            // Those that move as they are are not part of a new line.
+            let links = std::mem::take(&mut line.links);
+            let own: Vec<ItemId> =
+                links.iter().copied().filter(|l| is_rigid.contains(l)).collect();
+            let is_own = |a: Pt, b: Pt| {
+                own.iter().any(|&l| {
+                    let ends = world.item(l).ends();
+                    (ends.a == a && ends.b == b) || (ends.a == b && ends.b == a)
+                })
+            };
+            out.links.extend(links.iter().filter(|l| !is_rigid.contains(l)));
+            let mut add = |line: Line, holder: ItemId| {
+                let (rest, strand) = cut_at_tap(world, line, holder, &links, &is_rigid);
+                out.rests.extend(rest);
+                out.strands.push((strand, holder));
+            };
+            let part = |from: usize, to: usize| line.along(line.chain.slice(from, to));
+            if first.0 > 0 {
+                add(part(0, first.0), first.1);
+            }
+            for pair in held.windows(2) {
+                let piece = part(pair[0].0, pair[1].0);
+                if piece.chain.sides() > 0 && !is_own(piece.chain.first(), piece.chain.last()) {
+                    out.pieces.push(piece);
+                }
+            }
+            if last.0 + 1 < line.chain.len() {
+                let rest = part(last.0, line.chain.len() - 1);
+                add(line.along(rest.chain.reversed()), last.1);
+            }
+        }
+    }
+    out
+}
+
+/// Where things of its own net are joined to a line on its way, without its own tracks.
+fn taps(
+    world: &World,
+    node: NodeId,
+    line: &Line,
+    is_other: &dyn Fn(ItemId) -> bool,
+) -> Vec<Pt> {
+    let (layer, half) = (line.layer(), line.width / 2);
+    if !line.net.is_some() {
+        return Vec::new();
+    }
+    let touching = |_: &Thing, _: &Thing| Some(1);
+    let other = |id: ItemId, t: &Thing| {
+        t.net() == line.net && !id.is_hole() && !t.item.traits.is_virtual && is_other(id)
+    };
+    let search = Search {
+        other_nets_only: false,
+        override_exempt: true,
+        clearance: Some(&touching),
+        filter: Some(&other),
+        ..Search::default()
+    };
+    let mut taps: Vec<Pt> = Vec::new();
+    for side in line.chain.iter() {
+        for hit in world.hits(node, &(&line.track(side)).into(), &search) {
+            let item = world.item(hit.item);
+            let aims = if item.is_track() {
+                vec![item.ends().a, item.ends().b]
+            } else if item.is_via() || item.routable {
+                vec![item.pos]
+            } else {
+                continue;
+            };
+            for aim in aims {
+                let p = side.nearest(aim);
+                let is_on = match item.is_track() {
+                    true => distance(p, aim) <= half,
+                    false => has_copper(item, p, layer),
+                };
+                if is_on {
+                    taps.push(p);
+                }
+            }
+        }
+    }
+    taps
+}
+
+/// Cuts a strand at the last place where something else that stays is joined to it. Gives what is
+/// before that, if anything, and what is left.
+fn cut_at_tap(
+    world: &World,
+    mut line: Line,
+    holder: ItemId,
+    links: &[ItemId],
+    is_rigid: &HashSet<ItemId>,
+) -> (Option<Line>, Line) {
+    let holder = world.item(holder);
+    let is_other = |id: ItemId| !links.contains(&id) && !is_rigid.contains(&id);
+    let mut taps = taps(world, ROOT, &line, &is_other);
+    let first = line.chain.first();
+    taps.retain(|&p| p != first && !has_copper(holder, p, line.layer()));
+    for &p in &taps {
+        line.chain.split(p, true);
+    }
+    let points = line.chain.points();
+    let Some(at) = points.iter().rposition(|p| taps.contains(p)).filter(|&i| i > 0) else {
+        return (None, line);
+    };
+    let rest = line.along(line.chain.slice(0, at));
+    let strand = line.along(line.chain.slice(at, line.chain.len() - 1));
+    (Some(rest), strand)
+}
+
+/// What is at the fixed end of a strand and should rather go along: the via of a part that is right
+/// beside its pad, or the mark where a neck ends.
+fn companions(world: &World, cut: &Cut, rigid: &[ItemId]) -> Vec<ItemId> {
+    let mut out = Vec::new();
+    for (line, _) in &cut.strands {
+        let (p, layer, long) = (line.chain.first(), line.layer(), line.chain.length());
+        if long > COMPANION {
+            continue;
+        }
+        let Some(joint) = world.joint(ROOT, p, layer, line.net) else { continue };
+        let Some(via) = world.via_at(joint) else { continue };
+        let item = world.item(via);
+        if item.is_locked() || rigid.contains(&via) || out.contains(&via) {
+            continue;
+        }
+        let tracks: Vec<ItemId> =
+            joint.links.iter().copied().filter(|&l| world.item(l).is_track()).collect();
+        if item.traits.is_virtual {
+            // Where three meet, the others run on.
+            if tracks.len() == 2 {
+                out.push(via);
+            }
+            continue;
+        }
+        let is_pad = |&id: &ItemId| {
+            let other = world.item(id);
+            !id.is_hole() && other.kind == Kinds::SOLID && other.net == line.net && other.routable
+        };
+        let on_pad = world.at_point(ROOT, p).iter().any(is_pad);
+        // Whoever is nearer to it keeps it.
+        let needs_it = tracks.iter().filter(|t| !cut.links.contains(t)).any(|&t| {
+            let (other, _) = world.line_with(ROOT, t, &Along::default());
+            let far = if other.chain.first() == p { other.chain.last() } else { other.chain.first() };
+            let ends_at_pad = world.at_point(ROOT, far).iter().any(is_pad);
+            other.chain.length() <= long || (ends_at_pad && other.chain.length() < COMPANION)
+        });
+        if !on_pad && !needs_it {
+            out.push(via);
+        }
+    }
+    out
+}
+
+fn stubs(world: &World, line: &Line) -> [Nm; 4] {
+    if line.chain.sides() == 0 {
+        return [0; 4];
+    }
+    let (p, layer) = (line.chain.first(), line.layer());
+    let dir = line.chain.points()[1] - p;
+    let here = world.at_point(ROOT, p).into_iter().filter(|id| !id.is_hole());
+    let here = here.map(|id| world.item(id)).filter(|i| !i.is_track() && !i.traits.is_virtual);
+    let here = here.filter(|i| i.net == line.net && i.layers.has(layer));
+    let out = here.map(|i| way_out(&i.shape_on(layer).bounds(), p, dir)).max().unwrap_or(0);
+    [1, 2, 5, 9].map(|k| out + (k - 1) * line.width).map(|s| s.max(0))
+}
+
+impl Carry {
+    /// Takes hold of parts, and of other things that move with them. `given` are the things whose
+    /// place is changed by whoever moves them, so that they are not among the changes.
+    pub fn new(
+        world: &mut World,
+        settings: Settings,
+        places: &[Place],
+        layers: i16,
+        parts: &[u32],
+        others: &[Place],
+    ) -> Carry {
+        world.square_hulls = !settings.turns_by_45();
+        world.kill_children(ROOT);
+        let is_given = |place: &Place| match place {
+            Place::Pad(f, _) => parts.contains(f),
+            Place::Zone(f, _)
+            | Place::Shape(f, _)
+            | Place::Text(f, _)
+            | Place::TextBox(f, _)
+            | Place::Table(f, _)
+            | Place::Dimension(f, _)
+            | Place::Barcode(f, _) => f.is_some_and(|f| parts.contains(&f)),
+            Place::Track(_) | Place::Via(_) => false,
+        };
+        let given = places.iter().enumerate();
+        let given = given.filter(|(_, p)| is_given(p) || others.contains(p));
+        let given: HashSet<Origin> = given.map(|(i, _)| i as Origin).collect();
+        let is_moved = |id: &ItemId| world.item(*id).parent.is_some_and(|p| given.contains(&p));
+        let mut rigid: Vec<ItemId> = world.placed().filter(is_moved).collect();
+        rigid.sort_unstable();
+        let mut cut_up = cut(world, &rigid);
+        for _ in 0..4 {
+            let more = companions(world, &cut_up, &rigid);
+            if more.is_empty() {
+                break;
+            }
+            rigid.extend(more);
+            cut_up = cut(world, &rigid);
+        }
+        let mut strands = Vec::new();
+        let mut pieces = cut_up.pieces;
+        for (line, holder) in cut_up.strands {
+            // What leads nowhere goes along as it is.
+            if is_loose(world, &line) {
+                pieces.push(line);
+                continue;
+            }
+            strands.push(Strand {
+                bent: Bent::of(&line.chain),
+                stubs: stubs(world, &line),
+                held_on: world.item(holder).layers,
+                too_close: too_close_to(world, ROOT, &line),
+                line,
+            });
+        }
+        let mut were_close = HashSet::new();
+        for &id in &rigid {
+            let own = world.item(id);
+            let things = [Some(Thing::from(own)), Thing::hole_of(own)];
+            for thing in things.iter().flatten() {
+                let hits = world.hits(ROOT, thing, &Search::default());
+                were_close.extend(hits.iter().map(|h| (own.uid, world.item(h.item).uid)));
+            }
+        }
+        let base = world.branch(ROOT);
+        for id in cut_up.links {
+            world.remove(base, id);
+        }
+        for &id in &rigid {
+            world.remove(base, id);
+        }
+        for mut line in cut_up.rests {
+            world.add_line(base, &mut line, false);
+        }
+        Carry {
+            layers,
+            rigid: rigid.iter().map(|&id| world.item(id).clone()).collect(),
+            given,
+            pieces,
+            strands,
+            were_close,
+            base,
+            last: None,
+            moved: Vec::new(),
+            open: 0,
+            settings,
+        }
+    }
+
+    /// Puts everything there. This takes no longer than about `patience`.
+    pub fn go_to(&mut self, world: &mut World, pose: &Pose, patience: Duration) {
+        let until = Instant::now() + patience;
+        world.kill_children(self.base);
+        (self.last, self.open) = (None, 0);
+        self.moved.clear();
+        if pose.is_start() {
+            return;
+        }
+        let node = world.branch(self.base);
+        let mut new: Vec<Newcomer> = Vec::new();
+        let mut rigid: Vec<ItemId> = Vec::new();
+        for old in &self.rigid {
+            let mut item = pose.item(old, self.layers);
+            item.marker |= LOCKED;
+            if !old.parent.is_some_and(|p| self.given.contains(&p)) && old.is_via() && !old.traits.is_virtual {
+                self.moved.push(Moved::Via(Box::new(Item { marker: old.marker, ..item.clone() })));
+            }
+            let id = world.add(node, item);
+            rigid.push(id);
+            let item = world.item(id);
+            if item.kind == Kinds::SOLID {
+                new.push(Newcomer::Solid(id));
+            } else if item.is_track() {
+                new.push(Newcomer::Line(world.line_with(node, id, &Along::default()).0));
+            } else if !item.traits.is_virtual {
+                new.push(Newcomer::Line(Line { net: item.net, layers: item.layers, ..Line::of_via(id) }));
+            }
+        }
+        for piece in &self.pieces {
+            let mut line = Line {
+                chain: placed(&piece.chain, pose, piece.width),
+                layers: pose.layers(piece.layers, self.layers),
+                links: Vec::new(),
+                ..piece.clone()
+            };
+            self.moved.push(Moved::Line(line.clone()));
+            world.add_line(node, &mut line, false);
+            for &id in &line.links {
+                world.item_mut(id).marker |= LOCKED;
+            }
+            rigid.extend(&line.links);
+            new.push(Newcomer::Line(line));
+        }
+        let mut shove = Shove::new(node);
+        let settings = Settings { shove_time: PER_LINE, ..self.settings.clone() };
+        let pushes = self.settings.mode == Mode::Shove;
+        if pushes {
+            for newcomer in &new {
+                self.clear(world, &mut shove, newcomer, &settings, until);
+            }
+        }
+        // Short ones have the least choice.
+        let mut order: Vec<&Strand> = self.strands.iter().collect();
+        order.sort_by_key(|s| s.line.chain.length());
+        for strand in order {
+            // Its pad can be on the other side now.
+            let can_be = pose.layers(strand.held_on, self.layers).has(strand.line.layer());
+            let settings = pushes.then_some(&settings);
+            if !can_be || !self.lay_strand(world, &mut shove, strand, pose, settings, until) {
+                self.open += 1;
+            }
+        }
+        if pushes {
+            shove.tidy(world, &settings);
+        }
+        let node = shove.current();
+        // They were only held for the others.
+        for id in rigid {
+            if world.exists(id) {
+                world.item_mut(id).marker &= !LOCKED;
+            }
+        }
+        self.last = Some(node);
+    }
+
+    /// Lets others make way for something that moved, or moves them elsewhere.
+    fn clear(
+        &self,
+        world: &mut World,
+        shove: &mut Shove,
+        new: &Newcomer,
+        settings: &Settings,
+        until: Instant,
+    ) {
+        let own = match new {
+            Newcomer::Solid(id) => world.item(*id).uid,
+            Newcomer::Line(_) => 0,
+        };
+        let mut stuck: HashSet<u64> = HashSet::new();
+        loop {
+            let may_stay = |world: &World, id: ItemId| {
+                let uid = world.item(id).uid;
+                stuck.contains(&uid) || self.were_close.contains(&(own, uid))
+            };
+            let Some(id) = shove.make_room(world, new, settings, until, &may_stay) else { return };
+            let uid = world.item(id).uid;
+            let is_gone = shove.try_out(world, |shove, world| match world.item(id).is_via() {
+                true => self.reseat(world, shove, id, until),
+                false => self.relay(world, shove, id, 1, until),
+            });
+            if !is_gone {
+                stuck.insert(uid);
+            }
+        }
+    }
+
+    /// Takes the line with a track away and leads it another way. False if there is none.
+    fn relay(
+        &self,
+        world: &mut World,
+        shove: &mut Shove,
+        track: ItemId,
+        ripping: usize,
+        until: Instant,
+    ) -> bool {
+        let node = shove.current();
+        let (mut line, _) = world.line_with(node, track, &Along::default());
+        if world.has_locked(&line) {
+            return false;
+        }
+        let links = line.links.clone();
+        world.remove_line(node, &mut line);
+        let taps = taps(world, node, &line, &|id| !links.contains(&id));
+        for &p in &taps {
+            line.chain.split(p, true);
+        }
+        let last = line.chain.len() - 1;
+        let points = line.chain.points().iter().enumerate();
+        let cuts = points.filter(|(i, p)| *i == 0 || *i == last || taps.contains(p));
+        let cuts: Vec<usize> = cuts.map(|(i, _)| i).collect();
+        // Only the parts that are in the way of something.
+        let parts: Vec<Line> =
+            cuts.windows(2).map(|w| line.along(line.chain.slice(w[0], w[1]))).collect();
+        let (bad, good): (Vec<Line>, Vec<Line>) =
+            parts.into_iter().partition(|part| world.is_blocked(node, part));
+        good.into_iter().for_each(|part| world.add_line(node, &mut part.clone(), false));
+        bad.iter().all(|part| {
+            let to = part.chain.last();
+            self.lead(world, shove, part, to, ripping, until)
+        })
+    }
+
+    /// Finds a way for a line from its first point, and puts it there. It may take a few others
+    /// away if those find another way.
+    fn lead(
+        &self,
+        world: &mut World,
+        shove: &mut Shove,
+        line: &Line,
+        to: Pt,
+        ripping: usize,
+        until: Instant,
+    ) -> bool {
+        const MOST: usize = 4;
+        if Instant::now() > until {
+            return false;
+        }
+        if let Some(chain) = self.search(world, shove.current(), line, to, Kinds::ANY) {
+            return put(world, shove, line.along(chain));
+        }
+        if ripping == 0 || Instant::now() > until {
+            return false;
+        }
+        let fixed = Kinds::SOLID.or(Kinds::VIA);
+        let Some(chain) = self.search(world, shove.current(), line, to, fixed) else {
+            return false;
+        };
+        let way = line.along(chain);
+        shove.try_out(world, |shove, world| {
+            let mut placed = way.clone();
+            world.add_line(shove.current(), &mut placed, false);
+            for _ in 0..MOST {
+                let node = shove.current();
+                let search = Search::any(Kinds::TRACK);
+                let Some(hit) = world.line_hit(node, &way, &search) else { return true };
+                if !self.relay(world, shove, hit.item, ripping - 1, until) {
+                    return false;
+                }
+            }
+            !world.is_blocked(shove.current(), &way)
+        })
+    }
+
+    /// Puts a via somewhere near, and leads its tracks there.
+    fn reseat(&self, world: &mut World, shove: &mut Shove, id: ItemId, until: Instant) -> bool {
+        const RINGS: Nm = 8;
+        const TRIES: usize = 4;
+        let node = shove.current();
+        let old = world.item(id).clone();
+        let is_pad = |&id: &ItemId| {
+            let item = world.item(id);
+            !id.is_hole() && item.kind == Kinds::SOLID && item.net == old.net && item.routable
+        };
+        if old.is_locked() || world.at_point(node, old.pos).iter().any(is_pad) {
+            return false;
+        }
+        let Some(joint) = world.joint_of(node, old.pos, &old) else { return false };
+        let tracks = joint.links.iter().copied().filter(|&l| world.item(l).is_track());
+        let mut lines: Vec<Line> =
+            tracks.map(|t| world.line_with(node, t, &Along::default()).0).collect();
+        if lines.iter().any(|l| world.has_locked(l)) {
+            return false;
+        }
+        for line in &mut lines {
+            if line.chain.last() != old.pos {
+                line.chain = line.chain.reversed();
+            }
+            world.remove_line(node, line);
+        }
+        world.remove(node, id);
+        let step = old.diameter(old.layers.start) / 2;
+        let ring = |r: Nm| Dir::all().map(move |d| (d, r));
+        let places = (1..=RINGS).flat_map(ring).map(|(d, r)| {
+            let long = if d.is_diagonal() { r * step * 7 / 10 } else { r * step };
+            old.pos + pt(d.vector().x * long, d.vector().y * long)
+        });
+        let places: Vec<Pt> = places.collect();
+        let mut tries = 0;
+        for to in places {
+            if tries == TRIES || Instant::now() > until {
+                return false;
+            }
+            let mut via = old.clone();
+            via.move_to(to);
+            let is_free = |t: &Thing| world.hits(node, t, &Search::any(Kinds::ANY)).is_empty();
+            if !is_free(&(&via).into()) || Thing::hole_of(&via).is_some_and(|h| !is_free(&h)) {
+                continue;
+            }
+            tries += 1;
+            let is_there = shove.try_out(world, |shove, world| {
+                world.add(shove.current(), via);
+                lines.iter().all(|line| self.lead(world, shove, line, to, 0, until))
+            });
+            if is_there {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Joins a track to its pad again. False if there is no way. With `settings` it may push others
+    /// aside.
+    fn lay_strand(
+        &self,
+        world: &mut World,
+        shove: &mut Shove,
+        strand: &Strand,
+        pose: &Pose,
+        settings: Option<&Settings>,
+        until: Instant,
+    ) -> bool {
+        /// So many ways may push others, if they are shorter than those that need not.
+        const PUSHING: usize = 3;
+        let to = pose.point(strand.line.chain.last());
+        let node = shove.current();
+        let mut pushing: Vec<Line> = Vec::new();
+        for (line, _) in self.old_ways(strand, to) {
+            if line.chain.self_crossing().is_some()
+                || self.is_held_up(world, node, strand, &line, Kinds::SOLID)
+            {
+                continue;
+            }
+            if !self.is_held_up(world, node, strand, &line, Kinds::ANY) {
+                return put(world, shove, line);
+            }
+            pushing.push(line);
+            if settings.is_some() && pushing.len() == PUSHING {
+                break;
+            }
+        }
+        let Some(settings) = settings else {
+            return self.lead(world, shove, &strand.line, to, 0, until);
+        };
+        for line in &pushing {
+            if Instant::now() > until {
+                return false;
+            }
+            if shove.lay(world, line, settings) {
+                return true;
+            }
+        }
+        if self.lead(world, shove, &strand.line, to, 0, until) {
+            return true;
+        }
+        if Instant::now() < until
+            && let Some(chain) =
+                self.search(world, shove.current(), &strand.line, to, Kinds::SOLID)
+            && shove.lay(world, &strand.line.along(chain), settings)
+        {
+            return true;
+        }
+        self.lead(world, shove, &strand.line, to, 1, until)
+    }
+
+    /// The ways that keep some of the old one, the best ones first, with what they cost.
+    fn old_ways(&self, strand: &Strand, to: Pt) -> Vec<(Line, f64)> {
+        const MOST: usize = 32;
+        let points = strand.bent.points();
+        let Some(&from) = points.last() else { return Vec::new() };
+        if to == from {
+            return vec![(strand.line.clone(), 0.0)];
+        }
+        let part = Part { sides: None, ends: [false, true] };
+        let corners = self.settings.corners;
+        let style = Style {
+            width: strand.line.width,
+            is_square: matches!(corners, CornerMode::Mitered90 | CornerMode::Rounded90),
+            stubs: [strand.stubs, [0; 4]],
+            free: (0, points.len() - 1),
+            depth: 6,
+        };
+        let all = ways(points, &part, to - from, &style, [None; 2]);
+        let limit = 3.0 * all.first().map_or(0.0, |w| w.cost) + 4e6;
+        let line = |points: &[Pt]| {
+            strand.line.along(strand.bent.along(points).chain(strand.line.width))
+        };
+        let good = all.iter().take(MOST).take_while(|w| w.cost < limit);
+        good.map(|w| (line(&w.points), w.cost)).collect()
+    }
+
+    /// Whether something is in the way of a strand. What was too close to it from the start may
+    /// stay so, but must not touch it.
+    fn is_held_up(
+        &self,
+        world: &World,
+        node: NodeId,
+        strand: &Strand,
+        line: &Line,
+        kinds: Kinds,
+    ) -> bool {
+        let counts = |id: ItemId, t: &Thing| {
+            t.kind().any_of(kinds) || (id.is_hole() && world.kind(id.whole()).any_of(kinds))
+                || world.item(id).is_locked()
+        };
+        let is_known = |id: ItemId| strand.too_close.contains(&world.item(id).uid);
+        let others = |id: ItemId, t: &Thing| counts(id, t) && !is_known(id);
+        let those = |id: ItemId, t: &Thing| counts(id, t) && is_known(id);
+        let none = |_: &Thing, _: &Thing| Some(1);
+        let search = Search { filter: Some(&others), ..Search::any(Kinds::ANY) };
+        let touching = Search { filter: Some(&those), clearance: Some(&none), ..search };
+        world.line_hit(node, line, &search).is_some()
+            || (!strand.too_close.is_empty() && world.line_hit(node, line, &touching).is_some())
+    }
+
+    /// A way on a fine grid, around what is fixed and around all that this branch has added.
+    fn search(
+        &self,
+        world: &World,
+        node: NodeId,
+        line: &Line,
+        to: Pt,
+        fixed: Kinds,
+    ) -> Option<Chain> {
+        let from = line.chain.first();
+        let counts = |id: ItemId, t: &Thing| {
+            t.kind().any_of(fixed)
+                || (id.is_hole() && world.kind(id.whole()).any_of(fixed))
+                || world.item(id).is_locked()
+        };
+        let search = Search { filter: Some(&counts), limit: None, ..Search::any(Kinds::ANY) };
+        let fineness = Fineness {
+            finest: line.width / FINE,
+            most: MOST,
+            margin: (8 * line.width).max(distance(from, to) / 2),
+            run: line.width / 2,
+        };
+        let maze = Maze::new(world, node, search, line, [from, to].into_iter(), fineness);
+        let port = |at| [Port { at, dir: Dir::NONE, cost: 0 }];
+        let path = maze.find(&port(from), &port(to), to)?;
+        path.end?;
+        let mut way = line.along(path.chain);
+        let effort = Effort { merge: true, corners: self.settings.corners, ..Effort::default() };
+        let mut optimizer = Optimizer::new(world, node, effort);
+        optimizer.filter = Some(&counts);
+        optimizer.run(&mut way);
+        Some(way.chain)
+    }
+
+    pub fn node(&self) -> NodeId {
+        self.last.unwrap_or(ROOT)
+    }
+
+    /// What goes along with the parts, besides what was asked for.
+    pub fn moved(&self) -> &[Moved] {
+        &self.moved
+    }
+
+    pub fn is_given(&self, origin: Option<Origin>) -> bool {
+        origin.is_some_and(|o| self.given.contains(&o))
+    }
+
+    /// How many tracks have no way to where their pad is now.
+    pub fn open(&self) -> usize {
+        self.open
+    }
+}
+
+/// Puts a line on the board that is in nobody's way.
+fn put(world: &mut World, shove: &Shove, mut line: Line) -> bool {
+    world.add_line(shove.current(), &mut line, false);
+    true
+}
+
+/// Whether a strand starts where nothing else is.
+fn is_loose(world: &World, line: &Line) -> bool {
+    let p = line.chain.first();
+    let layer = line.layer();
+    let is_other = |&id: &ItemId| {
+        let item = world.item(id);
+        !id.is_hole() && item.net == line.net && has_copper(item, p, layer)
+    };
+    let here: Vec<ItemId> = world.at_point(ROOT, p).into_iter().filter(is_other).collect();
+    here.len() <= 1 && !world.rules.touches_zone(&(&line.track(line.chain.side(0))).into())
+}
+
+fn placed(chain: &Chain, pose: &Pose, width: Nm) -> Chain {
+    let mut out = Chain::default();
+    let mut i = 0;
+    while i < chain.sides() {
+        if chain.is_arc_side(i)
+            && let Some(arc) = chain.arc_at(i)
+        {
+            let arc = pose.shape(&Shape::arc(arc.arc, width));
+            if let Shape::Arc(arc) = &arc {
+                out.push_arc(arc);
+            }
+            i = chain.next_shape(i).unwrap_or(chain.sides());
+            continue;
+        }
+        out.push(pose.point(chain.points()[i]));
+        out.push(pose.point(chain.points()[i + 1]));
+        i += 1;
+    }
+    out
+}

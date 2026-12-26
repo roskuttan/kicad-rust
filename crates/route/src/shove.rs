@@ -86,6 +86,15 @@ struct Head {
     is_changed: bool,
 }
 
+/// Something new on the board that others have to make way for.
+#[derive(Clone, Debug)]
+pub enum Newcomer {
+    /// Can't be moved.
+    Solid(ItemId),
+    /// A line that is on the board already, or only a via.
+    Line(Line),
+}
+
 /// The board after a successful push.
 #[derive(Clone, Debug)]
 struct Stage {
@@ -133,6 +142,10 @@ pub struct Shove {
     pub clearance: Option<Nm>,
     /// Nothing with these nets is ever in the way of each other.
     pub skipped: Vec<Net>,
+    /// Lines make way for something that was put on the board, not for a line that is laid.
+    makes_room: bool,
+    /// Where that has changed something.
+    room_area: Option<Rect>,
     /// Give up then, even within a step. One around many hulls can take seconds.
     until: Option<Instant>,
     pub steps: usize,
@@ -218,6 +231,8 @@ impl Shove {
             view: None,
             clearance: None,
             skipped: Vec::new(),
+            makes_room: false,
+            room_area: None,
             until: None,
             steps: 0,
         }
@@ -753,7 +768,11 @@ impl Shove {
             let rank = if is_lower { rank - 1 } else { rank + 10_000 };
             let Some(mut new) = self.walk(world, line, &only, settings) else { continue };
             let Some(last) = self.stack.first() else { continue };
-            if world.lines_meet(last, &new) && !self.push_line(world, &new, last, &mut last.clone())
+            // If the line is the first one itself, there is nothing that it could get in the way of.
+            let is_first = self.makes_room && last.links == line.links;
+            if !is_first
+                && world.lines_meet(last, &new) 
+                && !self.push_line(world, &new, last, &mut last.clone())
             {
                 continue;
             }
@@ -1264,6 +1283,175 @@ impl Shove {
         self.histories[history].old_via = Some(ViaSpot::of(via));
         self.heads[i].via_uid = via.uid;
         self.move_via(world, id, to - via.pos, 0, true, settings)
+    }
+
+    // Making room for things that were put on the board
+
+    /// Lets the tracks and vias that are too close to something new make way for it, one after
+    /// the other. Gives the first one that can't. Ends of lines stay where they are.
+    ///
+    /// `may_stay` tells which things to leave alone.
+    pub fn make_room(
+        &mut self,
+        world: &mut World,
+        new: &Newcomer,
+        settings: &Settings,
+        until: Instant,
+        may_stay: &dyn Fn(&World, ItemId) -> bool,
+    ) -> Option<ItemId> {
+        const MOST: usize = 200;
+        self.makes_room = true;
+        for _ in 0..MOST {
+            let now = Instant::now();
+            if now >= until {
+                return None;
+            }
+            let settings =
+                &Settings { shove_time: settings.shove_time.min(until - now), ..settings.clone() };
+            match new {
+                Newcomer::Solid(solid) => {
+                    let id = self.in_way_of(world, *solid, may_stay)?;
+                    let is_via = world.item(id).is_via();
+                    let done = self.attempt(world, settings, |shove, world| {
+                        if is_via {
+                            let hit = Hit { item: id, fanout: 0 };
+                            let by = Pusher::Thing(*solid);
+                            return shove.meet_via(world, by, hit, HEAD_RANK / 2, settings);
+                        }
+                        let mut line = shove.clean_line_of(world, id);
+                        if world.has_locked(&line) {
+                            return Outcome::Failed;
+                        }
+                        world.set_rank(&mut line, HEAD_RANK / 2);
+                        shove.push(world, line)
+                    });
+                    if !done {
+                        return Some(id);
+                    }
+                }
+                Newcomer::Line(line) => {
+                    if !world.is_blocked(self.current, line) {
+                        return None;
+                    }
+                    self.attempt(world, settings, |shove, world| {
+                        match shove.push_all_from(world, line, settings) {
+                            // It must not have been pushed itself.
+                            Outcome::Done if !line.is_on(world, shove.current) => Outcome::Failed,
+                            outcome => outcome,
+                        }
+                    });
+                    return None;
+                }
+            }
+        }
+        None
+    }
+
+    /// Puts a line on the board and lets all others make way for it. False if they can't, and then
+    /// it is not there. It may have been bent a little around what can't move.
+    pub fn lay(&mut self, world: &mut World, line: &Line, settings: &Settings) -> bool {
+        self.makes_room = true;
+        self.attempt(world, settings, |shove, world| {
+            let mut line = line.clone();
+            world.add_line(shove.current, &mut line, false);
+            shove.push_all_from(world, &line, settings)
+        })
+    }
+
+    fn push_all_from(&mut self, world: &mut World, line: &Line, settings: &Settings) -> Outcome {
+        let node = self.current;
+        if let [first, .., last] = *line.chain.points() {
+            for p in [first, last] {
+                world.lock_joint(node, p, line.layers, line.net, true);
+            }
+        }
+        let history = self.touch_history(world, line);
+        self.histories[history].policy.keep_shape = true;
+        let mut line = line.clone();
+        world.set_rank(&mut line, HEAD_RANK);
+        match self.push(world, line) {
+            Outcome::Done => self.settle(world, settings),
+            outcome => outcome,
+        }
+    }
+
+    /// The first track or via that is too close to something and can be moved.
+    fn in_way_of(
+        &self,
+        world: &World,
+        solid: ItemId,
+        may_stay: &dyn Fn(&World, ItemId) -> bool,
+    ) -> Option<ItemId> {
+        let filter = |id: ItemId, _: &Thing| {
+            let item = world.item(id);
+            !item.is_locked()
+                && !item.traits.is_virtual
+                && !may_stay(world, id)
+        };
+        let search = Search { filter: Some(&filter), ..Search::any(Kinds::ANY) };
+        let kinds = [Kinds::VIA, Kinds::TRACK, Kinds::HOLE];
+        let own = [Some(world.thing(solid)), Thing::hole_of(world.item(solid))];
+        own.iter().flatten().find_map(|thing| {
+            kinds.into_iter().find_map(|kinds| {
+                let hits = world.hits(self.current, thing, &Search { kinds, ..search });
+                let whole = hits.into_iter().map(|h| h.item.whole());
+                whole.into_iter().find(|&id| world.kind(id) != Kinds::SOLID)
+            })
+        })
+    }
+
+    /// Does something on a new branch, and takes it back if that gives false.
+    pub fn try_out(
+        &mut self,
+        world: &mut World,
+        what: impl FnOnce(&mut Shove, &mut World) -> bool,
+    ) -> bool {
+        let (parent, queue) = (self.current, self.queue.clone());
+        self.current = world.branch(parent);
+        let own = self.current;
+        if what(self, world) {
+            return true;
+        }
+        self.queue = queue;
+        world.kill(own);
+        self.current = parent;
+        false
+    }
+
+    /// Does something on a new branch, and takes it back if it does not work out.
+    fn attempt(
+        &mut self,
+        world: &mut World,
+        settings: &Settings,
+        start: impl FnOnce(&mut Shove, &mut World) -> Outcome,
+    ) -> bool {
+        let (parent, queue) = (self.current, self.queue.clone());
+        self.stack.clear();
+        self.current = world.branch(parent);
+        world.clear_ranks(self.current);
+        self.until = Some(Instant::now() + settings.shove_time);
+        let mut outcome = start(self, world);
+        if outcome == Outcome::Done {
+            outcome = self.settle(world, settings);
+        }
+        if outcome == Outcome::Done {
+            let area = self.area;
+            join(&mut self.room_area, area);
+            return true;
+        }
+        self.stack.clear();
+        self.queue = queue;
+        self.forget_histories(world, self.current);
+        world.kill(self.current);
+        self.current = parent;
+        false
+    }
+
+    /// Straightens what was pushed since the start.
+    pub fn tidy(&mut self, world: &mut World, settings: &Settings) {
+        self.queue.retain(|l| l.links.iter().all(|&id| world.exists(id)));
+        self.area = self.room_area;
+        self.tidy_up(world, settings);
     }
 
     /// Makes room for the heads on a new branch, which becomes the current one. If that fails,
