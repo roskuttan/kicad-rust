@@ -272,6 +272,7 @@ impl App {
                     ui.text(inner.cut_top(STEP), Side::Left, name, body);
                     let why = match open.why {
                         Why::NoRoom => "No room between parts and edges",
+                        Why::Apart(_) => "The wide gap that the rules ask for leaves no way",
                         Why::Forbidden => "A rule forbids tracks or vias there",
                         Why::Crowded if o.stopped => "Not reached before the stop",
                         Why::Crowded => "No way found past the other tracks",

@@ -78,6 +78,9 @@ pub struct Open {
 pub enum Why {
     /// Parts, holes, edges or tracks that were there before leave no room.
     NoRoom,
+    /// There is no way that keeps a gap this wide to some other net, which the rules ask for. It is
+    /// never made smaller.
+    Apart(Nm),
     /// A rule or a wish allows no tracks or vias where they would have to be.
     Forbidden,
     /// No way was found next to the other nets.
@@ -159,7 +162,25 @@ pub fn route_task(task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
             break;
         }
     }
-    best.unwrap_or_default()
+    let mut best = best.unwrap_or_default();
+    find_wide_gaps(&task, &mut best.open, watch);
+    best
+}
+
+/// Finds out which connections cannot be made only because of wide gaps.
+fn find_wide_gaps(task: &Task, open: &mut [Open], watch: &Watch) {
+    let is_near = |o: &Open| o.why == Why::NoRoom && task.widest_gap(o.net.0) >= task.plan.through();
+    let nets: BTreeSet<u32> = open.iter().filter(|o| is_near(o)).map(|o| o.net.0).collect();
+    if nets.is_empty() || watch.is_stopped() {
+        return;
+    }
+    let loose = task.without_wide_gaps();
+    let mut router = Router::new(&loose, loose.grid_step(), watch);
+    let nets: Vec<u32> = nets.into_iter().collect();
+    let found: BTreeSet<u32> = router.can_connect(&nets).into_iter().collect();
+    for o in open.iter_mut().filter(|o| is_near(o) && found.contains(&o.net.0)) {
+        o.why = Why::Apart(task.widest_gap(o.net.0) as Nm);
+    }
 }
 
 /// Routes pairs side by side along with all others, and then the rest again around their lines.

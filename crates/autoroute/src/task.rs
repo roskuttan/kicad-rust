@@ -200,6 +200,11 @@ pub struct Gap {
     pub via: f64,
 }
 
+impl Gap {
+    /// For what is not in the way of a class at all.
+    const NONE: Gap = Gap { track: -1e9, via: -1e9 };
+}
+
 /// The other net of a pair, and how far tracks have to stay away from its tracks and pads.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Partner {
@@ -221,7 +226,7 @@ pub struct Thing {
     pub stops_vias: bool,
     /// Copper, which holes have to stay away from as well.
     pub is_copper: bool,
-    /// An area without tracks or vias. Planes have areas of their own that they stay out of.
+    /// An area without tracks or vias, or copper on another layer. Planes have areas of their own that they stay out of.
     pub is_area: bool,
 }
 
@@ -319,8 +324,14 @@ fn wanted(limit: Option<Limit<'_>>, or: Nm) -> Nm {
 
 impl<'a> Reader<'a> {
     fn min(&self, kind: Kind, a: Item<'_>, b: Option<Item<'_>>, layer: Option<Layer>) -> f64 {
-        let limit = self.checker.eval(kind, a, b, layer);
-        limit.map_or(0, |l| l.min()) as f64
+        let least = |kind| self.checker.eval(kind, a, b, layer).map_or(0, |l| l.min()) as f64;
+        // Along the surface it is never shorter than straight, whatever slots there are.
+        let alike: &[Kind] = match kind {
+            Kind::Clearance => &[Kind::Creepage, Kind::PhysicalClearance],
+            Kind::HoleClearance => &[Kind::PhysicalHoleClearance],
+            _ => &[],
+        };
+        alike.iter().filter(|k| self.checker.rules.has_custom(**k)).map(|&k| least(k)).fold(least(kind), f64::max)
     }
 
     fn class_of(&self, net: NetId) -> Class {
@@ -534,7 +545,7 @@ impl Task {
         let zones: Vec<&Zone> = plane_zones(board).map(|z| z.1).collect();
         let mut pins = Vec::new();
         let mut by_name: HashMap<(String, u64), usize> = HashMap::new();
-        let custom = [Kind::TrackWidth, Kind::ViaDiameter, Kind::HoleSize, Kind::Clearance].iter().any(|&k| rules.has_custom(k));
+        let custom = [Kind::TrackWidth, Kind::ViaDiameter, Kind::HoleSize, Kind::Clearance, Kind::Creepage, Kind::PhysicalClearance].iter().any(|&k| rules.has_custom(k));
         for (i, c) in contacts.items.iter().enumerate().filter(|(_, c)| c.net != NetId::NONE) {
             let net = c.net.0 as usize;
             if nets[net].pins.is_empty() {
@@ -600,7 +611,7 @@ impl Task {
             }
         }
 
-        let (things, holes) = obstacles(&mut r, every, &nets);
+        let (things, holes) = obstacles(&mut r, every, &nets, plan.through());
         let planes = planes(&r, &mut nets);
         let bare = Item::all(board).filter_map(|item| match item {
             Item::Zone(_, z) if z.keepout.is_some_and(|k| k.copper) => {
@@ -746,6 +757,30 @@ impl Task {
         step.clamp(50_000.0, USUAL).max(least)
     }
 
+    /// The widest gap that a net has to keep to any other.
+    pub fn widest_gap(&self, net: u32) -> f64 {
+        let class = self.nets[net as usize].class;
+        let others = self.nets.iter().filter(|n| !n.pins.is_empty()).map(|n| self.between[class][n.class].track);
+        others.fold(0.0, f64::max)
+    }
+
+    /// The same task with only small gaps, to see what the wide ones are in the way of.
+    pub fn without_wide_gaps(&self) -> Task {
+        const SMALL: f64 = 100_000.0;
+        let through = self.plan.through();
+        let mut out = self.clone();
+        for g in out.between.iter_mut().chain(&mut out.gaps).flatten() {
+            let small = |gap: f64| if gap >= through { SMALL } else { gap };
+            *g = Gap { track: small(g.track), via: small(g.via) };
+        }
+        out
+    }
+
+    /// Whether tracks of two classes are in each other's way on whatever layers they are.
+    pub fn is_apart(&self, a: usize, b: usize) -> bool {
+        self.between[a][b].track >= self.plan.through()
+    }
+
     pub fn gap(&self, thing: &Thing, class: usize) -> Gap {
         self.gaps[thing.gaps as usize][class]
     }
@@ -801,17 +836,21 @@ impl Task {
 }
 
 /// Joins classes that only differ in their names.
+fn is_clearance_ruled(r: &Reader<'_>) -> bool {
+    [Kind::Clearance, Kind::Creepage, Kind::PhysicalClearance].iter().any(|&k| r.checker.rules.has_custom(k))
+}
+
 fn merge_classes(r: &mut Reader<'_>, nets: &mut [Net]) {
-    let layer = r.layers[0];
     let count = r.classes.len();
+    let layers = &r.layers[..if is_clearance_ruled(r) { r.layers.len() } else { 1 }];
     let row = |a: usize| -> Vec<(f64, f64)> {
-        let to = |b: usize| {
+        let to = |(b, layer): (usize, Layer)| {
             let ((track, via), (other, _)) = (r.planned(a, Pt::default(), layer), r.planned(b, Pt::default(), layer));
             let other = Some(Item::Track(&other));
             let gap = |i| r.min(Kind::Clearance, i, other, Some(layer));
             (gap(Item::Track(&track)), gap(Item::Via(&via)))
         };
-        (0..count).map(to).collect()
+        layers.iter().flat_map(|&l| (0..count).map(move |b| (b, l))).map(to).collect()
     };
     let rows: Vec<Vec<(f64, f64)>> = (0..count).map(row).collect();
     let mut kept: Vec<usize> = Vec::new();
@@ -832,12 +871,12 @@ fn merge_classes(r: &mut Reader<'_>, nets: &mut [Net]) {
     nets.iter_mut().filter(|n| !n.pins.is_empty()).for_each(|n| n.class = new[n.class]);
 }
 
-fn obstacles(r: &mut Reader<'_>, every: u32, nets: &[Net]) -> (Vec<Thing>, Vec<Hole>) {
+fn obstacles(r: &mut Reader<'_>, every: u32, nets: &[Net], through: f64) -> (Vec<Thing>, Vec<Hole>) {
     let mut things = Vec::new();
     let mut holes = Vec::new();
     let front = r.layers[0];
     let board = r.board;
-    let by_layer = r.checker.rules.has_custom(Kind::Clearance);
+    let by_layer = is_clearance_ruled(r);
     for item in Item::all(board) {
         let node = item.node();
         if let Item::Zone(_, z) = item {
@@ -879,8 +918,15 @@ fn obstacles(r: &mut Reader<'_>, every: u32, nets: &[Net]) -> (Vec<Thing>, Vec<H
                     things.push(Thing { solid: solid.clone(), layers, net: 0, gaps, stops_tracks: false, stops_vias: true, is_copper: true, is_area: false });
                     continue;
                 }
-                let solid = solid.clone();
-                things.push(Thing { solid, layers, net, gaps, stops_tracks: true, stops_vias: true, is_copper: !is_bare, is_area: false });
+                things.push(Thing { solid: solid.clone(), layers, net, gaps, stops_tracks: true, stops_vias: true, is_copper: !is_bare, is_area: false });
+            }
+            // Wide gaps hold on the other layers, too.
+            for &(gaps, _) in by_gaps.iter().filter(|_| net != 0) {
+                let wide = r.gaps[gaps as usize].iter().map(|g| if g.track >= through { *g } else { Gap::NONE }).collect::<Vec<_>>();
+                if wide.iter().any(|g| *g != Gap::NONE) && layers != every {
+                    let gaps = r.known_gaps(wide);
+                    things.push(Thing { solid: solid.clone(), layers: every & !layers, net, gaps, stops_tracks: true, stops_vias: false, is_copper: false, is_area: true });
+                }
             }
         }
         if let Some((line, width)) = hole(item) {

@@ -1,5 +1,6 @@
 //! Takes the tracks off finished boards, routes them again, and lets KiCad compare both.
 
+use ecad_autoroute::wishes::{VARIABLES, Wishes};
 use ecad_autoroute::{Outcome, real::gaps, route_task, strip, task::Task};
 use ecad_board::Board;
 use ecad_compute::Watch;
@@ -8,6 +9,7 @@ use ecad_shape::Places;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Instant;
 
 /// What KiCad finds wrong on a board, by kind. Tracks that were there before are not to blame.
@@ -85,7 +87,12 @@ fn main() {
         let start = Instant::now();
         let places = Places::new(&board);
         let rules = Rules::load(&board, &places);
-        let mut task = Task::new(&board, &rules, &places);
+        // Wishes come from the environment, by the names that projects have for them.
+        let wishes = VARIABLES.map(|v| std::env::var(v).unwrap_or_default());
+        let (wishes, wrong) = Wishes::read(&wishes.each_ref().map(|w| &w[..]));
+        let (mut plans, notes) = wishes.plans(&board, &rules);
+        wrong.iter().chain(&notes).for_each(|n| eprintln!("{n}"));
+        let mut task = Task::planned(&board, &rules, &places, Arc::new(plans.pop().unwrap()));
         if std::env::var("PAIRS").is_ok_and(|p| p == "0") {
             task.pairs.clear();
         }
@@ -138,6 +145,7 @@ fn main() {
         if log && open.split('/').next() != Some(&missing.to_string()) {
             eprintln!("the router thinks that {missing} are open");
         }
+        eprintln!("{} vias stand in pads", new.vias.iter().filter(|v| v.in_pad.is_some()).count());
         println!("{name:28} {conns:5} {:6} {open:>12} {:>13} {:>11} {wrong:>11} {seconds:7.1}", layers, format!("{:.0}/{:.0}", new.length(), human.0), format!("{}/{}", new.vias.len(), human.1));
     }
 }

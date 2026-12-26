@@ -143,7 +143,7 @@ impl<'a> World<'a> {
         });
         let (xs, ys) = self.squares_of(&near, p.half + self.reach);
         for h in ys.flat_map(|y| xs.clone().flat_map(move |x| &self.squares[y * self.columns + x])) {
-            let Some(o) = self.pieces[*h as usize].as_ref().filter(|o| o.net != p.net && o.layers & p.layers != 0) else { continue };
+            let Some(o) = self.pieces[*h as usize].as_ref().filter(|o| o.net != p.net && self.meet(p, o)) else { continue };
             let via_gap = task.between[class][task.nets[o.net as usize].class].via;
             let mut need = p.half + o.half + if o.drill > 0.0 { via_gap } else { self.between(p.net, o.net) };
             if o.drill > 0.0 {
@@ -164,6 +164,12 @@ impl<'a> World<'a> {
     fn partly(&self, net: u32, t: &crate::task::Thing) -> f64 {
         let is_one_layer = t.is_copper && t.layers.is_power_of_two();
         self.task.nets[net as usize].partner.filter(|p| p.net == t.net && is_one_layer).map_or(f64::INFINITY, |p| p.pad)
+    }
+
+    /// Whether two pieces of different nets have to keep their distance.
+    fn meet(&self, a: &Piece, b: &Piece) -> bool {
+        let class = |p: &Piece| self.task.nets[p.net as usize].class;
+        a.layers & b.layers != 0 || self.task.is_apart(class(a), class(b))
     }
 
     /// How far a track must be from that of another net.
@@ -228,7 +234,7 @@ impl<'a> World<'a> {
                     } else {
                         let gap = task.between[class][task.nets[o.net as usize].class];
                         let mut need = 0.0f64;
-                        if p.layers & o.layers != 0 {
+                        if self.meet(p, o) {
                             need = p.half + o.half + if is_via || o.drill > 0.0 { gap.via } else { self.between(p.net, o.net) };
                         }
                         if is_via {

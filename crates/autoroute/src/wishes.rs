@@ -46,7 +46,15 @@ pub struct Wishes {
     pub via_price: Option<f64>,
     /// Whether vias may be in pads, which costs more at the factory.
     pub vias_in_pads: bool,
+    /// Gaps of so many millimetres and more hold through all layers, not only on the same one. Without
+    /// a wish it is [`THROUGH`].
+    pub gaps_through: Option<f64>,
 }
+
+/// Rules that ask for this many millimetres are there for people's safety: between mains and what can be
+/// touched, IEC 60664-1 asks for 5 mm along a surface, and for half of that where it is only about a
+/// working device. Then 0.2 mm of board between two layers are not enough either.
+pub const THROUGH: f64 = 4.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Way {
@@ -55,8 +63,16 @@ pub enum Way {
 }
 
 /// The names of the text variables, in the order of [`Wishes::texts`].
-pub const VARIABLES: [&str; 7] =
-    ["ROUTE_FIRST", "ROUTE_SKIP", "ROUTE_LAYERS", "ROUTE_NO_VIAS", "ROUTE_WAYS", "ROUTE_VIA_PRICE", "ROUTE_VIAS_IN_PADS"];
+pub const VARIABLES: [&str; 8] = [
+    "ROUTE_FIRST",
+    "ROUTE_SKIP",
+    "ROUTE_LAYERS",
+    "ROUTE_NO_VIAS",
+    "ROUTE_WAYS",
+    "ROUTE_VIA_PRICE",
+    "ROUTE_VIAS_IN_PADS",
+    "ROUTE_GAPS_THROUGH",
+];
 
 fn list(text: &str) -> Vec<String> {
     text.split([',', ';']).map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned).collect()
@@ -75,9 +91,9 @@ impl Wishes {
     }
 
     /// Reads the texts of [`VARIABLES`], where an empty one is no wish. Also says what is wrong.
-    pub fn read(texts: &[&str; 7]) -> (Wishes, Vec<String>) {
+    pub fn read(texts: &[&str; 8]) -> (Wishes, Vec<String>) {
         let mut wrong = Vec::new();
-        let [first, skip, layers, no_vias, ways, via_price, in_pads] = *texts;
+        let [first, skip, layers, no_vias, ways, via_price, in_pads, through] = *texts;
         let mut out = Wishes { first: list(first), skip: list(skip), no_vias: list(no_vias), ..Wishes::default() };
         for part in layers.split(';').map(str::trim).filter(|p| !p.is_empty()) {
             // Names of nets may have colons in them, those of layers do not.
@@ -99,13 +115,15 @@ impl Wishes {
                 None => wrong.push(format!("{}: {part} should be like F.Cu across", VARIABLES[4])),
             }
         }
-        if !via_price.trim().is_empty() {
-            let number = via_price.trim().trim_end_matches("mm").trim().parse::<f64>().ok();
-            out.via_price = number.filter(|n| (0.0..=1000.0).contains(n));
-            if out.via_price.is_none() {
-                wrong.push(format!("{}: {via_price} should be a length in millimetres", VARIABLES[5]));
+        let mut length = |text: &str, variable: usize| {
+            let number = text.trim().trim_end_matches("mm").trim().parse::<f64>().ok().filter(|n| (0.0..=1000.0).contains(n));
+            if number.is_none() && !text.trim().is_empty() {
+                wrong.push(format!("{}: {text} should be a length in millimetres", VARIABLES[variable]));
             }
-        }
+            number
+        };
+        out.via_price = length(via_price, 5);
+        out.gaps_through = if through.trim().eq_ignore_ascii_case("no") { Some(f64::INFINITY) } else { length(through, 7) };
         out.vias_in_pads = match in_pads.trim().to_lowercase().as_str() {
             "yes" | "1" | "true" | "on" => true,
             "" | "no" | "0" | "false" | "off" => false,
@@ -118,7 +136,7 @@ impl Wishes {
     }
 
     /// The wishes that are kept with a board, as texts for [`VARIABLES`]. Those without a wish are empty.
-    pub fn texts(&self) -> [String; 7] {
+    pub fn texts(&self) -> [String; 8] {
         let layers = self.layers.iter().map(|(name, on)| format!("{name}: {}", on.join(" ")));
         let ways = self.ways.iter().map(|(l, w)| format!("{l} {}", if *w == Way::Across { "across" } else { "down" }));
         [
@@ -129,6 +147,7 @@ impl Wishes {
             ways.collect::<Vec<_>>().join(", "),
             self.via_price.map_or(String::new(), |p| format!("{p} mm")),
             if self.vias_in_pads { "yes".to_owned() } else { String::new() },
+            self.gaps_through.map_or(String::new(), |g| if g.is_finite() { format!("{g} mm") } else { "no".to_owned() }),
         ]
     }
 
@@ -145,7 +164,7 @@ impl Wishes {
 
     /// Looks all names up. Gives a plan for each stage, the last one with all that is to be routed, and
     /// says what does not exist.
-    pub(crate) fn plans(&self, board: &Board, rules: &Rules) -> (Vec<Plan>, Vec<String>) {
+    pub fn plans(&self, board: &Board, rules: &Rules) -> (Vec<Plan>, Vec<String>) {
         let mut notes = Vec::new();
         let mut find = |name: &str| -> HashSet<u32> {
             let fits = |net: u32| {
@@ -208,7 +227,7 @@ impl Wishes {
             }
             pads = Some(found);
         }
-        let whole = Plan { nets, pads, area: self.area, layers, no_vias, ways, via_price: self.via_price, vias_in_pads: self.vias_in_pads };
+        let whole = Plan { nets, pads, area: self.area, layers, no_vias, ways, via_price: self.via_price, vias_in_pads: self.vias_in_pads, gaps_through: self.gaps_through };
         let is_wanted = |n: &u32| whole.nets.as_ref().is_none_or(|all| all.contains(n));
         let mut plans = Vec::new();
         for nets in stages {
@@ -237,9 +256,15 @@ pub struct Plan {
     pub ways: Vec<Option<Way>>,
     pub via_price: Option<f64>,
     pub vias_in_pads: bool,
+    gaps_through: Option<f64>,
 }
 
 impl Plan {
+    /// From how many nanometres on a gap holds through all layers.
+    pub fn through(&self) -> f64 {
+        self.gaps_through.unwrap_or(THROUGH) * 1e6
+    }
+
     /// Whether only some parts are asked for. What else their nets need is not told apart by what is
     /// open once the zones are filled.
     pub fn is_for_parts(&self) -> bool {

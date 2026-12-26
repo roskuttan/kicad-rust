@@ -240,6 +240,10 @@ ecad: tools for KiCad boards and schematics
       --ways \"F.Cu across, B.Cu down\"
                                 how most tracks of a layer should run
       --via-price MM            how much further tracks go to save a via, 3 if left out
+      --vias-in-pads yes        vias may stand in small pads where that saves room; the factory has
+                                to fill and cap them
+      --gaps-through MM         gaps from so many millimetres on hold through all layers, 4 if left
+                                out; \"no\" is on the same layer only
       --save                    keep all this in the project, for the next time and the window
       --no-wishes               without what the project holds, this time
   ecad track BOARD FROM TO...   lay a track between pads and points such as U1.3 and 120.5,80, and

@@ -48,8 +48,8 @@ pub fn follow<T>(most: Option<Duration>, work: impl FnOnce(&Watch) -> T) -> (T, 
 }
 
 /// Options for what a person wants. Those from the fourth on are in the order of [`VARIABLES`].
-const WISHES: [&str; 10] =
-    ["--only", "--parts", "--area", "--first", "--skip", "--layers", "--no-vias", "--ways", "--via-price", "--vias-in-pads"];
+const WISHES: [&str; 11] =
+    ["--only", "--parts", "--area", "--first", "--skip", "--layers", "--no-vias", "--ways", "--via-price", "--vias-in-pads", "--gaps-through"];
 
 /// Names after an option, with commas between them.
 fn names(text: &str) -> Vec<String> {
@@ -109,7 +109,8 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
                         6 => wishes.no_vias = new.no_vias,
                         7 => wishes.ways = new.ways,
                         8 => wishes.via_price = new.via_price,
-                        _ => wishes.vias_in_pads = new.vias_in_pads,
+                        9 => wishes.vias_in_pads = new.vias_in_pads,
+                        _ => wishes.gaps_through = new.gaps_through,
                     }
                 }
             }
@@ -155,6 +156,7 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     for &Open { net, from, to, why } in &found.open {
         let why = match why {
             Why::NoRoom => "no way through what is there",
+            Why::Apart(gap) => &format!("no way keeps the {} mm to other nets that the rules ask for", gap as f64 / 1e6),
             Why::Forbidden => "a rule or a wish allows no tracks or vias where it would need them",
             Why::Crowded if is_stopped => "not found in the time",
             Why::Crowded => "no way found next to the other nets",

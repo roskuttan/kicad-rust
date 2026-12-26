@@ -229,14 +229,14 @@ impl Grid {
 
     /// The columns and rows near a box, as far as they are on the grid.
     pub fn around(&self, b: &Rect, by: f64) -> [usize; 4] {
-        let place = |v: f64, corner: f64, up: f64, count: usize| {
-            ((v - corner) / self.step + up).floor().clamp(0.0, count as f64) as usize
+        let place = |v: f64, corner: f64, up: usize, count: usize| {
+            ((v - corner) / self.step + up as f64).floor().clamp(up.min(1) as f64, count as f64) as usize
         };
         [
-            place(b.min.x as f64 - by, self.corner.x, 0.0, self.columns - 1),
-            place(b.min.y as f64 - by, self.corner.y, 0.0, self.rows - 1),
-            place(b.max.x as f64 + by, self.corner.x, 2.0, self.columns),
-            place(b.max.y as f64 + by, self.corner.y, 2.0, self.rows),
+            place(b.min.x as f64 - by, self.corner.x, 0, self.columns - 1),
+            place(b.min.y as f64 - by, self.corner.y, 0, self.rows - 1),
+            place(b.max.x as f64 + by, self.corner.x, 2, self.columns),
+            place(b.max.y as f64 + by, self.corner.y, 2, self.rows),
         ]
     }
 }
@@ -421,7 +421,7 @@ impl Maps {
                 let thinnest = all.min_by(|a, b| a.1.total_cmp(&b.1));
                 let walls = |(class, half): (usize, f64)| {
                     let walls = walls_of(task).filter(move |t| t.stops_tracks && t.layers >> layer & 1 == 1);
-                    walls.map(|t| (t, task.gap(t, class).track + half)).collect::<Vec<_>>()
+                    walls.map(|t| (t, task.gap(t, class).track + half)).filter(|w| w.1 > 0.0).collect::<Vec<_>>()
                 };
                 let wishes = lanes(task, grid, layer);
                 let old = old.map(|o| &o.shift[layer * grid.sheet..][..grid.sheet]);
@@ -514,10 +514,13 @@ impl Maps {
     /// Everything that a track is in the way of.
     #[allow(clippy::too_many_arguments)]
     pub fn cover_line(&self, task: &Task, class: usize, half: f64, layer: usize, a: Vec2, b: Vec2, out: &mut Vec<Span>) {
-        for k in (0..self.tracks.len()).filter(|&k| self.tracks[k].has(layer)) {
-            let shift = &self.shift[layer * self.grid.sheet..];
-            let reach = self.track_reach(task, class, half, k, layer);
-            self.grid.cover((k * self.grid.layers + layer) as u16, shift, a, b, reach, out);
+        for (k, m) in self.tracks.iter().enumerate() {
+            let through = m.floor.is_none() && task.is_apart(class, m.class);
+            for layer in (0..self.grid.layers).filter(|&l| m.has(l) && (l == layer || through)) {
+                let shift = &self.shift[layer * self.grid.sheet..];
+                let reach = self.track_reach(task, class, half, k, layer);
+                self.grid.cover((k * self.grid.layers + layer) as u16, shift, a, b, reach, out);
+            }
         }
         for (k, v) in self.vias.iter().enumerate() {
             let ring = v.size.width / 2.0 + task.between[v.class][class].via;

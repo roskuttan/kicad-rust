@@ -268,6 +268,12 @@ impl<'a> Router<'a> {
         self.rescue(nets);
     }
 
+    /// Which of these nets could be connected if there were no others.
+    pub fn can_connect(&mut self, nets: &[u32]) -> Vec<u32> {
+        self.route(&nets.iter().map(|&n| (n, Vec::new())).collect::<Vec<_>>());
+        nets.iter().copied().filter(|&n| !self.open(n).iter().any(|o| o.is_impossible)).collect()
+    }
+
     /// Finds ways for the pairs, and for all others only as far as it shows where there is room.
     pub fn plan(&mut self, links: &[u32]) {
         self.is_planning = true;
