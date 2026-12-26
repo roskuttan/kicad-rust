@@ -1,4 +1,4 @@
-//! Compound files, the small file system Altium keeps its documents in.
+//! Compound files, the small file system that Altium and OrCAD keep their documents in.
 
 use std::collections::HashSet;
 
@@ -131,7 +131,7 @@ impl Compound {
         Some(out)
     }
 
-    /// Upper and lower case do not matter, as Altium has it.
+    /// Upper and lower case do not matter.
     pub fn stream(&self, path: &str) -> Option<&[u8]> {
         let found = self.streams.iter().find(|s| s.path == path);
         let found =

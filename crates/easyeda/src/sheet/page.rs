@@ -1,8 +1,8 @@
 //! One sheet: its parts, wires, names and drawings.
 
 use super::Setting;
-use super::build::{Builder, Port, shown};
-use super::known::{Placed, hidden};
+use super::build::shown;
+use super::known::hidden;
 use super::look::{anchor, figures, letters, pen, place, turn, words};
 use super::part::Drawn;
 use crate::board::{content, net_name};
@@ -14,7 +14,7 @@ use ecad_import::lines::segments;
 use ecad_import::schematic::{
     Direction, HAlign, Label, LabelKind, Page, Symbol, TextStyle, Turn, Way, Wire,
 };
-use ecad_import::{Level, Report};
+use ecad_import::{Builder, Level, Placed, Port, Report};
 
 pub struct Maker<'a> {
     doc: &'a Document,

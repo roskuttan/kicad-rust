@@ -14,13 +14,12 @@ mod xml;
 
 use board::{Classes, Converted};
 use ecad_import::board::{Board, Islands};
-use ecad_import::schematic::Power;
-use ecad_import::{Import, Level, Place, Report, Rules, Schematic, Severity, join};
+use ecad_import::{Import, Level, Report, Rules, Severity, join};
 use layers::Layers;
 pub use library::import_library;
 use package::{Packages, Table};
 use rules::DesignRules;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 pub use xml::Node;
 
 pub const PROGRAM: &str = "Eagle";
@@ -113,7 +112,7 @@ fn add_schematic(
         match out.circuit() {
             Ok(circuit) => {
                 let old = c.board.nets.clone();
-                let places = places(s, &c.elements);
+                let places = s.places(c.elements.iter().map(String::as_str));
                 let joined = join(&circuit, s, &mut c.board, &places, &mut report);
                 let new = |name: &mut String| {
                     if let Some(i) = old.iter().position(|n| n == name) {
@@ -158,20 +157,6 @@ fn packages(drawing: &Node, report: &mut Report) -> (Board, Packages) {
         ..Board::default()
     };
     (board, packages)
-}
-
-/// The symbol of each element of a board.
-fn places(s: &Schematic, elements: &[String]) -> Vec<Option<Place>> {
-    let mut known: HashMap<&str, Place> = HashMap::new();
-    let uses = s.uses();
-    for (i, u) in uses.iter().enumerate() {
-        for (at, p) in s.pages[u.page].parts.iter().enumerate() {
-            if s.symbols[p.symbol].power == Power::No {
-                known.entry(s.reference(p, &u.path)).or_insert((i, at));
-            }
-        }
-    }
-    elements.iter().map(|e| known.get(e.as_str()).copied()).collect()
 }
 
 fn add_board(out: &mut Import, mut c: Converted, variables: &mut BTreeMap<String, String>) {

@@ -116,7 +116,8 @@ pub fn move_to_ends(page: &mut Page, symbols: &[Symbol]) {
     for p in page.wires.iter().flat_map(|w| [w.from, w.to]) {
         *ends.entry(p).or_default() += 1;
     }
-    let mut taken = pins(page, symbols);
+    let pins = pins(page, symbols);
+    let mut taken = pins.clone();
     taken.extend(page.labels.iter().map(|l| l.at));
     for l in page.labels.iter_mut().filter(|l| l.kind == LabelKind::Local) {
         let free = |p: &Pt| ends.get(p) == Some(&1) && !taken.contains(p);
@@ -124,8 +125,8 @@ pub fn move_to_ends(page: &mut Page, symbols: &[Symbol]) {
         let near = |(p, _): &(Pt, Pt)| p.distance(l.at);
         let all = of_wire.flat_map(|w| [(w.from, w.to), (w.to, w.from)]).filter(|(p, _)| free(p));
         let Some((end, other)) = all.min_by(|a, b| near(a).total_cmp(&near(b))) else { continue };
-        // Labels at the other end or on a pin are where they should be.
-        if ends.contains_key(&l.at) {
+        // Labels at the other end or at a corner are where they should be.
+        if ends.contains_key(&l.at) && !pins.contains(&l.at) {
             continue;
         }
         let back = Way::of(other - end);

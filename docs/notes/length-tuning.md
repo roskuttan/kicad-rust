@@ -37,7 +37,7 @@ Makes tracks longer for signals that have to arrive together. The shapes are lai
 
 | Board | Connections | Right before | Right after | Time |
 | --- | --- | --- | --- | --- |
-| vme-wren (DDR4) | 126 | 89 | 124 | 6.5 s |
+| vme-wren (DDR4) | 126 | 89 | 124 | 7 s |
 | jetson-agx-thor-baseboard | 194 | 191 | 194 | 8 s |
 | CM5_MINIMA_3 | 28 | 26 | 28 | 0.14 s |
 
