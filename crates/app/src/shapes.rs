@@ -15,8 +15,8 @@ use crate::ui::{Area, Side, TextStyle, id, text};
 use ecad_board::{Board, Edit, EditError, Layer};
 use ecad_geom::{MM, Nm, Pt, Rect, pt};
 use ecad_outline::{Form, Found, Kind, Path, find, put, room};
-use ecad_sexpr::NodeId;
 use ecad_scene::Source;
+use ecad_sexpr::NodeId;
 use ecad_shape::closed::board_area;
 use std::sync::{Arc, Weak};
 
@@ -214,9 +214,8 @@ fn draw(e: &mut Edit, form: &Form, center: Pt) -> Result<(Vec<NodeId>, usize), E
 /// How many parts have a pad that is not on the board.
 fn outside(board: &Board) -> usize {
     let closed = board_area(board, CURVES);
-    let is_out = |f: &&ecad_board::Footprint| {
-        f.pads.iter().any(|p| !closed.area.contains(p.position))
-    };
+    let is_out =
+        |f: &&ecad_board::Footprint| f.pads.iter().any(|p| !closed.area.contains(p.position));
     if closed.is_good { board.footprints.iter().filter(is_out).count() } else { 0 }
 }
 
@@ -395,7 +394,9 @@ impl App {
         match (out, lost) {
             (0, 0) => {}
             (0, 1) => self.tell("A hole in the board was outside of it and is gone".into(), false),
-            (0, n) => self.tell(format!("{n} drawings were outside of the board and are gone"), false),
+            (0, n) => {
+                self.tell(format!("{n} drawings were outside of the board and are gone"), false)
+            }
             (1, _) => self.tell(format!("1 part is outside now. {keys} places all anew"), true),
             (n, _) => self.tell(format!("{n} parts are outside now. {keys} places all anew"), true),
         }

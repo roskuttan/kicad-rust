@@ -73,9 +73,8 @@ fn an_edge_is_changed_and_holes_outside_of_it_go() {
     p.presses(Key::Enter);
     assert_eq!(shape(&p).as_deref(), Some("48x36"), "{:?}", p.app.notice.as_ref().map(|n| &n.text));
     let holes = |p: &Person| {
-        let is_circle = |s: &&ecad_board::Shape| {
-            matches!(s.geometry, ecad_board::Geometry::Circle { .. })
-        };
+        let is_circle =
+            |s: &&ecad_board::Shape| matches!(s.geometry, ecad_board::Geometry::Circle { .. });
         p.doc().board.shapes.iter().filter(is_circle).count()
     };
     // The one in the corner would be outside.

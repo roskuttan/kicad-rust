@@ -12,6 +12,7 @@ use ecad_board::{Board, EditError};
 use ecad_finish::{Built, Doubt, Wish, build_with, is_open};
 use ecad_guide::{Stage, State};
 use ecad_library::Libraries;
+use ecad_outline::Kind;
 use ecad_schematic::{Audience, Component};
 use ecad_shape::closed::board_area;
 use ecad_update::Options;
@@ -100,7 +101,13 @@ fn facts(board: &Board, layers: Option<&str>, unit: crate::facts::Unit) -> Strin
     let tidy = |nm: i64| ((nm + 50_000) / 100_000 * 100_000) as i32;
     let copper = board.layers.iter().filter(|l| l.layer.is_copper()).count();
     let layers = layers.map_or(format!("{copper} copper layers"), str::to_owned);
-    format!("{}, {layers}", unit.size_of(tidy(w), tidy(h)))
+    let size = match ecad_outline::find(board).and_then(|f| f.form).map(|f| f.kind()) {
+        Some(Kind::Circle) => format!("Round, {}", unit.length(f64::from(tidy(w)))),
+        Some(Kind::Ring) => format!("A ring of {}", unit.length(f64::from(tidy(w)))),
+        Some(Kind::Ell) => format!("An L of {}", unit.size_of(tidy(w), tidy(h))),
+        _ => unit.size_of(tidy(w), tidy(h)),
+    };
+    format!("{size}, {layers}")
 }
 
 impl App {
