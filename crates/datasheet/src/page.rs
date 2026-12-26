@@ -1,13 +1,14 @@
 //! What is on a page of a PDF: words with their places, and straight lines.
 
 use hayro_cmap::BfString;
-use hayro_interpret::font::{Glyph, GlyphRun};
+use hayro_interpret::font::{Glyph, GlyphIdentifier, GlyphRun, OutlineGlyph};
 use hayro_interpret::{
     BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
     InterpreterCache, InterpreterSettings, SoftMask, interpret_page,
 };
 use hayro_syntax::Pdf;
 use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape};
+use std::collections::HashMap;
 use std::fmt;
 
 /// Letters that belong together. Places are in points from the top left corner, down.
@@ -108,10 +109,13 @@ struct Letter {
     base: f64,
     size: f64,
     turns: u8,
+    has_bar: bool,
 }
 
 #[derive(Default)]
 struct Sheet {
+    /// Which shapes of letters have a line above them.
+    barred: HashMap<GlyphIdentifier, bool>,
     page: Page,
     letters: Vec<Letter>,
 }
@@ -177,14 +181,12 @@ impl Sheet {
     }
 
     fn done(self) -> Page {
-        let Sheet { mut page, letters } = self;
+        let Sheet { mut page, letters, .. } = self;
         page.across = joined(page.across);
         page.down = joined(page.down);
         let mut words = words(letters);
-        for w in &mut words {
-            w.has_bar = has_bar(w, &page);
-        }
-        page.words = words;
+        words.iter_mut().for_each(|w| set_bars(w, &page));
+        page.words = words.into_iter().map(|w| w.0).collect();
         page
     }
 }
@@ -204,24 +206,60 @@ fn joined(mut all: Vec<Rule>) -> Vec<Rule> {
     out
 }
 
-fn has_bar(w: &Word, page: &Page) -> bool {
-    if w.turns != 0 || !w.text.chars().any(char::is_alphabetic) {
-        return false;
-    }
-    let (low, high) = (w.base - 1.25 * w.size, w.base - 0.62 * w.size);
-    let long = w.to - w.from;
-    page.across.iter().any(|r| {
+/// A line above a word, or above some of its letters: the signal is active when it is low.
+fn set_bars(open: &mut Open, page: &Page) {
+    let (w, letters) = (&mut open.0, &mut open.1);
+    if w.turns == 0 && w.text.chars().any(char::is_alphabetic) {
+        let (low, high) = (w.base - 1.25 * w.size, w.base - 0.62 * w.size);
+        let long = w.to - w.from;
         // Much longer lines belong to a table.
-        (low..high).contains(&r.at)
-            && (r.from - w.from).abs() < 0.35 * w.size
-            && r.to > w.from + 0.5 * long
-            && r.to < w.to + 0.5 * w.size
-    })
+        let near = page.across.iter().filter(|r| {
+            (low..high).contains(&r.at)
+                && r.from > w.from - 0.35 * w.size
+                && r.to < w.to + 0.5 * w.size
+        });
+        for r in near {
+            if r.from < w.from + 0.35 * w.size && r.to > w.from + 0.5 * long {
+                letters.iter_mut().for_each(|l| l.has_bar = true);
+                continue;
+            }
+            // It has to end where letters end.
+            let under = |l: &Letter| (r.from..r.to).contains(&(0.5 * (l.from + l.to)));
+            let first = letters.iter().find(|l| under(l)).map(|l| l.from);
+            let last = letters.iter().rev().find(|l| under(l)).map(|l| l.to);
+            if let (Some(from), Some(to)) = (first, last)
+                && (from - r.from).abs().max((to - r.to).abs()) < 0.2 * w.size
+            {
+                letters.iter_mut().filter(|l| under(l)).for_each(|l| l.has_bar = true);
+            }
+        }
+    }
+    let is_sign = |l: &Letter| l.text.chars().any(char::is_alphanumeric);
+    w.has_bar = letters.iter().any(is_sign) && letters.iter().all(|l| l.has_bar || !is_sign(l));
+    if w.has_bar || !letters.iter().any(|l| l.has_bar) {
+        return;
+    }
+    // Only some letters, such as the Q of `1Q`.
+    w.text.clear();
+    let mut is_open = false;
+    for l in letters {
+        if l.has_bar != is_open {
+            w.text += if l.has_bar { "~{" } else { "}" };
+            is_open = l.has_bar;
+        }
+        w.text += &l.text;
+    }
+    if is_open {
+        w.text.push('}');
+    }
 }
 
+/// A word and its letters.
+type Open = (Word, Vec<Letter>);
+
 /// Puts letters together. Files write most words in one go, but some move single letters.
-fn words(letters: Vec<Letter>) -> Vec<Word> {
-    let mut out: Vec<Word> = Vec::new();
+fn words(letters: Vec<Letter>) -> Vec<Open> {
+    let mut out: Vec<Open> = Vec::new();
     // A space ends a word, wherever the next letter is.
     let mut is_open = false;
     for l in letters {
@@ -229,7 +267,7 @@ fn words(letters: Vec<Letter>) -> Vec<Word> {
             is_open = false;
             continue;
         }
-        if is_open && let Some(w) = out.last_mut() {
+        if is_open && let Some((w, all)) = out.last_mut() {
             let size = w.size.max(l.size);
             let gap = l.from - w.to;
             let same = w.turns == l.turns && (l.base - w.base).abs() < 0.45 * size;
@@ -241,6 +279,7 @@ fn words(letters: Vec<Letter>) -> Vec<Word> {
                 if l.size > w.size {
                     (w.size, w.base) = (l.size, l.base);
                 }
+                all.push(l);
                 continue;
             }
             // Text that is drawn twice to look bold.
@@ -250,24 +289,25 @@ fn words(letters: Vec<Letter>) -> Vec<Word> {
             }
         }
         is_open = true;
-        out.push(Word {
-            text: l.text,
+        let word = Word {
+            text: l.text.clone(),
             from: l.from,
             to: l.to,
             base: l.base,
             size: l.size,
             turns: l.turns,
             has_bar: false,
-        });
+        };
+        out.push((word, vec![l]));
     }
     // The rest of a word that was written later.
-    out.sort_by(|a, b| {
+    out.sort_by(|(a, _), (b, _)| {
         let line = |w: &Word| (w.turns, (w.base / 1.5).round() as i64);
         line(a).cmp(&line(b)).then(a.from.total_cmp(&b.from))
     });
-    let mut all: Vec<Word> = Vec::new();
-    for w in out {
-        if let Some(last) = all.last_mut() {
+    let mut all: Vec<Open> = Vec::new();
+    for (w, letters) in out {
+        if let Some((last, before)) = all.last_mut() {
             let size = last.size.max(w.size);
             let same = last.turns == w.turns && (last.base - w.base).abs() < 0.1 * size;
             if same && (last.text == w.text) && (last.from - w.from).abs() < 0.3 * size {
@@ -276,12 +316,32 @@ fn words(letters: Vec<Letter>) -> Vec<Word> {
             if same && (-0.3 * size..0.08 * size).contains(&(w.from - last.to)) {
                 last.text += &w.text;
                 last.to = last.to.max(w.to);
+                before.extend(letters);
                 continue;
             }
         }
-        all.push(w);
+        all.push((w, letters));
     }
     all
+}
+
+/// Some fonts have letters with a line above them, but the file says only which letter it is.
+fn is_barred(glyph: &OutlineGlyph) -> bool {
+    let mut path = BezPath::new();
+    let mut all = Vec::new();
+    for part in glyph.outline().elements() {
+        if matches!(part, PathEl::MoveTo(_)) && !path.is_empty() {
+            all.push(std::mem::take(&mut path).bounding_box());
+        }
+        path.push(*part);
+    }
+    if !path.is_empty() {
+        all.push(path.bounding_box());
+    }
+    let wide = all.iter().copied().reduce(|a, b| a.union(b)).map_or(0.0, |r| r.width());
+    // Accents are not as wide, and only capital letters are lower than this.
+    all.len() > 1
+        && all.iter().any(|r| r.y0 > 700.0 && r.height() < 130.0 && r.width() > 0.7 * wide)
 }
 
 /// Characters that look the same but would not be found.
@@ -341,6 +401,12 @@ impl<'a> Device<'a> for Sheet {
                     '\u{fffd}'.to_string()
                 }
             };
+            let has_bar = match &**glyph {
+                Glyph::Outline(g) if text.chars().all(|c| c.is_ascii_alphanumeric()) => {
+                    *self.barred.entry(g.identifier()).or_insert_with(|| is_barred(g))
+                }
+                _ => false,
+            };
             let (from, base) = match turns {
                 0 => (at.x, at.y),
                 1 => (-at.y, at.x),
@@ -353,7 +419,7 @@ impl<'a> Device<'a> for Sheet {
             };
             let size = c.hypot(d) * unit;
             let to = from + wide.map_or(0.5 * size, |w| w as f64 * along);
-            self.letters.push(Letter { text, from, to, base, size, turns });
+            self.letters.push(Letter { text, from, to, base, size, turns, has_bar });
         }
     }
 
