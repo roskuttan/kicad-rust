@@ -5,7 +5,7 @@
 //! one sees. Then that one goes back to where both were together, and comes again with the new input.
 
 use super::ports::{Drive, Sense};
-use ecad_mcu::{Chip, Core, Firmware, Pin, Reference, Source, Stop};
+use ecad_mcu::{Chip, Core, Firmware, Kept, Pin, Reference, Source, Stop};
 
 /// A pin where something is simulated.
 #[derive(Clone, Copy, Debug)]
@@ -45,6 +45,8 @@ pub(crate) struct Brain {
     /// A pin that makes it run something else than the program while it is high at the start.
     pub boot: Option<Sense>,
     pub joints: Vec<Joint>,
+    /// Pins that sit on the supply or on ground, and whether they are high.
+    pub tied: Vec<(usize, bool)>,
     /// The nodes of the pins of its converter, and of its reference.
     pub analog: [Option<usize>; 16],
     pub reference: Option<usize>,
@@ -60,7 +62,7 @@ pub(crate) struct Run {
     /// It may be ahead of the others.
     core: Core,
     /// As it was when all were together, if there are others.
-    kept: Option<Core>,
+    kept: Option<Kept>,
     /// The moment at which its own time began.
     begun: f64,
     /// When it has to meet the others, and why.
@@ -79,7 +81,7 @@ impl Run {
     fn go_back(&mut self, now: f64) {
         let Some(kept) = &self.kept else { return };
         if self.waits.is_none() && self.next.take().is_some() {
-            self.core.clone_from(kept);
+            self.core.go_back(kept);
             let stop = self.core.run(now - self.begun);
             // The instruction in which the input changes may have changed a pin as well.
             if stop != Stop::Time {
@@ -96,10 +98,15 @@ impl Brain {
 
     /// Puts a program in, and lets it begin.
     pub fn load(&mut self, firmware: &Firmware, now: f64) -> Result<(), String> {
-        let watched = self.joints.iter().fold(0, |all, j| all | 1u128 << j.pin);
+        let joints = self.joints.iter().map(|j| j.pin);
+        let all = joints.chain(self.tied.iter().map(|t| t.0));
+        let watched = all.fold(0, |all, pin| all | 1u128 << pin);
         let mut core = self.chip.start(firmware, self.quartz)?;
         for j in &self.joints {
             core.set_level(j.pin, j.sense.is_high);
+        }
+        for (pin, is_high) in &self.tied {
+            core.set_level(*pin, *is_high);
         }
         core.watch(watched);
         let waits = if self.is_awake() { now + self.wait(true) } else { f64::INFINITY };
@@ -143,7 +150,7 @@ impl Brain {
         }
         if run.next.is_none() {
             if !is_alone {
-                run.kept = Some(run.core.clone());
+                run.kept = Some(run.core.keep());
             }
             let stop = run.core.run(until - run.begun);
             let own = if stop == Stop::Pins { run.core.changed() } else { run.core.now() };

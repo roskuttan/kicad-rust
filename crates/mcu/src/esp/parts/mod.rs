@@ -11,6 +11,7 @@ mod flash;
 mod guard;
 mod light;
 mod lines;
+mod missing;
 mod pins;
 mod pulses;
 mod serial;
@@ -189,7 +190,7 @@ pub struct Parts {
     /// What the program says, in the order in which it says it.
     pub said: Vec<u8>,
     /// Lines that it said over one way and may say again over the other.
-    twice: VecDeque<Vec<u8>>,
+    twice: VecDeque<u64>,
     line: Vec<u8>,
     /// When a measurement of a slow clock ends, and what it finds.
     measured: [(u64, u32); 2],
@@ -201,6 +202,8 @@ pub struct Parts {
     chance: u64,
     /// Addresses that were used and that nothing is known about, with the first use of each.
     pub strange: Vec<u32>,
+    /// What it has turned on that isn't simulated, bit by bit.
+    missing: u32,
 }
 
 impl Parts {
@@ -248,6 +251,7 @@ impl Parts {
             why: reset::POWER,
             chance: 0x1234_5678_9ABC_DEF1,
             strange: Vec::new(),
+            missing: 0,
         };
         parts.burn_fuses();
         parts
@@ -406,6 +410,7 @@ impl Parts {
         if !(FROM..TO).contains(&at) {
             return None;
         }
+        self.see_missing(at, value);
         let k = at & 0xFFF;
         match at & 0xFFFF_F000 {
             t @ (base::UART | 0x6000_1000) => {
@@ -494,11 +499,16 @@ impl Parts {
 
     /// Takes a line of the other port, if this one didn't have it.
     fn says(&mut self, line: &[u8]) {
-        match self.twice.iter().position(|t| t == line) {
+        match self.twice.iter().position(|t| *t == number_of(line)) {
             Some(k) => drop(self.twice.drain(..=k)),
             None => self.said.extend(line),
         }
     }
+}
+
+/// A number for a line, so that many of them are light to remember.
+fn number_of(line: &[u8]) -> u64 {
+    line.iter().fold(0xCBF2_9CE4_8422_2325, |sum, b| (sum ^ u64::from(*b)).wrapping_mul(0x100_0000_01B3))
 }
 
 /// Where the controller has what the other place of the same registers calls by another number.
@@ -606,7 +616,7 @@ impl Parts {
         self.said.push(byte);
         self.line.push(byte);
         if byte == b'\n' {
-            let line = std::mem::take(&mut self.line);
+            let line = number_of(&std::mem::take(&mut self.line));
             if self.twice.len() > 2000 {
                 self.twice.pop_front();
             }

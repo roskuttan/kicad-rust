@@ -2,20 +2,22 @@
 //! program that Espressif has burnt in, which then loads the one from the flash.
 //!
 //! Like the [`Avr`](crate::Avr) it runs ahead of the circuit until one of its pins changes or it has to
-//! know a voltage. A copy of it to go back to is small: see [`Esp::light`].
+//! know a voltage. A copy of it to go back to is small: see [`Esp::keep`].
 
 mod core;
+pub mod image;
+mod legs;
 mod memory;
 mod ops;
 mod parts;
 mod space;
 
 use self::core::{Code, Cpu};
-use crate::{Pin, Stop};
+pub use legs::{Pad, numbered, pad_of};
+use crate::{Firmware, Pin, Stop};
 use memory::Memory;
 use parts::{HZ, Parts, QUARTZ, reset};
 use space::{Map, Space};
-use std::io::Read;
 use std::sync::{Arc, OnceLock};
 
 const C6: Map = Map {
@@ -24,6 +26,42 @@ const C6: Map = Map {
     low: (0x5000_0000, 0x5000_4000),
     flash: (0x4200_0000, 0x4300_0000),
     parts: (0x6000_0000, 0x600D_0000),
+};
+
+/// A kind of chip, or a module with it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct EspKind {
+    pub name: &'static str,
+    /// Bytes of its flash, if the name tells. Otherwise it is as large as the program needs.
+    pub flash: Option<usize>,
+}
+
+impl EspKind {
+    /// By what a part is called, in capitals: `ESP32-C6-WROOM-1-N8`.
+    pub fn of(names: &str) -> Option<EspKind> {
+        let word = names.split_whitespace().find(|w| w.contains("ESP32-C6") || w.contains("ESP32C6"))?;
+        // The C61 is another one.
+        let (_, rest) = word.split_once("C6")?;
+        if rest.starts_with(|c: char| c.is_ascii_digit()) {
+            return None;
+        }
+        let size = |w: &str| {
+            let w = w.strip_prefix('F').unwrap_or(w);
+            let digits: String = w.strip_prefix(['N', 'H'])?.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse().ok().filter(|n| [2, 4, 8, 16, 32].contains(n))
+        };
+        let flash = rest.split(['-', '_']).find_map(size).map(|n: usize| n << 20);
+        Some(EspKind { name: "ESP32-C6", flash })
+    }
+}
+
+/// What the tools have to know of it.
+const FILES: image::Kind = image::Kind {
+    number: 13,
+    ram: C6.ram,
+    low: C6.low,
+    flash: C6.flash,
+    bootloader: include_bytes!("../../data/esp32c6.bootloader.gz"),
 };
 
 /// What Espressif has burnt in, and what the registers hold after a reset.
@@ -36,9 +74,7 @@ fn burnt() -> &'static Burnt {
     static C6: OnceLock<Burnt> = OnceLock::new();
     C6.get_or_init(|| {
         let packed: &[u8] = include_bytes!("../../data/esp32c6.rom.gz");
-        let mut rom = Vec::new();
-        // It is part of this program, so it can't be damaged.
-        let _ = flate2::read::GzDecoder::new(packed).read_to_end(&mut rom);
+        let rom = image::unpack(packed);
         let row = |line: &str| {
             let (at, value) = line.split_once(' ')?;
             Some((u32::from_str_radix(at, 16).ok()?, u32::from_str_radix(value, 16).ok()?))
@@ -46,6 +82,15 @@ fn burnt() -> &'static Burnt {
         let resets = include_str!("../../data/esp32c6.registers").lines().filter_map(row).collect();
         Burnt { rom: rom.into(), resets }
     })
+}
+
+/// What [`Esp::keep`] gives.
+#[derive(Clone, Debug)]
+pub struct EspKept {
+    cpu: Cpu,
+    parts: Parts,
+    table: [u16; 256],
+    page: u32,
 }
 
 /// A processor with its program and its parts.
@@ -74,6 +119,41 @@ impl Esp {
         };
         esp.reset(reset::POWER);
         esp
+    }
+
+    /// Puts a program in, in any form in which the tools write it.
+    pub fn start(firmware: &Firmware, kind: EspKind, quartz: f64) -> Result<Esp, String> {
+        // What is there without a program is about as large as the smallest flash.
+        let wants = firmware.beside.iter().chain(&firmware.pieces).map(|p| p.0 as usize + p.1.len());
+        let wants = if firmware.machine.is_some() { 0 } else { wants.max().unwrap_or(0) };
+        let size = kind.flash.unwrap_or_else(|| wants.next_power_of_two().clamp(4 << 20, 16 << 20));
+        let flash = image::image(firmware, &FILES, size)?;
+        Ok(Esp::new(&flash, size, quartz))
+    }
+
+    /// How it is now. The large memories go back by themselves.
+    pub fn keep(&mut self) -> EspKept {
+        for m in [&mut self.space.ram, &mut self.space.low, &mut self.space.flash] {
+            m.keep();
+        }
+        self.parts.keep();
+        EspKept {
+            cpu: self.cpu.clone(),
+            parts: self.parts.light(),
+            table: self.space.table,
+            page: self.space.page,
+        }
+    }
+
+    pub fn go_back(&mut self, kept: &EspKept) {
+        for m in [&mut self.space.ram, &mut self.space.low, &mut self.space.flash] {
+            m.go_back();
+        }
+        self.parts.go_back(&kept.parts);
+        self.cpu.clone_from(&kept.cpu);
+        self.space.other_table |= self.space.table != kept.table || self.space.page != kept.page;
+        self.space.table = kept.table;
+        self.space.page = kept.page;
     }
 
     /// Begins again. The time goes on.
@@ -188,6 +268,11 @@ impl Esp {
 
     pub fn hear(&mut self, bytes: &[u8]) {
         self.parts.hear(bytes, self.cpu.now);
+    }
+
+    /// What the program has turned on that isn't simulated.
+    pub fn misses(&self) -> Vec<&'static str> {
+        self.parts.misses()
     }
 
     /// The registers of the processor, to look for mistakes.

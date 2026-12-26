@@ -3,7 +3,7 @@
 use crate::bench::{hertz, known, seconds, table, volts};
 use ecad_bench::{
     Bench, Doing, Drive, Likeness, Live, Loose, Processor, Screen, Settings, Sort, Told, Touch, Trace,
-    Turning, Work, amps, programs_near, read_firmware, three,
+    Turning, Work, amps, programs_near, open_firmware, three,
 };
 use ecad_board::{Board, NetId};
 use ecad_roles::Roles;
@@ -217,8 +217,7 @@ fn act(live: &mut Live, names: &Names, steps: &[&str]) -> Result<(), String> {
 fn load(live: &mut Live, names: &Names, file: &str, named: &[&str]) -> Result<(), String> {
     let all = live.processors();
     let from = |p: &Processor, path: &Path, live: &mut Live| {
-        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let firmware = read_firmware(&bytes).map_err(|e| e.to_string());
+        let firmware = open_firmware(path).map_err(|e| e.to_string());
         let result = firmware.and_then(|f| live.load(p.part, &f));
         result.map_err(|e| format!("{}: {e}", path.display()))?;
         println!("{} runs {}", names.part(p.part), path.display());
@@ -428,7 +427,7 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
     }
     for p in live.processors() {
         let does = match p.does {
-            Doing::Nothing => "has no program. Name one with --program FILE.hex".to_owned(),
+            Doing::Nothing => "has no program. Name one with --program FILE".to_owned(),
             Doing::Held => "is held in reset, or has too little supply".to_owned(),
             Doing::Runs => format!("runs its program at {}", hertz(p.hertz)),
             Doing::Sleeps => "sleeps until something wakes it".to_owned(),
