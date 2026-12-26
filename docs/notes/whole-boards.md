@@ -60,6 +60,21 @@ Original / before / now, all without open connections. Times with three boards a
 - It does not help the router there. With only the nets of the FPGA (1,200 connections) and no pairs, 708 wires are in conflict after 12 rounds with them and 645 without, in one try each. The original placement is no easier (772 after 5 rounds, ours 810 and 785). What holds this board up is the router, not the placement.
 - vme-wren with `--seconds 1500` gives no tracks at all: the router is stopped while it plans the pairs, and keeps nothing of that.
 
+## Warmth and the last rule faults (2026-12-26, later)
+All from the schematic alone. °C above the air, by the heat simulation of the board with all chips at their most: at the parts that mind it, and inside of the warmest part.
+
+| Board | Parts that mind: original / before / now | Warmest: original / before / now | Rule faults now |
+| --- | --- | --- | --- |
+| CM5 carrier | 67 / 50 / 37 | 222 / 220 / 221 | 2 of the router |
+| StickHub | 42 / 34 / 32 | 83 / 72 / 71 | 0 |
+| One-Air-Max | 12 / 4 / 4 | 39 / 48 / 49 | 24, inside of the given footprints |
+| pic_programmer | 1 / 1 / 1 | 2 / 2 / 2 | 0 |
+
+- multichannel_mixer, complex_hierarchy and ecc83-pp make next to no heat, and have no rule faults. ecc83-pp is now 1728 mm².
+- The warmest part of the CM5 carrier is the computer module, which the simulation gives 15 W and no heat sink.
+- Pads that hang on too few spokes are mended after filling (`spokes.rs` in `ecad-finish`): such a pad is left out of a piece of copper that leads nowhere, or its spokes are turned.
+- Printed lines beside the courtyard take room for parts with up to 10 pads. For all parts, the CM5 carrier became 40 % larger.
+- The two faults of the CM5 carrier: a track 0.15 mm beside a via of a pair that needs 0.2 mm. Passed on to the autorouter.
+
 ## Next
 - vme-wren again when the router is faster, and fast signals on the Thor board when ground vias and gaps are on main.
-- Silkscreen lines longer than 2 mm outside a courtyard can still touch those of the next part (ecc83-pp).
