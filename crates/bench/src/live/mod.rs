@@ -10,10 +10,12 @@ mod build;
 mod find;
 mod hands;
 mod logic;
+mod mark;
 mod ports;
 
 pub use find::{is_program, programs_near};
 pub use hands::Touch;
+pub use mark::{Likeness, Mark};
 pub use ports::Drive;
 
 pub(crate) use analog::amplifier;
@@ -98,7 +100,7 @@ pub struct Processor {
     pub does: Doing,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Doing {
     /// It has no program yet.
     Nothing,
@@ -106,8 +108,10 @@ pub enum Doing {
     Held,
     Runs,
     Sleeps,
-    /// It came to something that is no instruction, at a place in its program.
-    Lost(u32),
+    /// Its pin `BOOT0` was high at the start, so it runs what its maker put in and not the program.
+    Other,
+    /// The program went wrong, with why and where.
+    Lost(String),
 }
 
 /// What a probe saw since the last time.
@@ -133,10 +137,8 @@ pub struct Live {
     supplies: Vec<bool>,
     coils: Vec<usize>,
     trace: Trace,
-    /// The parts whose work is simulated.
-    pub works: Vec<u32>,
-    /// Chips that only take their current, as nothing is known of what they do.
-    pub idle: Vec<u32>,
+    /// How near to the real ones its parts are, without the processors.
+    marks: Vec<Mark>,
 }
 
 impl Bench<'_> {
@@ -218,7 +220,7 @@ impl Live {
         };
         for brain in &mut plan.brains {
             let senses = brain.joints.iter_mut().map(|j| &mut j.sense);
-            senses.chain([&mut brain.power]).chain(&mut brain.reset).for_each(place);
+            senses.chain([&mut brain.power]).chain(&mut brain.reset).chain(&mut brain.boot).for_each(place);
             brain.supply = nodes[brain.supply];
             for node in brain.analog.iter_mut().chain([&mut brain.reference]).flatten() {
                 *node = nodes[*node];
@@ -240,8 +242,7 @@ impl Live {
             supplies: bench.roles.nets.iter().map(|n| n.kind == NetKind::Supply).collect(),
             coils,
             trace: Trace::default(),
-            works: plan.works,
-            idle: plan.idle,
+            marks: plan.marks,
         };
         live.watch(&[]);
         Ok(live)
@@ -362,17 +363,28 @@ impl Live {
     pub fn processors(&self) -> Vec<Processor> {
         let of = |b: &Brain| Processor {
             part: b.part,
-            name: b.model.name,
-            hertz: b.hz,
+            name: b.chip.name(),
+            hertz: b.hz(),
             does: match b.trouble() {
                 _ if b.run.is_none() => Doing::Nothing,
-                Some(at) => Doing::Lost(at),
+                Some(why) => Doing::Lost(why),
+                None if b.is_other() => Doing::Other,
                 None if b.is_held() => Doing::Held,
                 None if b.sleeps() => Doing::Sleeps,
                 None => Doing::Runs,
             },
         };
         self.host.brains.iter().map(of).collect()
+    }
+
+    /// How near to the real ones the chips and all that moves are, by their places on the board.
+    /// Those of processors change once they have a program.
+    pub fn marks(&self) -> Vec<Mark> {
+        let own = self.processors();
+        let own = self.host.brains.iter().zip(&own).map(|(b, p)| mark::mark(b, &p.does));
+        let mut all: Vec<Mark> = self.marks.iter().cloned().chain(own).collect();
+        all.sort_by_key(|m| m.part);
+        all
     }
 
     /// Gives a processor its program, and starts it.

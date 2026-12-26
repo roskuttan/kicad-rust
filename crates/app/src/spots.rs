@@ -3,6 +3,7 @@
 use crate::change::nearest;
 use crate::pages::{PAGE_GRID, Pages};
 use ecad_geom::{Pt, pt};
+use ecad_schematic::Others;
 
 /// What is at a place.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -190,6 +191,23 @@ pub(crate) fn way(from: Spot, to: Spot, wish: Wish) -> Vec<Pt> {
         };
     }
     vec![if first { pt(b.x, a.y) } else { pt(a.x, b.y) }, b]
+}
+
+/// The same, but it joins nothing on the way. If the simple way would, it bends otherwise or leads
+/// around. A straight wire is left as it is if it ends at nothing, or by a wish to flip it.
+pub(crate) fn way_past(from: Spot, to: Spot, wish: Wish, others: &Others) -> Vec<Pt> {
+    let plain = way(from, to, wish);
+    let d = to.at - from.at;
+    if plain.is_empty() || ((d.x == 0 || d.y == 0) && (wish.flip || !to.joins())) {
+        return plain;
+    }
+    let whole = |way: &[Pt]| [&[from.at], way].concat();
+    let mut simple = vec![whole(&plain)];
+    // Not where it could run back over the part before.
+    if wish.back == pt(0, 0) {
+        simple.push(whole(&way(from, to, Wish { flip: !wish.flip, ..wish })));
+    }
+    others.way([from.at, to.at], &simple).map_or(plain, |w| w[1..].to_vec())
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ Goal: warnings and fixes while drawing, no setup, full ambition.
 - 2026-12-25: on main: `ecad-signal` (PR 40: field solver, crosstalk, IPC-2152 currents), `ecad-intent` (PR 49: what each net carries; PR 92: amps of regulators, `Net::feeds`), `ecad-advice` (PR 63, 77, 82, 86, 92, 96, 102). Tips show in the window at the Placement and Tracks steps.
 - `Advisor::new(&board, &rules)`, `.tracks(&board)`, `.places(&board)` (parts), `.drawn(&tracks, &vias)` while drawing, `.sizes(net, layer)`, `.again(..)` after a change. Commands: `ecad advice|intent|widths BOARD`.
 - Tips: plane-gap, no-ground, return-via, impedance, pair-skew, layer-stack, noise, thin-supply (tracks); far-capacitor, no-capacitor, far-crystal (parts).
-- One-click fixes: ground via, width and gap, capacitor, crystal with its capacitors, supply width, ground area.
+- One-click fixes: layer stack of a maker, ground via, width and gap, capacitor, crystal with its capacitors, supply width, ground area.
 - Lessons: return-path, ground-plane, impedance, pairs, decoupling, current, crystal, noise.
 - Ideas left: feedback parts far from their regulator (`BondKind::Sensitive`; newer boards at most 4 mm), noise between neighbouring layers, antenna lines.
 

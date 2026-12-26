@@ -1,60 +1,15 @@
 //! Copper areas on ground, which give every current a short way back, and on the main supply.
 
 use crate::doubts::CURVES;
-use ecad_board::{Board, EditError, Layer};
+use ecad_board::{Board, EditError};
 use ecad_geom::{Pt, format_mm};
 use ecad_roles::{NetKind, Roles};
 use ecad_shape::closed::board_area;
+use ecad_stackup::{Purpose, planned};
 use std::cmp::Reverse;
 
 /// Fewer pads than this are joined with tracks alone.
 const FEWEST: usize = 3;
-
-/// What a whole copper layer is for.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Purpose {
-    /// Tracks, with ground around them.
-    Tracks,
-    Ground,
-    Supply,
-}
-
-/// What each copper layer of a board is for, from the front to the back. Every layer with tracks has
-/// ground on a layer beside it.
-pub fn purposes(layers: usize) -> Vec<Purpose> {
-    let purpose = |i: usize| match layers / 2 {
-        _ if i == 0 || i + 1 >= layers || layers < 4 => Purpose::Tracks,
-        middle if i == middle => Purpose::Supply,
-        middle if i < middle && i % 2 == 1 => Purpose::Ground,
-        middle if i > middle && (layers - i).is_multiple_of(2) => Purpose::Ground,
-        _ => Purpose::Tracks,
-    };
-    (0..layers).map(purpose).collect()
-}
-
-/// The copper layers of a board from the front to the back, and what each is for. If the names or
-/// kinds of its layers say so, those count.
-pub fn planned(board: &Board) -> Vec<(Layer, Purpose)> {
-    let mut copper: Vec<_> = board.layers.iter().filter(|l| l.layer.is_copper()).collect();
-    copper.sort_by_key(|l| l.layer.copper_depth());
-    let inner = 1..copper.len().max(1) - 1;
-    let usual = purposes(copper.len());
-    let said = |i: usize| {
-        let layer = copper.get(i).filter(|_| inner.contains(&i))?;
-        let name = layer.user_name.as_deref().unwrap_or_default().to_uppercase();
-        let is = |words: &[&str]| words.iter().any(|w| name.contains(w));
-        match layer.kind == "power" {
-            _ if is(&["GND", "GROUND", "VSS"]) => Some(Purpose::Ground),
-            _ if is(&["PWR", "POWER", "VCC", "VDD", "SUPPLY"]) => Some(Purpose::Supply),
-            true if usual[i] == Purpose::Supply => Some(Purpose::Supply),
-            true => Some(Purpose::Ground),
-            false => None,
-        }
-    };
-    let says = inner.clone().any(|i| said(i).is_some());
-    let purpose = |i: usize| if says { said(i).unwrap_or(Purpose::Tracks) } else { usual[i] };
-    copper.iter().enumerate().map(|(i, l)| (l.layer, purpose(i))).collect()
-}
 
 /// Covers a board without any copper areas with ground, up to its edge: the front and the back, and
 /// the inner layers that are meant for it. Those for supplies get the ones with the most pads. Says
@@ -104,24 +59,4 @@ pub fn add_ground(board: &mut Board, roles: &Roles) -> Result<bool, EditError> {
         Ok(())
     })?;
     Ok(true)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tracks_have_ground_beside_them() {
-        use Purpose::*;
-        assert_eq!(purposes(2), [Tracks, Tracks]);
-        assert_eq!(purposes(4), [Tracks, Ground, Supply, Tracks]);
-        assert_eq!(purposes(6), [Tracks, Ground, Tracks, Supply, Ground, Tracks]);
-        for layers in (6..=32).step_by(2) {
-            let all = purposes(layers);
-            for (i, _) in all.iter().enumerate().filter(|(_, p)| **p == Tracks) {
-                let beside = [i.checked_sub(1), Some(i + 1)].into_iter().flatten();
-                assert!(beside.filter_map(|k| all.get(k)).any(|p| *p == Ground), "{layers}: {all:?}");
-            }
-        }
-    }
 }

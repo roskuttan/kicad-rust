@@ -3,10 +3,10 @@
 use crate::person::Person;
 use ecad_app::app::Command;
 use ecad_app::document::Document;
-use ecad_app::input::Key;
+use ecad_app::input::{Event, Key};
 use ecad_app::origin::Origin;
 use ecad_board::Board;
-use ecad_guide::{Stage, State};
+use ecad_guide::{Do, Stage, State};
 use std::time::Duration;
 
 impl Person {
@@ -130,7 +130,119 @@ fn a_course_begins_in_a_project_of_its_own_and_goes_on_there() {
     opens(&mut p);
     assert_eq!(p.doc().path, file);
     assert_eq!(p.app.kept.courses.len(), 1);
+    // Work in the background may still write there.
+    drop(p);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Does what each task asks for by its button and by what is marked on the page, as a beginner
+/// would, until the schematic is done. `places` is where the parts go.
+fn follows(p: &mut Person, places: &[(f64, f64)]) {
+    let mut places = places.iter();
+    for _ in 0..80 {
+        let run = p.app.guide.run().unwrap();
+        let (_, task) = run.task().unwrap();
+        let ask = run.ask.clone().unwrap_or_else(|| panic!("“{}” asks for nothing", task.title));
+        let mm = |at: ecad_geom::Pt| (at.x as f64 / 1e6, at.y as f64 / 1e6);
+        // On the button.
+        p.does(Event::Pointer([800.0, 740.0]));
+        match ask.act {
+            Do::Next => return,
+            Do::Place(_) | Do::Power(_) => {
+                p.app.do_task();
+                p.waits_until("the libraries are read", |p| !p.app.is_reading_libraries());
+                p.presses(Key::Enter);
+                let own =
+                    || *places.next().unwrap_or_else(|| panic!("a part for “{}”", task.title));
+                let (x, y) = ask.pin.map_or_else(own, |(_, at)| mm(at));
+                p.clicks(x, y);
+            }
+            Do::Wire => {
+                let gap = ask.gap.unwrap_or_else(|| panic!("“{}” shows no wire", task.title));
+                p.app.do_task();
+                for (x, y) in [mm(gap.from), mm(gap.to)] {
+                    p.clicks(x, y);
+                }
+            }
+            Do::Value => {
+                p.app.do_task();
+                p.types("10k");
+                p.presses(Key::Enter);
+            }
+            act => panic!("{act:?}"),
+        }
+        p.waits_for_the_path();
+    }
+    panic!("“{}” does not end", p.app.guide.run().unwrap().task().unwrap().1.title);
+}
+
+/// Goes through a whole course, up to the files. The circuit has to be the one that is meant.
+fn plays(id: &str, places: &[(f64, f64)], nets: &[&str]) {
+    let home = std::env::temp_dir().join(format!("ecad-plays-{id}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let (mut p, _) = Person::with_schematic(&format!("{id}-before"));
+    p.app.home = Some(home.clone());
+    let course = ecad_guide::course(id).unwrap();
+    p.app.take_course(course);
+    p.waits_until("it is open", |p| !p.app.is_loading() && !p.app.is_loading_other());
+    p.waits_for_the_path();
+    follows(&mut p, places);
+    let pages = p.doc().pages.as_ref().unwrap();
+    let all = pages.nets.all.iter().map(|n| {
+        let mut on: Vec<String> =
+            n.nodes.iter().map(|n| format!("{}.{}", n.reference, n.pin)).collect();
+        on.sort();
+        on.join(" ")
+    });
+    let mut joined: Vec<String> = all.filter(|n| n.contains(' ')).collect();
+    joined.sort();
+    assert_eq!(joined, nets);
+    // What no task speaks of is marked as unused.
+    while !p.open_in(Stage::Schematic).is_empty() {
+        let tips = p.open_in(Stage::Schematic);
+        assert!(tips[0].ends_with("is open"), "{tips:?}");
+        p.app.fix_tip(0);
+        p.waits_for_the_path();
+    }
+    let title = |p: &Person| p.app.guide.run().unwrap().task().map(|(_, t)| t.title.clone());
+    assert_eq!(title(&p).unwrap(), "Choose footprints and fill the board");
+    p.app.run(Command::Usual);
+    p.waits_until("there are footprints", |p| {
+        let design = &p.doc().pages.as_ref().unwrap().design;
+        design.parts.iter().all(|s| {
+            s.reference.starts_with('#')
+                || design.symbol(s).field("Footprint").is_some_and(|f| !f.is_empty())
+        })
+    });
+    p.app.run(Command::Update);
+    p.waits_until("the board is shown", |p| p.doc().pages.is_none());
+    p.waits_for_the_path();
+    p.app.run(Command::Arrange);
+    p.waits_until("it is placed and routed", |p| title(p).is_some_and(|t| t == "Get your files"));
+    assert_eq!(p.asks_for_files(), [""; 0]);
     std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn a_beginner_can_light_an_led() {
+    let places = [(165.0, 104.0), (149.0, 90.0), (130.0, 104.0)];
+    plays("light", &places, &["D1.1 J1.2", "D1.2 R1.1", "J1.1 R1.2"]);
+}
+
+#[test]
+fn a_beginner_can_make_a_lamp_blink() {
+    let parts = [(148.5, 104.0), (122.0, 104.0), (172.0, 104.0)];
+    let timing = [(132.0, 95.0), (134.0, 107.0), (134.0, 118.0)];
+    let others = [(165.0, 95.0), (162.0, 115.0)];
+    let nets = [
+        "C1.1 R2.2 U1.2 U1.6",
+        "C1.2 C2.2 D1.1 J1.2 U1.1",
+        "C2.1 J1.1 R1.2 U1.4 U1.8",
+        "D1.2 R3.2",
+        "R1.1 R2.1 U1.7",
+        "R3.1 U1.3",
+    ];
+    plays("blinker", &[&parts[..], &timing, &others].concat(), &nets);
 }
 
 /// A memory line that changes layers, with the only ground via far from there.

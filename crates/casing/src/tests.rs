@@ -1,0 +1,169 @@
+use super::*;
+use std::collections::HashMap;
+
+pub(crate) fn soic8() -> Casing {
+    Casing::GullWing(GullWing {
+        body: [3.9, 4.9],
+        span: [6.0, 6.0],
+        height: 1.75,
+        standoff: 0.15,
+        lead_width: 0.42,
+        lead_length: 0.7,
+        lead_thickness: 0.21,
+        pins: Pins { rows: 4, columns: 0, pitch: 1.27, gaps: vec![] },
+        middle: None,
+    })
+}
+
+fn dip8() -> Dual {
+    Dual {
+        body: [6.35, 9.8],
+        between: 7.62,
+        height: 4.0,
+        standoff: 0.5,
+        lead_width: 0.46,
+        lead_thickness: 0.25,
+        pitch: 2.54,
+        rows: 4,
+    }
+}
+
+fn all() -> Vec<Casing> {
+    let qfn = NoLead {
+        body: [5.0, 5.0],
+        height: 0.85,
+        lead_width: 0.25,
+        lead_length: 0.4,
+        lead_thickness: 0.2,
+        pins: Pins { rows: 8, columns: 8, pitch: 0.5, gaps: vec![] },
+        middle: Some([3.45, 3.45]),
+    };
+    let bga = Balls {
+        body: [8.0, 8.0],
+        height: 1.2,
+        standoff: 0.3,
+        ball: 0.45,
+        pitch: [0.8, 0.8],
+        columns: 9,
+        rows: 9,
+        without: vec![(4, 4)],
+    };
+    let chip = |kind| Chip { kind, length: 1.6, width: 0.8, height: 0.5, contact: 0.3 };
+    vec![
+        soic8(),
+        Casing::NoLead(qfn),
+        Casing::Balls(bga),
+        Casing::Chip(chip(ChipKind::Resistor)),
+        Casing::Chip(chip(ChipKind::Capacitor)),
+        Casing::Dual(dip8()),
+        Casing::Header(Header { height: 8.5, pin: 0.64, pitch: 2.54, pins: [2, 5] }),
+    ]
+}
+
+/// A body has exactly the size that the datasheet gives.
+#[test]
+fn sizes_are_exact() {
+    let sizes =
+        [[6.0, 4.9, 1.75], [5.0, 5.0, 0.85], [8.0, 8.0, 1.2], [1.6, 0.8, 0.5], [1.6, 0.8, 0.5]];
+    for (casing, size) in all().iter().zip(sizes) {
+        let [low, high] = casing.solid(&["TEST"]).bounds().unwrap();
+        assert!(low[2].abs() < 1e-3, "{casing:?} is at {}", low[2]);
+        for i in 0..3 {
+            let now = high[i] - low[i];
+            assert!((now - size[i]).abs() < 0.013, "{casing:?}: {now} is not {}", size[i]);
+        }
+    }
+}
+
+/// What is written down says the same when it is read.
+#[test]
+fn words_keep_all() {
+    for casing in all() {
+        assert_eq!(casing.to_string().parse(), Ok(casing));
+    }
+    for wrong in
+        ["", "gull", "gull body=4x5", "resistor size=1x1xNaN contact=0.2", "flat body=9e9x1"]
+    {
+        assert!(wrong.parse::<Casing>().is_err(), "{wrong}");
+    }
+}
+
+/// All triangles face the way that their normals say.
+#[test]
+fn faces_look_outwards() {
+    for casing in all() {
+        for p in casing.solid(&["A1"]).pieces {
+            for t in &p.triangles {
+                let [a, b, c] = t.map(|i| p.points[i as usize]);
+                let (u, v) = ([0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| c[i] - a[i]));
+                let n = [
+                    u[1] * v[2] - u[2] * v[1],
+                    u[2] * v[0] - u[0] * v[2],
+                    u[0] * v[1] - u[1] * v[0],
+                ];
+                let area = n.iter().map(|c| c * c).sum::<f32>().sqrt();
+                if area < 1e-7 {
+                    continue;
+                }
+                let m = p.normals[t[0] as usize];
+                let same = (0..3).map(|i| n[i] * m[i]).sum::<f32>() / area;
+                assert!(same > 0.3, "{:?}: {same} at {a:?}, {n:?} {m:?}", p.material);
+            }
+        }
+    }
+}
+
+/// Leads have no holes: each edge of a closed surface belongs to two triangles.
+#[test]
+fn leads_are_closed() {
+    let side = lead_side(1.9, 0.95, 3.0, 0.7, 0.21);
+    let mut m = Mesh::default();
+    m.strip(&Outline::polygon(&side), 0.42, 0.02, TIN, |p| p);
+    let solid = m.done();
+    let p = &solid.pieces[0];
+    let key = |i: u32| p.points[i as usize].map(|c| (c * 1e4).round() as i32);
+    let mut edges: HashMap<_, i32> = HashMap::new();
+    for t in &p.triangles {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            let (a, b) = (key(a), key(b));
+            if a != b {
+                *edges.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+            }
+        }
+    }
+    let open = edges.values().filter(|&&n| n != 0).count();
+    assert_eq!(open, 0, "of {}", edges.len());
+}
+
+/// Leads through the board are where the footprint has its holes: from the first pin on.
+#[test]
+fn leads_meet_their_holes() {
+    let solid = Casing::Dual(dip8()).solid(&[]);
+    let [low, high] = solid.bounds().unwrap();
+    assert!((high[2] - 4.0).abs() < 0.01 && low[2] < -3.0, "{low:?} {high:?}");
+    let tin = solid.pieces.iter().find(|p| p.material == TIN).unwrap();
+    for (x, y) in [0.0, 7.62].into_iter().flat_map(|x| (0..4).map(move |i| (x, i as f32 * -2.54))) {
+        let near = |p: &&[f32; 3]| p[2] < -3.0 && (p[0] - x).abs() < 0.3 && (p[1] - y).abs() < 0.3;
+        assert!(tin.points.iter().any(|p| near(&p)), "nothing at {x}, {y}");
+    }
+}
+
+/// The answers for a footprint give the body too, once the height is known.
+#[test]
+fn footprints_have_a_body() {
+    use ecad_package::{Density, Form};
+    for form in Form::ALL {
+        let get = |key: &str| {
+            let field = form.fields().iter().find(|f| f.key == key);
+            field.map_or("", |f| f.example)
+        };
+        let family = if form == Form::Chip { "R" } else { form.name() };
+        let made = footprint(form, family, Density::default(), get).unwrap();
+        let text = made.text.split("\"Body\" \"").nth(1).and_then(|t| t.split('"').next());
+        let body: Casing = text.unwrap_or_else(|| panic!("{form:?}")).parse().unwrap();
+        assert!(body.solid(&["X"]).bounds().is_some());
+        let without = |key: &str| if key == "height" { "" } else { get(key) };
+        let made = footprint(form, family, Density::default(), without).unwrap();
+        assert!(!made.text.contains("\"Body\""));
+    }
+}

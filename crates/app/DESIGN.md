@@ -47,6 +47,8 @@ The board is dimmed, and what it does is lit. Lights glow in the colour of the p
 new colour. What can be pressed, switched, turned or pulled out has a round or oval sign of its own
 in the middle of the part: light if it is on or pressed, dark if not. Probes are a ring with the name
 and voltage of the net. Pad names are left out, as the pointer tells the net.
+A chip whose work is simpler than that of the real one has a `~` at its corner, one that isn't simulated a `?` in `WARNING`,
+and the list says why. Never leave such a sign out: what isn't real must not look real.
 What a processor writes stands in a `FIELD`, in the plain letters, with a line below to type to it.
 
 ## Letters

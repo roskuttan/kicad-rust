@@ -17,6 +17,8 @@ pub struct Own {
     /// For squares of the wide and the thin map and those of the usual and the small via, how many
     /// other nets are in the way.
     rough: [Vec<Rough>; 4],
+    /// One bit for each square, of tracks and of vias, that is not the same as for all nets.
+    special: [Vec<u64>; 2],
     changed: Vec<(usize, u32)>,
 }
 
@@ -87,6 +89,13 @@ impl Own {
                 list.resize(size, Rough::SAME);
             }
         }
+        for (bits, size) in self.special.iter_mut().zip([grid.layers, 1]) {
+            let size = (size * grid.square_rows * grid.square_columns).div_ceil(64);
+            if bits.len() != size {
+                bits.clear();
+                bits.resize(size, 0);
+            }
+        }
         for &(slot, i) in &squares {
             let (cells, start) = match slot {
                 0 => (&maps.tracks[wide].cells, self.tracks[wide]),
@@ -98,6 +107,7 @@ impl Own {
                 (owner == FREE || owner == net).then(|| self.others(cells[cell], start + cell))
             };
             self.rough[slot][i as usize] = grid.rough(i as usize, others);
+            self.special[slot / 2][i as usize / 64] |= 1 << (i % 64);
         }
         self.changed = squares;
     }
@@ -108,6 +118,7 @@ impl Own {
         }
         for (slot, i) in self.changed.drain(..) {
             self.rough[slot][i as usize] = Rough::SAME;
+            self.special[slot / 2][i as usize / 64] = 0;
         }
     }
 
@@ -125,6 +136,12 @@ impl Own {
     pub fn others(&self, cell: u32, bit: usize) -> u32 {
         let all = cell >> USE_BITS;
         if all == 0 { 0 } else { all - (self.bits[bit / 64] >> (bit % 64) & 1) as u32 }
+    }
+
+    /// Whether a square of tracks or of vias is not the same as for all nets.
+    #[inline]
+    pub fn is_special(&self, of_vias: bool, i: usize) -> bool {
+        self.special[of_vias as usize][i / 64] >> (i % 64) & 1 == 1
     }
 
     /// What others have in a square: of the wide tracks, the thin ones, the usual or small vias.

@@ -40,6 +40,8 @@ pub enum Pin {
     Free,
     /// Only a weak resistor to the supply is on.
     Up,
+    /// Only a weak resistor to ground is on.
+    Down,
     Low,
     High,
 }
@@ -221,6 +223,11 @@ impl Avr {
     /// Cycles of the clock since the start.
     pub fn now(&self) -> u64 {
         self.now
+    }
+
+    /// Cycles in a second.
+    pub fn hz(&self) -> f64 {
+        self.hz
     }
 
     /// The cycle at which its pins changed last.

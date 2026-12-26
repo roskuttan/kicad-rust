@@ -310,7 +310,7 @@ impl Command {
             || matches!(self, Move | Duplicate | Paste | SelectNet | NextLoose | Loose | Pair)
     }
 
-    fn tool(self) -> Option<Tool> {
+    pub(crate) fn tool(self) -> Option<Tool> {
         Some(match self {
             Command::Part => Tool::Part,
             Command::Power => Tool::Power,
