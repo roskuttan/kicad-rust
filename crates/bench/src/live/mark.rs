@@ -140,6 +140,7 @@ pub(super) fn mark(brain: &Brain, does: &Doing) -> Mark {
         Doing::Other => {
             (Likeness::Not, "what its maker put in, as BOOT0 is high, isn't known".to_owned())
         }
+        Doing::Waits => (Likeness::Not, "waits for a new program, as GPIO9 was low".to_owned()),
         _ if misses.is_empty() => (Likeness::Program, String::new()),
         _ => (Likeness::Near, format!("its program uses what is missing: {}", misses.join(", "))),
     };

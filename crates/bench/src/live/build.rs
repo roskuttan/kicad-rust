@@ -1353,10 +1353,12 @@ impl<'a> Plan<'a> {
             reset: None,
             boot: None,
             joints: Vec::new(),
+            tied: Vec::new(),
             analog: [None; 16],
             reference: None,
             supply,
             run: None,
+            core: None,
             is_alone: true,
         };
         for &pad in &pads {
@@ -1376,7 +1378,7 @@ impl<'a> Plan<'a> {
                     let output = self.free_pin(pad, &power, wakers, facts.pin);
                     let up = (&*power.high, facts.pull, 0);
                     let pull = self.output(&node, Some(up), None, Drive::Off);
-                    let has_down = matches!(chip, Processor::Stm32(_));
+                    let has_down = !matches!(chip, Processor::Avr(_));
                     let down = (&*power.low, facts.pull, 0);
                     let pull_down = has_down.then(|| self.output(&node, None, Some(down), Drive::Off));
                     let node = self.nodes.at(&node);
@@ -1386,11 +1388,13 @@ impl<'a> Plan<'a> {
                     }
                 }
                 // Its other pins sit on a supply or on ground.
-                Leg::Pin(_) => {
+                Leg::Pin(pin) => {
+                    brain.tied.push((pin, v.kind(pad) != NetKind::Ground));
                     if let Some(k) = chip.channel(leg) {
                         brain.analog[k] = Some(self.nodes.at(&node));
                     }
                 }
+                Leg::Quartz => {}
                 Leg::Analog(k) => {
                     self.resistor(&format!("Ra{part}x{k}"), &node, &power.low, HOLDS_LOW);
                     brain.analog[k] = Some(self.nodes.at(&node));

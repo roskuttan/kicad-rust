@@ -6,7 +6,7 @@ use super::scope::{SPAN, Seen, Track};
 use crate::app::Wake;
 use ecad_bench::{
     Bench, Feel, Hand, Live, Loose, Mark, Processor, Screen, Settings, Told, Touch, Turning, Work,
-    all_pins, filled, programs_near, read_firmware,
+    all_pins, filled, programs_near, open_firmware,
 };
 use ecad_board::{Board, NetId};
 use ecad_compute::Compute;
@@ -430,8 +430,7 @@ impl Runner {
             return true;
         }
         *written = now;
-        let bytes = std::fs::read(&*path).map_err(|_| "This file can't be read.".to_owned());
-        let firmware = bytes.and_then(|b| read_firmware(&b).map_err(|e| e.to_string()));
+        let firmware = open_firmware(path).map_err(|e| e.to_string());
         let result = firmware.and_then(|f| self.live.load(*part, &f));
         let is_good = result.is_ok();
         let place = self.workers.iter().position(|w| w.is.part == *part);

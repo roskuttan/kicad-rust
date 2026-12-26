@@ -129,6 +129,8 @@ pub enum Doing {
     Sleeps,
     /// Its pin `BOOT0` was high at the start, so it runs what its maker put in and not the program.
     Other,
+    /// Its pin `GPIO9` was low at the start, so it waits for a new program over a cable.
+    Waits,
     /// The program went wrong, with why and where.
     Lost(String),
 }
@@ -550,6 +552,7 @@ impl Live {
                 Some(why) => Doing::Lost(why),
                 None if b.is_other() => Doing::Other,
                 None if b.is_held() => Doing::Held,
+                None if b.waits() => Doing::Waits,
                 None if b.sleeps() => Doing::Sleeps,
                 None => Doing::Runs,
             },
