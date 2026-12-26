@@ -157,6 +157,17 @@ fn is_same(row: &RawPin, drawn: &str) -> bool {
         })
 }
 
+/// Whether a row stands for several pins that only the drawing numbers.
+fn is_one_of(row: &RawPin, drawn: &str, rows: &[RawPin]) -> bool {
+    let name = clean(&row.name);
+    let base = clean(drawn).replace('}', "");
+    let base = base.trim_end_matches(|c: char| c.is_ascii_digit());
+    base.len() < clean(drawn).replace('}', "").len()
+        && !base.is_empty()
+        && base == name.replace('}', "")
+        && rows.iter().filter(|r| r.name == row.name).count() > 1
+}
+
 /// The table of pins that belongs to a drawing: how many of its pins have the same name.
 fn fit<'a>(drawn: &Pinout, lists: &'a [PinList], used: &[&PinList]) -> Option<&'a PinList> {
     let score = |l: &&PinList| {
@@ -230,6 +241,12 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
                     if pin.name.ends_with('x') || has_line && drawn.contains("~{") {
                         pin.name = clean(drawn);
                     }
+                    (pin, Sure::Both)
+                }
+                // One row `Y` for all of Y0 to Y9.
+                Some(row) if is_one_of(row, drawn, rows) => {
+                    let mut pin = from_row(number, row);
+                    pin.name = clean(drawn);
                     (pin, Sure::Both)
                 }
                 Some(row) => {

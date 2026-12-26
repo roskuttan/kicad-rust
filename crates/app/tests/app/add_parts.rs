@@ -1,6 +1,7 @@
 //! Part files that are dropped on the window.
 
 use crate::person::Person;
+use ecad_app::app::Request;
 use ecad_app::input::{Event, Key};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -102,4 +103,98 @@ fn nothing_hangs_on_the_pointer_where_one_only_looks() {
     assert_eq!(notice(&p), "Gauge is in your library");
     p.clicks(101.6, 101.6);
     assert_eq!(p.doc().pages.as_ref().unwrap().design.parts.len(), before);
+}
+
+/// A page of a data sheet: words with their places from the left and from the bottom.
+fn sheet(words: &[(i32, i32, &str)]) -> Vec<u8> {
+    let place = |(x, y, text): &(i32, i32, &str)| format!("1 0 0 1 {x} {y} Tm ({text}) Tj\n");
+    let text: String = words.iter().map(place).collect();
+    let text = format!("BT /F1 10 Tf\n{text}ET");
+    let parts = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_owned(),
+        format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+    ];
+    let (mut out, mut places) = ("%PDF-1.4\n".to_owned(), String::new());
+    for (i, part) in parts.iter().enumerate() {
+        places += &format!("{:010} 00000 n \n", out.len());
+        out += &format!("{} 0 obj\n{part}\nendobj\n", i + 1);
+    }
+    let table = out.len();
+    out += &format!("xref\n0 6\n0000000000 65535 f \n{places}");
+    out += &format!("trailer << /Size 6 /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n");
+    out.into_bytes()
+}
+
+const ROWS: [(i32, i32, &str); 24] = [
+    (60, 760, "ZQX54331"),
+    (60, 740, "3A Step Down Converter"),
+    (60, 700, "Pin Descriptions"),
+    (60, 680, "PIN NUMBER"),
+    (160, 680, "PIN NAME"),
+    (260, 680, "DESCRIPTION"),
+    (60, 660, "1"),
+    (160, 660, "VIN"),
+    (260, 660, "Input supply"),
+    (60, 640, "2"),
+    (160, 640, "GND"),
+    (260, 640, "Ground"),
+    (60, 620, "3"),
+    (160, 620, "EN"),
+    (260, 620, "Enable input"),
+    (60, 600, "4"),
+    (160, 600, "FB"),
+    (260, 600, "Feedback input"),
+    (60, 580, "5"),
+    (160, 580, "SW"),
+    (260, 580, "Switch node"),
+    (60, 560, "6"),
+    (160, 560, "PG"),
+    (260, 560, "Power good output"),
+];
+
+#[test]
+fn an_order_number_becomes_a_part_by_its_saved_sheet() {
+    let (mut p, dir) = Person::with_schematic("get-sheet");
+    p.app.own_parts = Some(dir.join("own"));
+    let saved = dir.join("saved");
+    std::fs::create_dir_all(&saved).unwrap();
+    p.app.downloads = Some(saved.clone());
+    p.points(100.0, 100.0);
+    p.presses(Key::Letter('a'));
+    while p.app.is_reading_libraries() {
+        std::thread::sleep(Duration::from_millis(5));
+        p.wait(0.01);
+    }
+    p.types("ZQX54331DR");
+    assert_eq!(p.app.offered_parts(), [""; 0]);
+    p.presses(Key::Enter);
+    let is_page = |r: &Request| matches!(r, Request::Show(at) if at.to_string_lossy().contains("q=ZQX54331DR+datasheet"));
+    assert!(p.app.requests.iter().any(is_page), "{:?}", p.app.requests);
+    assert!(notice(&p).starts_with("Save the datasheet of ZQX54331DR in saved"), "{}", notice(&p));
+
+    let waits = |p: &mut Person, until: &str| {
+        for _ in 0..800 {
+            std::thread::sleep(Duration::from_millis(10));
+            p.wait(0.01);
+            if notice(p).contains(until) || p.app.added_parts().is_some() {
+                return;
+            }
+        }
+        panic!("{until} never comes: {}", notice(p));
+    };
+    // Another data sheet comes first.
+    let other = ROWS.map(|(x, y, t)| (x, y, if t == "ZQX54331" { "ABC1234" } else { t }));
+    std::fs::write(saved.join("other.pdf"), sheet(&other)).unwrap();
+    waits(&mut p, "other.pdf isn't about ZQX54331DR");
+    std::fs::write(saved.join("right.pdf"), sheet(&ROWS)).unwrap();
+    waits(&mut p, "nothing says this");
+    let (names, notes) = p.app.added_parts().unwrap();
+    assert_eq!(names, ["My_Parts:ZQX54331"]);
+    // The sheet has no drawing of a package.
+    assert!(!notes.is_empty());
 }

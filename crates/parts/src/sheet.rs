@@ -73,27 +73,6 @@ pub fn page(order: &str) -> String {
     format!("https://duckduckgo.com/?q={query}+datasheet+filetype%3Apdf{at}")
 }
 
-/// Whether a part of a data sheet is meant by an order number: `TPS54331` by `TPS54331DR`.
-pub fn is_for(part: &str, order: &str) -> bool {
-    let plain = |t: &str| -> String {
-        t.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_uppercase()).collect()
-    };
-    let (part, order) = (plain(part), plain(order));
-    if part.len() < 4 || order.len() < 4 {
-        return false;
-    }
-    if order.starts_with(&part) || part.starts_with(&order) {
-        return true;
-    }
-    // Names such as `STM32F103xB` leave places open.
-    let digits = part.bytes().filter(u8::is_ascii_digit).count();
-    let mut same = part.bytes().zip(order.bytes());
-    digits > 2
-        && part.contains('X')
-        && order.len() >= part.len()
-        && same.all(|(p, o)| p == o || p == b'X')
-}
-
 /// Where the browser of this user saves files.
 pub fn downloads() -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?);
@@ -181,16 +160,6 @@ mod tests {
         for no in ["opamp", "100nF", "4k7", "usb c", "10.5V", "R"] {
             assert!(!is_order(no), "{no}");
         }
-    }
-
-    #[test]
-    fn parts_go_with_their_order_numbers() {
-        assert!(is_for("TPS54331", "tps54331dr"));
-        assert!(is_for("STM32F103xB", "STM32F103CBT6"));
-        assert!(!is_for("STM32F103xB", "STM32F103C6T6"));
-        assert!(is_for("ISL6560", "ISL6560CBZ-T"));
-        assert!(!is_for("TPS54332", "TPS54331DR"));
-        assert!(!is_for("VDD", "VDD33A"));
     }
 
     #[test]

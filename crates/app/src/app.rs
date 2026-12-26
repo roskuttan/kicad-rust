@@ -443,6 +443,8 @@ pub struct App {
     pub(crate) new_part: NewPart,
     /// Where the user's own parts are, if not in the usual folder.
     pub own_parts: Option<PathBuf>,
+    /// Where data sheets are awaited, if not where the browser of the user saves.
+    pub downloads: Option<PathBuf>,
     /// Saving that waits, and what comes after it.
     pub(crate) saving: Option<Option<Next>>,
     pub checks: Checks,
@@ -563,6 +565,7 @@ impl App {
             bringing: None,
             new_part: NewPart::default(),
             own_parts: None,
+            downloads: None,
             saving: None,
             checks: Checks::default(),
             power: Power::default(),

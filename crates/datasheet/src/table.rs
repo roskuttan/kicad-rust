@@ -203,7 +203,9 @@ fn is_heading(line: &[&Word]) -> bool {
     let is_pin = has(&["PIN", "PINS", "BALL", "TERMINAL", "LEAD", "PAD", "NO", "NUMBER", "#"]);
     let is_name = has(&["NAME", "SYMBOL", "SIGNAL", "MNEMONIC", "PIN"]);
     let is_more = has(&["DESCRIPTION", "FUNCTION", "FUNCTIONS", "TYPE", "I/O", "DESCRIPTIONS"]);
-    line.len() <= 24 && is_pin && is_name && is_more
+    // `Pin Descriptions` above the table is its title: the words of a heading stand apart.
+    let is_spread = line.windows(2).any(|w| w[1].from - w[0].to > 0.9 * w[0].size);
+    line.len() <= 24 && is_pin && is_name && is_more && is_spread
 }
 
 /// Tables of pins whose columns are only told apart by the room between them.

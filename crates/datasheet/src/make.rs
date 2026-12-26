@@ -475,6 +475,97 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
     out
 }
 
+/// Whether a part of a data sheet is meant by an order number: `TPS54331` by `TPS54331DR`.
+pub fn is_for(part: &str, order: &str) -> bool {
+    // Old sheets of IDT put the name of the maker before the part, and orders do not.
+    let bare = |n: String| n.strip_prefix("IDT").map(str::to_owned).unwrap_or(n);
+    let (part, order) = (bare(letters(part)), bare(letters(order)));
+    if part.len() < 4 || order.len() < 4 {
+        return false;
+    }
+    if order.starts_with(&part) || part.starts_with(&order) {
+        return true;
+    }
+    // Names such as `STM32F103xB` leave places open.
+    let digits = part.bytes().filter(u8::is_ascii_digit).count();
+    let mut same = part.bytes().zip(order.bytes());
+    digits > 2
+        && part.contains('X')
+        && order.len() >= part.len()
+        && same.all(|(p, o)| p == o || p == b'X')
+}
+
+fn letters(name: &str) -> String {
+    name.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_uppercase()).collect()
+}
+
+/// Whether a word is this order number. Reels have an ending of their own, which not every table
+/// lists.
+fn is_order(word: &str, order: &str) -> bool {
+    let word = letters(word);
+    word == order || word.len() > 6 && order.starts_with(&word) && order.len() < word.len() + 4
+}
+
+/// The parts that an order number means, in the package that the table of order numbers names.
+/// Several if the sheet does not tell them apart, none if the sheet is about something else.
+pub fn ordered(pages: &[Page], order: &str, mut parts: Vec<Ready>) -> Vec<Ready> {
+    let whole = letters(order);
+    // `R7FA2L1AB2DFM` is an RA2L1: then only the sheet tells.
+    let is_named = parts.iter().any(|p| is_for(&p.name, order));
+    let is_there = |w: &str| is_order(w, &whole) || letters(w).starts_with(&whole);
+    if !is_named && !pages.iter().flat_map(|p| &p.words).any(|w| is_there(&w.text)) {
+        return Vec::new();
+    }
+    parts.retain(|p| !is_named || is_for(&p.name, order));
+    // `ISL28117` and not `ISL281`.
+    let length =
+        |p: &Ready| Some(letters(&p.name)).filter(|n| whole.starts_with(n)).map(|n| n.len());
+    if let Some(longest) = parts.iter().filter_map(length).max() {
+        parts.retain(|p| length(p) == Some(longest));
+    }
+    let Some((families, count)) = package_of(pages, &whole) else { return parts };
+    let is_it = |p: &Ready| {
+        let family = p.package.split('-').next().unwrap_or_default();
+        let pins = p.pins.iter().filter(|p| p.number != "EP").count();
+        (families.is_empty() || families.iter().any(|f| is_family(f, family)))
+            // The metal area below can have a number of its own.
+            && count.is_none_or(|c| c == pins || c + 1 == pins)
+    };
+    if parts.iter().any(is_it) {
+        parts.retain(is_it);
+    }
+    parts
+}
+
+/// The kinds of package and the number of pins in the row of an order number.
+fn package_of(pages: &[Page], order: &str) -> Option<(Vec<&'static str>, Option<usize>)> {
+    for page in pages {
+        for word in page.words.iter().filter(|w| is_order(&w.text, order)) {
+            let mut row: Vec<_> = page
+                .words
+                .iter()
+                .filter(|w| w.turns == word.turns && (w.base - word.base).abs() < 0.6 * word.size)
+                .collect();
+            row.sort_by(|a, b| a.from.total_cmp(&b.from));
+            let row: Vec<String> = row.iter().map(|w| w.text.to_uppercase()).collect();
+            let kinds: Vec<&str> = families(&row.join(" ")).iter().map(|f| f.0).collect();
+            // `8 Ld SOIC`, `8-lead MSOP`, `SOIC-8`.
+            let text = row.join(" ").replace('-', " ");
+            let words: Vec<&str> = text.split(' ').collect();
+            let is_lead = |w: &str| ["LD", "LEAD", "LEADS", "PIN", "PINS"].contains(&w);
+            let count = words.windows(2).find_map(|w| {
+                let beside = is_lead(w[1]) || outline::family(w[1]).is_some();
+                let number = if beside { w[0].parse().ok() } else { None };
+                number.or_else(|| outline::family(w[0]).and_then(|_| w[1].parse().ok()))
+            });
+            if !kinds.is_empty() {
+                return Some((kinds, count.filter(|c| (3..2000).contains(c))));
+            }
+        }
+    }
+    None
+}
+
 /// Whether a line of the list means the package of this drawing.
 fn is_same_body(o: &Outline, s: &Sold) -> bool {
     let [across, along] = o.sizes["body"][..] else { return false };
@@ -513,5 +604,39 @@ impl Ready {
             all.push((format!("{}.kicad_mod", f.name), f.text.as_str()));
         }
         all
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Word;
+
+    #[test]
+    fn parts_go_with_their_order_numbers() {
+        assert!(is_for("TPS54331", "tps54331dr"));
+        assert!(is_for("STM32F103xB", "STM32F103CBT6"));
+        assert!(!is_for("STM32F103xB", "STM32F103C6T6"));
+        assert!(is_for("ISL6560", "ISL6560CBZ-T"));
+        assert!(is_for("IDT74ALVC164245", "74ALVC164245PAG"));
+        assert!(!is_for("TPS54332", "TPS54331DR"));
+        assert!(!is_for("VDD", "VDD33A"));
+    }
+
+    #[test]
+    fn the_row_of_an_order_number_names_the_package() {
+        let word = |from: f64, base: f64, text: &str| {
+            let to = from + 5.0 * text.len() as f64;
+            Word { text: text.to_owned(), from, to, base, size: 10.0, turns: 0, has_bar: false }
+        };
+        let row = |base: f64, order: &str, kind: &str| {
+            [(10.0, order), (200.0, "16"), (220.0, "Ld"), (240.0, kind)]
+                .map(|(from, text)| word(from, base, text))
+        };
+        let words = [row(50.0, "ISL6560CBZ", "SOIC"), row(70.0, "ISL6560CVZ", "TSSOP")];
+        let pages = [Page { words: words.concat(), ..Page::default() }];
+        assert_eq!(package_of(&pages, "ISL6560CBZT"), Some((vec!["SOIC"], Some(16))));
+        assert_eq!(package_of(&pages, "ISL6560CVZ"), Some((vec!["TSSOP"], Some(16))));
+        assert_eq!(package_of(&pages, "ISL6561CVZ"), None);
     }
 }

@@ -305,13 +305,13 @@ fn get(words: &[&str]) -> Outcome {
                 }
             };
             let all = ecad_datasheet::make::parts(&pages, Density::default());
-            let mine: Vec<&Ready> = all.iter().filter(|p| sheet::is_for(&p.name, order)).collect();
+            let mine = ecad_datasheet::make::ordered(&pages, order, all);
             if mine.is_empty() {
                 eprintln!("{name}: {order} was not found in it, waiting for another");
                 continue;
             }
             let mut found = Found::default();
-            for part in mine {
+            for part in &mine {
                 println!("{}", about(part));
                 part.files().iter().for_each(|(name, text)| found.add(name, text.as_bytes()));
             }
