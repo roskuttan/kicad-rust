@@ -13,6 +13,8 @@ pub struct Outline {
     pub family: String,
     /// What the maker calls the drawing, such as `M8.15`, and what it is.
     pub title: String,
+    /// The maker's code of the package, such as `PLQP0064KB-C`, or empty.
+    pub code: String,
     pub pins: u32,
     pub form: Form,
     /// By the letters of the drawing.
@@ -26,6 +28,11 @@ pub struct Outline {
 }
 
 impl Outline {
+    /// Whether it should have a metal area below, but no size of it was found.
+    pub fn lacks_metal(&self) -> bool {
+        matches!(self.form, Form::NoLeadTwo | Form::NoLeadFour) && !self.sizes.contains_key("pad")
+    }
+
     /// An answer for the form, such as `3.8..3.9..4 x 4.8..5`.
     pub fn answer(&self, key: &str) -> String {
         if key == "pins" {
@@ -219,7 +226,7 @@ fn count(text: &str) -> Option<u32> {
 }
 
 /// The lines of a page as text, from the top.
-fn lines(page: &Page) -> Vec<(f64, String)> {
+pub fn lines(page: &Page) -> Vec<(f64, String)> {
     let mut words: Vec<_> = page.words.iter().filter(|w| w.turns == 0).collect();
     words.sort_by(|a, b| a.base.total_cmp(&b.base).then(a.from.total_cmp(&b.from)));
     let mut out: Vec<(f64, f64, String)> = Vec::new();
@@ -240,7 +247,10 @@ fn lines(page: &Page) -> Vec<(f64, String)> {
 }
 
 /// How far the body and the leads of well known packages go across, in millimetres.
-const KNOWN: [(&[&str], f64, f64); 11] = [
+const KNOWN: [(&[&str], f64, f64); 14] = [
+    (&["SSOP"], 4.4, 6.4),
+    (&["TSSOP", "SSOP"], 1.25, 2.1),
+    (&["TSSOP", "SSOP"], 1.6, 2.8),
     (&["SOIC", "SOP"], 3.9, 6.0),
     (&["SOIC", "SOP"], 7.5, 10.3),
     (&["SOIC", "SOP"], 5.3, 7.8),
@@ -434,6 +444,7 @@ pub fn read(pages: &[Page]) -> Vec<Outline> {
             out.push(Outline {
                 family,
                 title,
+                code: String::new(),
                 pins,
                 form,
                 letters: all,

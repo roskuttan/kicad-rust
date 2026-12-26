@@ -249,6 +249,7 @@ pub fn find(family: &str, pins: u32) -> Option<Outline> {
     Some(Outline {
         family: family.to_owned(),
         title: format!("JEDEC {}", s.name),
+        code: String::new(),
         pins,
         form: s.form,
         letters: BTreeMap::new(),

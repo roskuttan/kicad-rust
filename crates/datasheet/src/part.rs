@@ -30,6 +30,8 @@ pub struct Part {
     pub sides: Option<[usize; 4]>,
     /// Counted from 1.
     pub pages: Vec<usize>,
+    /// The name of the pin that the metal area below has to be connected to.
+    pub metal: Option<String>,
 }
 
 impl Part {
@@ -114,7 +116,7 @@ fn split(name: &str) -> (String, Vec<String>) {
 
 /// Whether two names are the same pin. Tables and drawings both leave out some of many uses.
 fn is_same(row: &RawPin, drawn: &str) -> bool {
-    let whole = plain(drawn);
+    let (name, whole) = (drawn, plain(drawn));
     // One row for `VDDVx`, or for `GPx`.
     let any = row.name.strip_suffix('x').filter(|s| s.len() > 1 && !s.contains('/'));
     if let Some(rest) = any.and_then(|s| drawn.strip_prefix(s))
@@ -124,8 +126,11 @@ fn is_same(row: &RawPin, drawn: &str) -> bool {
         return true;
     }
     let (first, others) = split(drawn);
-    let drawn: Vec<String> =
+    let mut drawn: Vec<String> =
         std::iter::once(&first).chain(&others).map(|n| plain(n)).chain([whole.clone()]).collect();
+    // `PN6` of `PN6/MD/FINED`, but not the ends of `KI/O6`.
+    let pieces = clean(name).split('/').map(plain).filter(|p| p.len() > 2).collect::<Vec<_>>();
+    drawn.extend(pieces);
     let mut row_names: Vec<String> = Vec::new();
     for n in std::iter::once(&row.name).chain(&row.others) {
         let (first, others) = split(n);
@@ -143,7 +148,7 @@ fn is_same(row: &RawPin, drawn: &str) -> bool {
 }
 
 /// The table of pins that belongs to a drawing: how many of its pins have the same name.
-fn fit<'a>(drawn: &Pinout, lists: &'a [PinList]) -> Option<&'a PinList> {
+fn fit<'a>(drawn: &Pinout, lists: &'a [PinList], used: &[&PinList]) -> Option<&'a PinList> {
     let score = |l: &&PinList| {
         drawn
             .pins
@@ -153,7 +158,9 @@ fn fit<'a>(drawn: &Pinout, lists: &'a [PinList]) -> Option<&'a PinList> {
             })
             .count()
     };
-    let best = lists.iter().max_by_key(score)?;
+    // Packages can be alike. Then each drawing has a table of its own.
+    let is_free = |l: &&PinList| !used.iter().any(|u| std::ptr::eq(*u, *l));
+    let best = lists.iter().rev().max_by_key(|l| (score(l), is_free(l)))?;
     (score(&best) * 5 > drawn.pins.len() * 2).then_some(best)
 }
 
@@ -200,7 +207,7 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
     let mut out: Vec<Part> = Vec::new();
     let mut used: Vec<&PinList> = Vec::new();
     for d in drawings {
-        let list = fit(d, lists);
+        let list = fit(d, lists, &used);
         let rows: &[RawPin] = list.map_or(&[], |l| &l.pins);
         let mut pins: Vec<(Pin, Sure)> = Vec::new();
         for (number, drawn) in &d.pins {
@@ -239,9 +246,15 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
             pin.description.clone_from(&t.about);
             pins.push((pin, Sure::OnlyTable));
         }
-        let package = package_of(&d.title);
+        let mut package = package_of(&d.title);
+        if package.is_empty()
+            && let Some(l) = list
+        {
+            package = package_of(&l.heading);
+        }
         let title = d.title.clone();
-        let part = Part { package, title, pins, sides: Some(d.sides), pages: vec![d.page] };
+        let part =
+            Part { package, title, pins, sides: Some(d.sides), pages: vec![d.page], metal: None };
         // The same part is often drawn again.
         if !out.iter().any(|p| p.sides == part.sides && names_of(p) == names_of(&part)) {
             out.push(part);
@@ -253,7 +266,7 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
         pins.sort_by_key(|p| p.0.number.parse::<u32>().unwrap_or(u32::MAX));
         let package = package_of(&l.heading);
         let title = l.heading.clone();
-        out.push(Part { package, title, pins, sides: None, pages: l.pages.clone() });
+        out.push(Part { package, title, pins, sides: None, pages: l.pages.clone(), metal: None });
     }
     out
 }
@@ -267,5 +280,54 @@ pub fn read(pages: &[crate::Page]) -> Vec<Part> {
     let (lists, told) = crate::pins::read(pages);
     let drawings: Vec<Pinout> =
         pages.iter().enumerate().flat_map(|(i, p)| crate::pinout::read(p, i + 1)).collect();
-    parts(&lists, &told, &drawings)
+    let mut out = parts(&lists, &told, &drawings);
+    let text = metal_text(pages);
+    for part in &mut out {
+        connect_metal(part, &text);
+    }
+    out
+}
+
+/// What the sheet says about where the metal area below the part goes.
+fn metal_text(pages: &[crate::Page]) -> Vec<String> {
+    let mut out = Vec::new();
+    for page in pages {
+        let lines = crate::outline::lines(page);
+        for (i, (_, line)) in lines.iter().enumerate() {
+            let low = line.to_lowercase();
+            let is_metal = ["exposed", "thermal pad", "die pad", "epad", "heat sink"].iter();
+            if is_metal.clone().any(|w| low.contains(w)) {
+                // A sentence goes on in the next lines.
+                let more = lines[i..].iter().take(3).map(|l| l.1.as_str());
+                out.push(more.collect::<Vec<_>>().join(" "));
+            }
+        }
+    }
+    out
+}
+
+/// Gives the metal area the name of the pin that it has to be connected to.
+fn connect_metal(part: &mut Part, text: &[String]) {
+    let names: Vec<String> = part.pins.iter().map(|p| p.0.name.clone()).collect();
+    let find = |t: &String| {
+        let words: Vec<&str> = t.split_whitespace().collect();
+        let at = words.iter().position(|w| {
+            let w = w.to_lowercase();
+            ["connect", "tie", "solder", "short"].iter().any(|v| w.starts_with(v))
+        })?;
+        let to = at + words[at..].iter().take(12).position(|w| *w == "to")?;
+        let near =
+            words[to + 1..].iter().take(6).map(|w| w.trim_matches(['.', ',', '(', ')', ';']));
+        let mut near = near.map(|w| if w.eq_ignore_ascii_case("ground") { "GND" } else { w });
+        near.find_map(|w| names.iter().find(|n| !w.is_empty() && plain(n) == plain(w)).cloned())
+    };
+    let Some(name) = text.iter().find_map(find) else { return };
+    let same = part.pins.iter().find(|p| p.0.name == name && p.0.number != "EP");
+    let kind = same.map(|p| p.0.kind);
+    part.metal = Some(name.clone());
+    if let Some((pin, _)) = part.pins.iter_mut().find(|p| p.0.number == "EP") {
+        let about = std::mem::take(&mut pin.description);
+        *pin = Pin::with_kind("EP", &name, kind);
+        pin.description = about;
+    }
 }

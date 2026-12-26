@@ -1,5 +1,6 @@
 //! From a data sheet to parts that can be placed: symbol, footprint and body.
 
+use crate::book;
 use crate::outline::{self, Outline};
 use crate::page::Page;
 use crate::part::{self, Part, Sure};
@@ -179,8 +180,13 @@ fn ready(
         match ecad_casing::footprint(o.form, &o.family, density, get) {
             Ok(made) => {
                 if o.sizes.contains_key("pad") && !pins.iter().any(|p| p.number == "EP") {
-                    pins.push(Pin::with_kind("EP", "EP", Some(Kind::Passive)));
-                    open.push("what the metal area below connects to was not found".to_owned());
+                    let same = part.metal.as_ref().and_then(|m| pins.iter().find(|p| p.name == *m));
+                    let kind = same.map_or(Kind::Passive, |p| p.kind);
+                    let name = part.metal.as_deref().unwrap_or("EP");
+                    pins.push(Pin::with_kind("EP", name, Some(kind)));
+                    if part.metal.is_none() {
+                        open.push("what the metal area below connects to was not found".to_owned());
+                    }
                 }
                 if !o.sizes.contains_key("pad") {
                     pins.retain(|p| p.number != "EP");
@@ -212,7 +218,19 @@ fn ready(
 /// All parts in a data sheet, in each of their packages.
 pub fn parts(pages: &[Page], density: Density) -> Vec<Ready> {
     let names = names(pages);
-    let sizes = outline::read(pages);
+    let mut sizes = outline::read(pages);
+    for o in &mut sizes {
+        book::check(o);
+    }
+    // A drawing can be a picture, but its code is known from other sheets.
+    let mut codes: Vec<&str> =
+        pages.iter().flat_map(|p| &p.words).map(|w| w.text.trim_matches(['(', ')', ','])).collect();
+    codes.sort_unstable();
+    codes.dedup();
+    let is_new = |c: &&str| !sizes.iter().any(|o| o.code == *c && !o.lacks_metal());
+    let more: Vec<Outline> = codes.into_iter().filter(is_new).filter_map(book::find).collect();
+    sizes.retain(|o| !more.iter().any(|m| m.code == o.code));
+    sizes.extend(more);
     let mut out: Vec<Ready> = Vec::new();
     for part in part::read(pages) {
         let mut mine: Vec<String> = names_in(&part.title);
