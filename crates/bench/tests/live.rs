@@ -3,7 +3,7 @@
 mod common;
 
 use common::{board, part, two};
-use ecad_bench::{Bench, Doing, Drive, Live, Settings, Told, Touch, Work, read_firmware};
+use ecad_bench::{Bench, Doing, Drive, Likeness, Live, Settings, Told, Touch, Work, read_firmware};
 use ecad_board::{Board, NetId};
 use ecad_intent::Intent;
 use ecad_roles::Roles;
@@ -601,4 +601,32 @@ fn an_stm32_without_a_quartz_or_with_a_wrong_jumper() {
     load_other(&mut t);
     t.run(0.03);
     assert_eq!(t.does(), Doing::Other);
+    let like = |t: &Table| t.live.marks()[0].like;
+    assert_eq!(like(&t), Likeness::Not);
+    let mut t = pill("GND", "8MHz");
+    assert_eq!(like(&t), Likeness::Not, "no program yet");
+    load_other(&mut t);
+    assert_eq!(like(&t), Likeness::Program);
+}
+
+/// Every chip tells how near to the real one it is.
+#[test]
+fn chips_say_how_real_they_are() {
+    let mut t = Table::new(&[
+        plug("5V"),
+        part("Package_SO:SOIC-14", "U1", "74HC14", &[
+            ("1", "+5V", "1", "passive"), ("2", "Y", "2", "passive"), ("3", "GND", "3", "passive"), ("5", "GND", "5", "passive"),
+            ("4", "", "4", "passive"), ("6", "", "6", "passive"), ("8", "", "8", "passive"), ("9", "GND", "9", "passive"), ("10", "", "10", "passive"),
+            ("11", "GND", "11", "passive"), ("12", "", "12", "passive"), ("13", "GND", "13", "passive"), ("7", "GND", "GND", "power_in"),
+            ("14", "+5V", "VCC", "power_in"),
+        ]),
+        part("Package_SO:SOIC-8", "U2", "ACME123", &[
+            ("1", "GND", "GND", "power_in"), ("8", "+5V", "VCC", "power_in"),
+            ("2", "Y", "IO", "bidirectional"),
+        ]),
+        resistor("R1", "10k", "Y", "GND"),
+    ]);
+    t.run(0.01);
+    let marks: Vec<_> = t.live.marks().iter().map(|m| (m.part, m.like)).collect();
+    assert_eq!(marks, [(1, Likeness::Sheet), (2, Likeness::Not)]);
 }

@@ -3,6 +3,7 @@
 //! has the same for the keyboard, and shows each probe over time. The board runs in `live/run.rs`.
 
 mod list;
+mod marks;
 mod programs;
 mod run;
 mod scope;
@@ -89,6 +90,8 @@ pub struct Live {
     /// The project that all this belongs to.
     project: PathBuf,
     whole: Vec<list::List>,
+    /// The chip in the list of which more is told.
+    told_of: Option<u32>,
     /// Lights that have shone, which come first in the list.
     shone: Vec<usize>,
     /// Where things are in the list, in pixels, by their names.
@@ -117,6 +120,7 @@ impl Default for Live {
             knob: None,
             project: PathBuf::new(),
             whole: Vec::new(),
+            told_of: None,
             shone: Vec::new(),
             places: Vec::new(),
         }
@@ -509,7 +513,8 @@ impl App {
             self.ui.shadow(disc(core), core, core * 0.5, color.mix(white, 0.75).fade(bright));
         }
 
-        let mut near = None;
+        let pointer = self.ui.input.pointer.filter(|p| design.has(*p) && is_free);
+        let mut near = self.draw_marks(&doc, &live.shown.marks, design, pointer);
         for (i, hand) in live.shown.hands.clone().iter().enumerate() {
             let Some(area) = self.reach(&doc, hand) else { continue };
             let r = self.ui.clipped(design, |ui| {
@@ -547,7 +552,6 @@ impl App {
             });
         }
 
-        let pointer = self.ui.input.pointer.filter(|p| design.has(*p) && is_free);
         if let Some((area, words)) = near {
             tag(&mut self.ui, [area.right() + 6.0, area.y + area.h / 2.0 - 10.0], "", &words);
         } else if let (Some([x, y]), None) = (pointer, self.drag)

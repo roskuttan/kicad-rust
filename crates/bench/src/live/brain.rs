@@ -262,6 +262,11 @@ impl Brain {
         self.run.as_ref().and_then(|r| r.core.trouble())
     }
 
+    /// What its program uses that isn't simulated.
+    pub fn misses(&self) -> Vec<&'static str> {
+        self.run.as_ref().map_or(Vec::new(), |r| r.core.misses())
+    }
+
     /// Whether it runs what its maker put in, because a pin says so.
     pub fn is_other(&self) -> bool {
         self.run.as_ref().is_some_and(|r| r.is_other)
