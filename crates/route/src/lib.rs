@@ -25,6 +25,7 @@ mod line;
 mod load;
 mod mate;
 mod maze;
+mod mend;
 mod neck;
 mod optimize;
 mod pair;

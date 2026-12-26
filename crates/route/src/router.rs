@@ -974,7 +974,7 @@ impl<'a> Router<'a> {
 }
 
 /// The size that a rule asks for.
-fn best(limit: Option<Limit>) -> Option<Nm> {
+pub(crate) fn best(limit: Option<Limit>) -> Option<Nm> {
     let range = limit?.range;
     let least = range.min.unwrap_or(0);
     Some(least.max(range.opt.unwrap_or(least).min(range.max.unwrap_or(Nm::MAX))))

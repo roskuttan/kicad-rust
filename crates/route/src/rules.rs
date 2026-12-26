@@ -3,6 +3,7 @@
 use crate::hash::FastMap;
 use crate::item::{Kinds, Layers, Net, Origin, Thing};
 use crate::places::{CopperLayers, Place};
+use crate::router::best;
 use crate::world::Rules;
 use ecad_board::{Board, Layer, NetId, Pad, Track, Via, ViaKind};
 use ecad_geom::{Nm, Pt, pt};
@@ -316,6 +317,22 @@ impl Rules for BoardRules<'_> {
         let shape = track.shape(-1);
         let mut zones = self.zones().iter().filter(|z| z.net.0 == net && z.layers.contains(layer));
         zones.any(|z| z.area.touches(shape, 0))
+    }
+
+    fn is_plane(&self, net: Net, at: Pt, layer: i16) -> bool {
+        let Some(layer) = self.layers.layer(layer) else { return false };
+        let mut others = self.zones().iter().filter(|z| net != Net::new(z.net.0));
+        others.any(|z| z.net != NetId::NONE && z.layers.contains(layer) && z.area.contains(at))
+    }
+
+    fn via_size(&self, net: Net) -> Option<(Nm, Nm)> {
+        let setup = &self.checker.rules.settings.setup;
+        let mut via = Via::new(self.checker.board.doc.root());
+        via.net = NetId(net.code()?);
+        let ruled = |kind| best(self.checker.eval(kind, Item::Via(&via), None, Some(Layer::F_CU)));
+        let diameter = ruled(Kind::ViaDiameter).unwrap_or(0).max(setup.via_diameter);
+        let drill = ruled(Kind::HoleSize).unwrap_or(0).max(setup.hole_size);
+        (drill > 0 && diameter > drill).then_some((diameter, drill))
     }
 
     fn has_physical(&self) -> bool {

@@ -1340,7 +1340,7 @@ impl Shove {
                             outcome => outcome,
                         }
                     });
-                    return None;
+                    return self.in_way_of_line(world, line, may_stay);
                 }
             }
         }
@@ -1398,6 +1398,24 @@ impl Shove {
                 whole.into_iter().find(|&id| world.kind(id) != Kinds::SOLID)
             })
         })
+    }
+
+    /// The same for a line, or for a via.
+    fn in_way_of_line(
+        &self,
+        world: &World,
+        line: &Line,
+        may_stay: &dyn Fn(&World, ItemId) -> bool,
+    ) -> Option<ItemId> {
+        let filter = |id: ItemId, _: &Thing| {
+            let item = world.item(id);
+            !item.is_locked()
+                && !item.traits.is_virtual
+                && item.kind != Kinds::SOLID
+                && !may_stay(world, id)
+        };
+        let search = Search { filter: Some(&filter), ..Search::any(Kinds::ANY) };
+        world.line_hit(self.current, line, &search).map(|h| h.item.whole())
     }
 
     /// Does something on a new branch, and takes it back if that gives false.

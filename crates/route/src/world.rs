@@ -102,6 +102,16 @@ pub trait Rules {
         false
     }
 
+    /// Whether a point is in an area of another net.
+    fn is_plane(&self, _net: Net, _at: Pt, _layer: i16) -> bool {
+        false
+    }
+
+    /// The diameter and the drill of a new via. None if there can be none.
+    fn via_size(&self, _net: Net) -> Option<(Nm, Nm)> {
+        None
+    }
+
     /// Whether rules ask for distances that also count within a net.
     fn has_physical(&self) -> bool {
         false
@@ -805,6 +815,19 @@ impl<'a> World<'a> {
 
     pub fn has_locked(&self, line: &Line) -> bool {
         line.links.iter().any(|&l| self.item(l).marker & LOCKED != 0)
+    }
+
+    /// A line with nothing but one track.
+    pub fn item_line(&self, track: ItemId) -> Line {
+        let item = self.item(track);
+        let mut line = Line { width: item.width(), layers: item.layers, net: item.net, ..Line::default() };
+        let ends = item.ends();
+        if let Shape::Arc(arc) = &item.shape {
+            line.chain.push_arc(arc);
+        } else {
+            line.chain = Chain::from([ends.a, ends.b]);
+        }
+        line
     }
 
     /// The line that a track is part of: all tracks up to the next pad, via or branching.

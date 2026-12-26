@@ -6,6 +6,7 @@ use ecad_geom::{Angle, Pt, pt};
 use ecad_route::{Copper, Mode, Pose, Router, Settings};
 use ecad_rules::Rules;
 use ecad_shape::Places;
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 const MM: f64 = 1e6;
@@ -51,6 +52,41 @@ fn faults(board: &Board) -> [Vec<String>; 3] {
     [those(&CLOSE), those(&[Kind::UnconnectedItems]), those(&[Kind::TrackDangling, Kind::ViaDangling])]
 }
 
+/// Takes up what is too close now and lets the autorouter join everything.
+fn finish(old: &Board, board: &mut Board) {
+    let clock = Instant::now();
+    let close = |b: &Board| {
+        let found = ecad_drc::check(b.clone(), true).findings;
+        found.into_iter().filter(|f| CLOSE.contains(&f.kind)).collect::<Vec<_>>()
+    };
+    let before: Vec<String> = close(old).into_iter().map(|f| f.message).collect();
+    let mut bad = std::collections::HashSet::new();
+    for f in close(board).iter().filter(|f| !before.contains(&f.message)) {
+        bad.extend(f.items.iter().map(|i| i.node));
+    }
+    let tracks = board.tracks.iter().filter(|t| !t.locked).map(|t| t.node);
+    let vias = board.vias.iter().filter(|v| !v.locked).map(|v| v.node);
+    let gone: Vec<_> = tracks.chain(vias).filter(|n| bad.contains(n)).collect();
+    board.edit("Take up", |e| e.delete(&gone)).unwrap();
+    let look = clock.elapsed();
+    let clock = Instant::now();
+    let rules = Rules::load(board, &Places::new(board));
+    let compute = ecad_compute::Compute::new(ecad_compute::Choice { cores: None });
+    let watch = ecad_compute::Watch::default();
+    let out = ecad_autoroute::route(board, &rules, &compute, &watch);
+    println!("    took up {}, wanted {}, open {}, {look:.1?} and {:.1?}", gone.len(), out.wanted, out.open.len(), clock.elapsed());
+    out.copper.add_to(board).unwrap();
+}
+
+/// A fault without what changes when a track gets longer.
+fn gist(fault: &str) -> String {
+    let fault = fault.split(" at ").next().unwrap_or(fault);
+    let is_word = |w: &&str| !w.starts_with(|c: char| c.is_ascii_digit()) && *w != "/";
+    let mut words: Vec<&str> = fault.split_whitespace().filter(is_word).collect();
+    words.sort_unstable();
+    words.join(" ")
+}
+
 /// Whether the part itself has room there, when no tracks are on the board.
 fn has_room(board: &Board, part: usize, pose: &Pose) -> bool {
     let mut bare = board.clone();
@@ -58,23 +94,25 @@ fn has_room(board: &Board, part: usize, pose: &Pose) -> bool {
     bare.vias.clear();
     bare.zones.clear();
     let node = bare.footprints[part].node;
-    let count = |board: Board| {
+    let bad = |board: Board| -> Vec<String> {
         let found = ecad_drc::check(board, true).findings;
         let bad = |f: &&ecad_drc::Finding<Kind>| {
             CLOSE.contains(&f.kind)
                 || matches!(f.kind, Kind::CourtyardsOverlap | Kind::CopperOutsideBoard)
         };
-        found.iter().filter(bad).count()
+        let tell = |f: &ecad_drc::Finding<Kind>| {
+            let items: Vec<&str> = f.items.iter().map(|i| &*i.name).collect();
+            format!("{:?} {}", f.kind, items.join(" / "))
+        };
+        found.iter().filter(bad).map(tell).collect()
     };
-    let before = count(bare.clone());
-    let tracks = (std::mem::take(&mut bare.tracks), std::mem::take(&mut bare.vias));
-    drop(tracks);
+    let before = bad(bare);
     let mut after = board.clone();
     after.edit("Move", |e| put(e, node, pose)).unwrap();
     after.tracks.clear();
     after.vias.clear();
     after.zones.clear();
-    count(after) <= before
+    bad(after).iter().all(|b| before.contains(b))
 }
 
 fn put(e: &mut Edit, node: ecad_sexpr::NodeId, pose: &Pose) -> Result<(), ecad_board::EditError> {
@@ -157,8 +195,19 @@ fn parts_take_their_tracks_along() {
                 put(e, node, &pose)
             })
             .unwrap();
+            if is_set("ROUTE_FINISH") {
+                finish(&board, &mut new);
+            }
             let after = faults(&new);
-            let worse: Vec<bool> = (0..3).map(|k| after[k].len() > before[k].len()).collect();
+            let known: Vec<HashSet<String>> =
+                before.iter().map(|all| all.iter().map(|f| gist(f)).collect()).collect();
+            let is_new = |k: usize, f: &String| !known[k].contains(&gist(f));
+            let worse: Vec<bool> = (0..3)
+                .map(|k| match k {
+                    0 => after[k].iter().any(|f| is_new(k, f)),
+                    _ => after[k].len() > before[k].len(),
+                })
+                .collect();
             for k in 0..3 {
                 sums[2 + k] += usize::from(worse[k]);
             }
@@ -175,8 +224,7 @@ fn parts_take_their_tracks_along() {
                     f.pads.len()
                 );
                 for k in 0..3 {
-                    let is_new = |f: &&String| !before[k].contains(f);
-                    after[k].iter().filter(is_new).take(6).for_each(|f| println!("    {f}"));
+                    after[k].iter().filter(|f| is_new(k, f)).take(6).for_each(|f| println!("    {f}"));
                 }
             }
             if let Ok(dir) = std::env::var("ROUTE_SAVE") {
