@@ -94,5 +94,40 @@ All from the schematic alone, before / now:
 - The CM5 carrier had two faults of the router in earlier runs and none in this one. The two versions of the code gave slightly different tracks, so they may come back.
 - One run each. Other layouts of the same board differ by several percent.
 
+## Boards of other kinds, by professionals (2026-12-26)
+Published open hardware: satellite radios, instruments, power supplies, an FPGA board. All from the schematic alone, `--seconds 120`, two at a time on 4 cores. Original / ours.
+
+| Board | mm² | Copper layers | Tracks mm | Vias | Open | Rule faults of ours, by KiCad 11 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 6-Channel-Power-Meter | 5111 / 3744 | 4 / 2 | 1389 / 998 | 136 / 28 | 0 / 0 | 0 |
+| Helmholtz-Cage-PCB | 12379 / 4756 | 4 / 2 | 1141 / 509 | 528 / 7 | 0 / 0 | 0 |
+| Pi-COMMS | 3547 / 1836 | 2 / 4 | 843 / 377 | 165 / 31 | 0 / 0 | 10 mask bridges, 2 given footprints |
+| bmps | 1706 / 1408 | 2 / 2 | 289 / 187 | 84 / 7 | 0 / 2 | 1 thermal |
+| clock-gen-main-board | 3500 / 5040 | 2 / 2 | 444 / 229 | 1 / 1 | 0 / 0 | 0 |
+| fpga-emmc-test-board | 4016 / 3400 | 6 / 4 | 1548 / 778 | 313 / 77 | 0 / 0 | 0 |
+| gs-coupler-detector | 4443 / 3168 | 4 / 4 | 390 / 178 | 320 / 0 | 0 / 0 | 0 |
+| gs-lna-sma | 2114 / 2944 | 4 / 4 | 125 / 104 | 138 / 0 | 0 / 0 | 8 at edge sockets |
+| high-current-power | 1725 / 936 | 2 / 2 | 251 / 212 | 112 / 5 | 0 / 0 | 0 |
+| rf-detector | 1918 / 2240 | 4 / 4 | 145 / 67 | 205 / 2 | 0 / 0 | 0 |
+| rf-switch-devboard | 6696 / 6528 | 6 / 4 | 449 / 310 | 3241 / 8 | 0 / 0 | 0 |
+| sidloc-rffe | 1725 / 936 | 4 / 4 | 437 / 388 | 162 / 30 | 0 / 0 | 0 |
+| sidloc-transceiver | 1725 / 2240 | 4 / 4 | 1549 / 1037 | 305 / 135 | 0 / 0 | 12 mask bridges |
+| skyrunner_PCB | 7581 / 5332 | 4 / 2 | 1861 / 1362 | 234 / 59 | 0 / 1 | 2 thermals, 3 given footprints |
+| vhs-rf-amp-ada4857 | 1066 / 936 | 2 / 2 | 196 / 102 | 29 / 1 | 0 / 0 | 20 at edge sockets |
+| Rocket_Motor_Controller | 6092 / 5940 | 4 / 2 | 3613 / 2530 | 465 / 143 | 0 / 0 | 37 mask bridges, 2 thermals, 3 given footprints |
+| librewave-ecp5, outline given | 1470 / 1470 | 8 / 4 | 2093 / 2195 | 684 / 292 | 2 / 0 | 2 hole distances in a pair |
+| GNSS_BOARD | 8330 / 5332 | 6 / 4 | 3381 / 2654 | 427 / 264 | 0 / 0 | 1 mask bridge (our own check) |
+
+- **Fewer vias is not all gain.** Radio boards need rows of ground vias beside their tracks and under chips. Ours lack them; that belongs to the signal guide.
+- Sockets that are soldered to the edge have their pads at the edge. The person who made vhs-rf-amp accepted the same findings in the project file.
+- The three largest had `--seconds 300`.
+- Mask bridges are at test points and holes whose mask opening is larger than their pad: the router does not know those. The two open connections of bmps are at a chip with pins every 0.4 mm. Both passed on to the autorouter.
+- Three kinds of trouble that KiCad's demos did not show, now solved in `ecad-arrange`:
+  - A footprint may draw the outline of the whole board (librewave). It was taken for a part as large as the board, and all others overlapped it.
+  - Metal shields (`shield.rs`): the frame's outline is no obstacle inside. Parts of its circuit go under it, up to 55 % full, no connectors or test points.
+  - Parts cover more than 75 % of a given outline: small ones (up to 25 mm²) may go to the back.
+- A search four times as long gives 5 to 7 % less track, but two of five boards came out larger, so it stays as it was.
+
 ## Next
+- Boards of professionals: satnogs-comms, more radio boards once ground vias are laid by themselves. clock-gen-main-board comes out larger than the original.
 - vme-wren again when the router is faster, and fast signals on the Thor board when ground vias and gaps are on main.
