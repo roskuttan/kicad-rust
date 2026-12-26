@@ -803,6 +803,21 @@ fn parts_stay_where_a_person_keeps_them() {
     }
 }
 
+/// A place that was named exactly counts, also if something is there. Then that is said.
+#[test]
+fn says_what_is_in_the_way_of_a_named_place() {
+    let plain = board();
+    let here = Here::of(&plain).unwrap();
+    let chip = plain.footprints.iter().find(|f| f.reference() == "U1").unwrap();
+    let wish = here.wish(chip).to_string();
+    let board = with_fields(&plain, &[("C1", wish::FIELD, &wish)]);
+    let node = board.footprints.iter().find(|f| f.reference() == "C1").unwrap().node;
+    let options = Options { only: Some(HashSet::from([node])), ..Options::default() };
+    let found = arrange(&board, Roles::of(&board), &options, &|_| true);
+    assert_eq!(found[0].on_others, [node], "{wish}");
+    assert!(found[0].no_room.is_empty());
+}
+
 #[test]
 fn says_what_is_not_as_wanted() {
     let mut board = with_fields(&board(), &[

@@ -40,6 +40,8 @@ pub struct Proposal {
     pub report: Report,
     /// Parts for which there was no room, so that they are in the way of others or off the board.
     pub no_room: Vec<NodeId>,
+    /// Parts that went to a place that a person named, though others are there.
+    pub on_others: Vec<NodeId>,
 }
 
 impl Part {
@@ -65,6 +67,9 @@ impl Proposal {
         let report = measure(problem, &mut state);
         let mut is_bad = |i: &usize| state.outside_of(*i) > 0.0 || !state.in_the_way(*i).is_empty();
         let is_free = |i: &usize| !problem.parts[*i].is_fixed;
+        let is_settled = |i: &usize| problem.parts[*i].is_fixed && problem.parts[*i].home != problem.parts[*i].start;
+        let on_others = (0..problem.parts.len()).filter(is_settled).filter(|i| is_bad(i));
+        let on_others = on_others.map(|i| problem.parts[i].node).collect();
         let bad = (0..problem.parts.len()).filter(is_free).filter(|i| is_bad(i));
         let no_room: Vec<NodeId> = bad.map(|i| problem.parts[i].node).collect();
         let outline = problem.new_outline().map(|o| if no_room.is_empty() { problem.cut_back(&mut places, o) } else { o });
@@ -99,7 +104,7 @@ impl Proposal {
             let angle = Angle(90.0 * f64::from(place.pose & 3));
             p.notch.map(|n| n.map(|p| over(p).rotated(angle) + place.at))
         });
-        Proposal { moves, outline, notches: notches.filter(is_on_edge).collect(), report, no_room }
+        Proposal { moves, outline, notches: notches.filter(is_on_edge).collect(), report, no_room, on_others }
     }
 
     /// Moves the parts of the board that this was made from, puts their names where they can be read,

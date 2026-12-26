@@ -98,6 +98,8 @@ struct Choice {
     layers: Option<String>,
     /// The parts that are not where they are wanted.
     unmet: Vec<String>,
+    /// Those that are, though others are there.
+    on_others: Vec<String>,
     chosen: usize,
     /// Somebody chose it, so it stays the chosen one.
     is_picked: bool,
@@ -315,6 +317,7 @@ impl App {
                     all,
                     layers,
                     unmet: Vec::new(),
+                    on_others: Vec::new(),
                     chosen: 0,
                     is_picked: false,
                     with_tracks: self.layouts.gets_tracks,
@@ -390,6 +393,8 @@ impl App {
         let name = |n: NodeId| doc.board.footprints.iter().find(|f| f.node == n);
         let names = unmet.filter(|b| moved.contains(&b.node)).filter_map(|b| name(b.node));
         choice.unmet = names.map(|f| f.reference().to_owned()).collect();
+        let names = choice.proposal().on_others.iter().filter_map(|n| name(*n));
+        choice.on_others = names.map(|f| f.reference().to_owned()).collect();
         self.layouts.choice = Some(choice);
         self.after_change();
         self.notice = None;
@@ -443,15 +448,21 @@ impl App {
             _ => "All parts are placed".to_owned(),
         };
         self.ui.text(row, Side::Left, &head, title);
-        if !choice.unmet.is_empty() {
-            let names = choice.unmet.join(", ");
-            let words = match self.layouts.gets_tracks {
-                true => format!("No room where they are wanted: {names}"),
-                false => format!(
-                    "No room for {names} at that place while the others stay. {} places all anew.",
-                    self.keys_for(Command::Arrange)
-                ),
-            };
+        let (keys, is_all) = (self.keys_for(Command::Arrange), self.layouts.gets_tracks);
+        let mut said = Vec::new();
+        for (names, what) in
+            [(&choice.unmet, "No room"), (&choice.on_others, "Something is in the way")]
+        {
+            let names = names.join(", ");
+            match is_all {
+                _ if names.is_empty() => {}
+                true => said.push(format!("{what} where they are wanted: {names}")),
+                false => said.push(format!(
+                    "{what} for {names} at that place while the others stay. {keys} places all anew."
+                )),
+            }
+        }
+        for words in said {
             let warning = text(theme::SMALL, theme::WARNING);
             for line in self.ui.wrapped(&words, rest.w, 3, warning) {
                 self.ui.text(rest.cut_top(STEP), Side::Left, &line, warning);
