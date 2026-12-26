@@ -72,4 +72,4 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Factory files | IPC-2581, ODB++, searchable text on boards |
 | Window | "Why?" on parts (in work), then moving pictures of tools |
 | Not started | Factory check with panels and cost, compare two versions of a design, several people on one board (on a server people run themselves), several boards in one project, rigid-flex, test and bring-up helper |
-| Never tried | A real graphics card, Wayland, Windows, macOS |
+| Never tried | A real graphics card (a download for a first try exists), Windows, macOS |

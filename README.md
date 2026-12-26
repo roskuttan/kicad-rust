@@ -85,6 +85,7 @@ cargo run --release -p ecad-cli -- names board.kicad_pcb --fix   # printed names
 cargo run --release -p ecad-cli -- script board.kicad_pcb place-leds.kern
 cargo run --release -p ecad-cli -- script main.kicad_sch add-sensor.kern
 cargo run --release -p ecad-cli -- serve board.kicad_pcb   # for a language model (MCP), also main.kicad_sch
+cargo run -p xtask -- linux-download   # one file for people without Rust: it puts itself into the app menu
 cargo run --release -p ecad-compare -- --nets path/to/projects
 cargo run --release -p ecad-compare -- --spice path/to/projects
 cargo run --release -p ecad-compare -- --rules path/to/boards

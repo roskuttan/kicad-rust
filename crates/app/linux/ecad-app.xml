@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-kicad-project">
+    <comment>KiCad project</comment>
+    <glob pattern="*.kicad_pro"/>
+  </mime-type>
+  <mime-type type="application/x-kicad-schematic">
+    <comment>KiCad schematic</comment>
+    <glob pattern="*.kicad_sch"/>
+  </mime-type>
+  <mime-type type="application/x-kicad-pcb">
+    <comment>KiCad board</comment>
+    <glob pattern="*.kicad_pcb"/>
+  </mime-type>
+</mime-info>
