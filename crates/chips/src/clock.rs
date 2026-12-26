@@ -8,7 +8,7 @@ pub const MODELS: &[Model] = &[
     Model {
         names: &["DS3231", "DS3232", "ZS-042"],
         pins: &["SDA", "SCL", "INT/SQW|SQW|INT|SQW/INT|~{INT}/SQW", "32KHZ|32K", "VBAT|BAT", "RST"],
-        numbers: &[(16, &[15, 16, 3, 1, 14, 4]), (8, &[7, 8, 3, 1, 6, 4])],
+        numbers: &[(16, &[15, 16, 3, 1, 14, 4]), (8, &[7, 8, 3, 1, 6, 4]), (6, &[4, 3, 2, 1, 0, 0])],
         listens: &[1, 4],
         least: 2.3,
         make: |name| on(Watch::new(Kind::Exact { has_ram: name.contains("3232") })),

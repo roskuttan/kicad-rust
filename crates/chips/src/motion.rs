@@ -9,7 +9,7 @@ pub const MODELS: &[Model] = &[
     Model {
         names: &["MPU6050", "MPU-6050", "GY-521", "GY521", "MPU6052"],
         pins: &["SDA", "SCL", "AD0|ADO", "INT"],
-        numbers: &[(24, &[24, 23, 9, 12]), (25, &[24, 23, 9, 12])],
+        numbers: PLACES,
         listens: &[1, 2],
         least: 2.375,
         make: |_| on(Motion::new(false)),
@@ -18,7 +18,7 @@ pub const MODELS: &[Model] = &[
     Model {
         names: &["MPU6500", "MPU-6500"],
         pins: &["SDA|SDI|SDA/SDI", "SCL|SCLK|SCL/SCLK", "AD0|SDO|AD0/SDO", "INT"],
-        numbers: &[(24, &[24, 23, 9, 12]), (25, &[24, 23, 9, 12])],
+        numbers: PLACES,
         listens: &[1, 2],
         least: 1.71,
         lacks: "only its I²C is simulated, not its SPI",
@@ -26,6 +26,10 @@ pub const MODELS: &[Model] = &[
         ..PLAIN
     },
 ];
+
+/// The bare chip, and the small board with its eight pins in a row.
+const PLACES: &[(usize, &[u32])] =
+    &[(24, &[24, 23, 9, 12]), (25, &[24, 23, 9, 12]), (8, &[4, 3, 7, 8])];
 
 const STRAP: usize = 2;
 const ALARM: usize = 3;

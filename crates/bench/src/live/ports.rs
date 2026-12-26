@@ -2,7 +2,21 @@
 //! their own, and outputs are resistors to the supply and to ground that are switched.
 
 use super::logic::{Memory, Unit};
-pub use ecad_chips::Drive;
+
+/// What an output does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Drive {
+    High,
+    Low,
+    #[default]
+    Off,
+}
+
+impl Drive {
+    pub fn of(is_high: bool) -> Drive {
+        if is_high { Drive::High } else { Drive::Low }
+    }
+}
 
 /// What an output resists that is off, in ohms.
 pub(crate) const OFF: f64 = 1e9;

@@ -6,12 +6,14 @@ use super::logic::{self, Family, Memory, Out, Pin as Place};
 use super::mark::{Mark, marks};
 use super::ports::{self, Acts, Chip, Drive, Input, OFF, Output, Scale, Sense};
 use super::web;
+use super::world::Device;
 use crate::Bench;
 use crate::element::{Curve, Does, End};
 use crate::known::{self, ChipKind};
 use crate::stand::RESISTORS;
 use crate::view::{View, is_called, is_supply_pin};
 use ecad_board::NetId;
+use ecad_geom::Pt;
 use ecad_mcu::{Chip as Processor, Leg};
 use ecad_roles::{Kind, NetKind, PadRef};
 use std::collections::{HashMap, HashSet};
@@ -31,6 +33,8 @@ const LETS_GO: f64 = 0.2;
 const RELAY: f64 = 5e-3;
 /// Comparators of the usual kind take this long.
 const COMPARATOR: f64 = 3e-7;
+/// Small boards bring the two resistors that their bus needs. Most have 4.7 or 10 kΩ.
+const BOARD: f64 = 1e4;
 /// Pins that no program moves.
 const FIXED: [&str; 20] = [
     "GND", "VSS", "AVSS", "DVSS", "VEE", "EN", "CHIP_EN", "RST", "NRST", "RSTN", "#RSTN", "RESET",
@@ -109,6 +113,7 @@ pub(crate) struct Plan<'a> {
     pub lamps: Vec<Lamp>,
     pub pins: Vec<Free>,
     pub brains: Vec<Brain>,
+    pub devices: Vec<Device>,
     /// Nets that only digital pins, resistors and capacitors are at, by their nodes, and what each
     /// has in farads. The resistors between them and to other nodes.
     pub quiet: Vec<(String, f64)>,
@@ -146,6 +151,7 @@ impl<'a> Plan<'a> {
             lamps: Vec::new(),
             pins: Vec::new(),
             brains: Vec::new(),
+            devices: Vec::new(),
             quiet: Vec::new(),
             links: Vec::new(),
             moved: HashSet::new(),
@@ -156,7 +162,12 @@ impl<'a> Plan<'a> {
         let parts: Vec<u32> = (0..bench.parts.len() as u32).filter(present).collect();
         plan.find_quiet(&parts, wakers);
         for &part in &parts {
-            match plan.view.part_kind(part) {
+            let kind = plan.view.part_kind(part);
+            if matches!(kind, Kind::Chip | Kind::Connector | Kind::Led) && plan.device(part) {
+                plan.works.push(part);
+                continue;
+            }
+            match kind {
                 Kind::Switch | Kind::Jumper => plan.switch(part),
                 Kind::Connector if plan.view.part(part).reference.starts_with("SW") => {
                     plan.switch(part);
@@ -449,6 +460,105 @@ impl<'a> Plan<'a> {
             self.chips.push(Chip { power, inputs, outputs, acts, delay });
         }
         true
+    }
+
+    /// A chip or a small board that talks over a few wires, from what its data sheet says.
+    fn device(&mut self, part: u32) -> bool {
+        let v = self.view;
+        let names = v.names(part);
+        let Some(model) = ecad_chips::find(&names) else { return false };
+        let pads = v.by_number(part);
+        // By name if they have names, else by what their nets are called, else by number.
+        let has_names = pads.iter().any(|r| model.pin(&v.pin(*r)).is_some());
+        let count = model.pins.len();
+        let of_net = |r: &PadRef| model.pin(v.net_name(v.net(*r)).rsplit('/').next().unwrap_or_default());
+        let has_lines = [0, 1].iter().all(|k| pads.iter().any(|r| of_net(r) == Some(*k)));
+        let mut places: Vec<Option<PadRef>> = vec![None; count];
+        for &pad in &pads {
+            let number = v.roles.pad(pad).number.parse().ok();
+            let by_number = || (0..count).find(|k| number.is_some() && model.number(*k, pads.len()) == number);
+            let by_net = || of_net(&pad).filter(|k| *k < 2 && has_lines);
+            let pin = match has_names {
+                true => model.pin(&v.pin(pad)),
+                false => by_net().or_else(by_number),
+            };
+            if let Some(place) = pin.map(|k| &mut places[k])
+                && place.is_none_or(|old| v.on(v.net(old)).len() < 2)
+            {
+                *place = Some(pad);
+            }
+        }
+        // Only pins that lead somewhere count, and without the first two it can't be spoken to.
+        let is_used = |r: &PadRef| {
+            v.net(*r) != NetId::NONE && v.on(v.net(*r)).iter().any(|o| o.part != part)
+        };
+        let places: Vec<Option<PadRef>> = places.into_iter().map(|p| p.filter(is_used)).collect();
+        if places[..2].contains(&None) {
+            return false;
+        }
+        let named = |all: &[&str]| pads.iter().find(|r| all.contains(&&*v.pin(**r)) && is_used(r)).copied();
+        let entry = named(&["VCCP", "VDDP"])
+            .or_else(|| named(&["VCC", "VDD", "VIN", "3V3", "5V", "3.3V"]))
+            .or_else(|| pads.iter().find(|r| v.kind(**r) == NetKind::Supply).copied());
+        let own = match (named(&["VCCP", "VDDP"]), self.power(part), entry) {
+            (None, Some(power), _) => power,
+            (_, _, Some(pad)) => Power { high: self.at(pad), low: self.node(v.ground(part)) },
+            _ => return false,
+        };
+        // Some have a supply of their own for the pins that they are spoken to at.
+        let other = named(&["VDDIO", "VCCI", "VDDI", "VLOGIC", "VIO"]).map(|p| self.at(p));
+        let speaks = other.unwrap_or_else(|| own.high.clone());
+        let ground = self.nodes.at(&own.low);
+        let is_board = self.is_board(part);
+        let (mut pins, mut outputs, mut pulls) = (Vec::new(), Vec::new(), Vec::new());
+        for (k, place) in places.iter().enumerate() {
+            let Some(pad) = place else {
+                pins.push(None);
+                outputs.push(None);
+                pulls.push(None);
+                continue;
+            };
+            let node = self.at(*pad);
+            let is_port = model.weak.contains(&k);
+            let supply = if is_port { &own.high } else { &speaks };
+            self.resistor(&format!("Rd{part}x{k}"), &node, &own.low, LEAK);
+            let (up, down) = model.sees;
+            let (scale, up, down) = match model.pins[k].starts_with("VBAT") {
+                true => (Scale::Volts, 2.2, 2.0),
+                false => (Scale::Of(self.nodes.at(supply)), up, down),
+            };
+            let place = self.nodes.at(&node);
+            pins.push(Some(Sense { node: place, ground, scale, up, down, is_high: false }));
+            let sides = (Some((&**supply, model.ohms, 0)), Some((&*own.low, model.ohms, 0)));
+            let has_output = !model.listens.contains(&k);
+            outputs.push(has_output.then(|| self.output(&node, sides.0, sides.1, Drive::Off)));
+            let pull = Some((&**supply, model.pull, 0));
+            pulls.push(is_port.then(|| self.output(&node, pull, None, Drive::Off)));
+            if is_board && k < 2 && model.pins[0].starts_with("SDA") {
+                self.resistor(&format!("Rd{part}p{k}"), &node, supply, BOARD);
+            }
+        }
+        let mut act = (model.make)(&names);
+        act.wires(&places.iter().map(Option::is_some).collect::<Vec<_>>());
+        let power = self.wakes(&own, model.least);
+        let lacks = model.lacks;
+        self.devices.push(Device { part, act, power, pins, outputs, pulls, lacks, is_board });
+        true
+    }
+
+    /// Whether a part is a small board with a single row of pins, and not a bare chip.
+    fn is_board(&self, part: u32) -> bool {
+        let pads = &self.view.footprint(part).pads;
+        let pads: Vec<_> = pads.iter().filter(|p| !p.number.is_empty()).collect();
+        let [first, .., last] = pads[..] else { return false };
+        let from_first = |p: Pt| [p.x - first.position.x, p.y - first.position.y].map(f64::from);
+        let [x, y] = from_first(last.position);
+        let is_in_row = |p: Pt| {
+            let [a, b] = from_first(p);
+            // Within a tenth of a millimetre.
+            (a * y - b * x).abs() <= 1e5 * x.hypot(y)
+        };
+        pads.len() >= 4 && pads.iter().all(|p| p.drill.is_some() && is_in_row(p.position))
     }
 
     /// The 555 and the two of them in a 556.

@@ -18,6 +18,7 @@ mod world;
 pub use find::{is_program, programs_near};
 pub use hands::Touch;
 pub use mark::{Likeness, Mark};
+pub use ecad_chips::{Feel, Screen};
 pub use ports::Drive;
 
 pub(crate) use analog::amplifier;
@@ -36,7 +37,7 @@ use ports::{Input, Place, Scale, Sense};
 use web::{Far, Link, Web};
 use world::{Host, Traced, World};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// The longest step, in seconds: that of a screen.
 const LONGEST: f64 = 1.0 / 60.0;
@@ -334,9 +335,11 @@ impl Live {
         let inputs = bench.inputs.iter();
         let coils = inputs.filter_map(|i| circuit.element(&format!("l{}", i.element))).collect();
         let told = plan.pins.iter().map(|p| Told::Is(plan.outputs[p.output].now)).collect();
-        let devices = Vec::new();
+        for device in &mut plan.devices {
+            device.pins.iter_mut().flatten().chain(&mut device.power).for_each(place);
+        }
         let world =
-            World::new(own, plan.chips, plan.outputs, plan.brains, devices, webs, spots);
+            World::new(own, plan.chips, plan.outputs, plan.brains, plan.devices, webs, spots);
         let mut live = Live {
             lights: plan.lamps.iter().map(light).collect(),
             told,
@@ -495,8 +498,54 @@ impl Live {
         let own = self.processors();
         let own = self.host.world.brains.iter().zip(&own).map(|(b, p)| mark::mark(b, &p.does));
         let mut all: Vec<Mark> = self.marks.iter().cloned().chain(own).collect();
+        for device in &self.host.world.devices {
+            if let Some(misses) = device.act.misses()
+                && let Some(mark) = all.iter_mut().find(|m| m.part == device.part)
+            {
+                (mark.like, mark.says) = (Likeness::Near, format!("the program uses what is missing: {misses}"));
+            }
+        }
         all.sort_by_key(|m| m.part);
         all
+    }
+
+    /// What the sensors on the board feel, by the parts. All of it can be changed.
+    pub fn feels(&self) -> Vec<(u32, Feel)> {
+        let devices = self.host.world.devices.iter();
+        devices.flat_map(|d| d.act.feels().into_iter().map(|f| (d.part, f))).collect()
+    }
+
+    /// Changes what a sensor feels, by its place in [`Live::feels`].
+    pub fn feel(&mut self, which: usize, value: f64) {
+        let mut left = which;
+        for device in &mut self.host.world.devices {
+            let own = device.act.feels();
+            match own.get(left) {
+                Some(f) => return device.act.feel(left, value.clamp(f.least, f.most)),
+                None => left -= own.len(),
+            }
+        }
+    }
+
+    /// Chips on the same bus that answer to the same address, and that address. A program can't
+    /// speak to one of them alone, and hears both at once.
+    pub fn clashes(&self) -> Vec<(Vec<u32>, u8)> {
+        let mut all: BTreeMap<(usize, u8), Vec<u32>> = BTreeMap::new();
+        for device in &self.host.world.devices {
+            let Some(Some(line)) = device.pins.first() else { continue };
+            for address in device.act.addresses() {
+                all.entry((line.node, address)).or_default().push(device.part);
+            }
+        }
+        let several = all.into_iter().filter(|(_, parts)| parts.len() > 1);
+        several.map(|((_, address), parts)| (parts, address)).collect()
+    }
+
+    /// What the displays on the board show, by their parts.
+    pub fn screens(&self) -> Vec<(u32, Screen)> {
+        let now = self.time();
+        let devices = self.host.world.devices.iter();
+        devices.filter_map(|d| Some((d.part, d.act.screen(now)?))).collect()
     }
 
     /// Gives a processor its program, and starts it.

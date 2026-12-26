@@ -1,6 +1,7 @@
 //! Small displays that glow by themselves (OLED): SSD1306 and SH1106, on I²C or SPI.
 
 use crate::{Act, Bus, Change, Drive, Model, PLAIN, Screen, Swaps, Talks, Wire};
+use crate::slave::all_addresses;
 use std::sync::Arc;
 
 const PINS: &[&str] = &[
@@ -14,11 +15,16 @@ const PINS: &[&str] = &[
     "BS2",
 ];
 
+/// Small boards: ground, supply, clock and data, and those with SPI after that reset, D/C and select.
+const ROWS: &[(usize, &[u32])] =
+    &[(4, &[4, 3, 0, 0, 0, 0, 0, 0]), (7, &[4, 3, 6, 7, 5, 0, 0, 0])];
+
 pub const MODELS: &[Model] = &[
     Model {
         names: &["SSD1306", "SSD1309", "SSD1315", "OLED-128", "OLED128", "OLED", "UG-2864", "HS96L", "GME12864",
             "GME12832", "UG-2832", "ER-OLED", "X096-2864", "X091-2832"],
         pins: PINS,
+        numbers: ROWS,
         listens: &[1, 2, 3, 4, 5, 6, 7],
         least: 1.65,
         make: |name| Box::new(Panel::new(Kind::Plain, name)),
@@ -27,6 +33,7 @@ pub const MODELS: &[Model] = &[
     Model {
         names: &["SH1106", "SH1107", "GME12864-7"],
         pins: PINS,
+        numbers: ROWS,
         listens: &[1, 2, 3, 4, 5, 6, 7],
         least: 1.65,
         make: |name| Box::new(Panel::new(Kind::Wide, name)),
@@ -396,6 +403,10 @@ impl Act for Panel {
                 }
             }
         }
+    }
+
+    fn addresses(&self) -> Vec<u8> {
+        if self.is_bus { Vec::new() } else { all_addresses(&self.own) }
     }
 
     fn screen(&self, now: f64) -> Option<Screen> {

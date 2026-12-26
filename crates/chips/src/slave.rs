@@ -97,9 +97,18 @@ impl<T: Slave> Act for On<T> {
         self.chip.screen(now)
     }
 
+    fn addresses(&self) -> Vec<u8> {
+        all_addresses(&self.chip)
+    }
+
     fn misses(&self) -> Option<&'static str> {
         self.chip.misses()
     }
+}
+
+/// All that a chip answers to while it isn't busy. The highest and lowest ones have other meanings.
+pub fn all_addresses(chip: &impl Talks) -> Vec<u8> {
+    (0x08..0x78).filter(|a| chip.answers(f64::MAX, *a)).collect()
 }
 
 /// Something in a chip that is reached by its number, a byte at a time.

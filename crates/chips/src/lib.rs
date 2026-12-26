@@ -104,6 +104,11 @@ pub trait Act: Debug + Send + Sync {
         None
     }
 
+    /// The addresses that it answers to on I²C.
+    fn addresses(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
     /// What of its data sheet the program uses that isn't simulated here.
     fn misses(&self) -> Option<&'static str> {
         None

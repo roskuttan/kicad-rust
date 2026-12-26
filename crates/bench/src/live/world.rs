@@ -49,6 +49,12 @@ pub(super) struct Device {
     /// By the pins of the model. Not all have to be joined to something.
     pub pins: Vec<Option<Sense>>,
     pub outputs: Vec<Option<usize>>,
+    /// The resistors to its supply, where it has some.
+    pub pulls: Vec<Option<usize>>,
+    /// What of it is simulated, if that isn't all.
+    pub lacks: &'static str,
+    /// A small board, which brings the resistors of its bus along.
+    pub is_board: bool,
 }
 
 /// An output that will change.
@@ -379,11 +385,20 @@ impl World {
     /// The pins of a chip at a bus do what it says.
     fn answer(&mut self, device: usize, out: &mut Vec<Change>) {
         for c in out.drain(..) {
-            let Some(output) = self.devices[device].outputs[c.pin] else { continue };
-            self.forget(output);
-            match c.after > 0.0 {
-                true => self.plan(self.time + c.after, output, c.to),
-                false => self.drive(output, c.to),
+            let own = &self.devices[device];
+            let (drive, pull) = match c.to {
+                ecad_chips::Drive::High => (Drive::High, Drive::Off),
+                ecad_chips::Drive::Low => (Drive::Low, Drive::Off),
+                ecad_chips::Drive::Weak => (Drive::Off, Drive::High),
+                ecad_chips::Drive::Off => (Drive::Off, Drive::Off),
+            };
+            for (output, to) in [(own.outputs[c.pin], drive), (own.pulls[c.pin], pull)] {
+                let Some(output) = output else { continue };
+                self.forget(output);
+                match c.after > 0.0 {
+                    true => self.plan(self.time + c.after, output, to),
+                    false => self.drive(output, to),
+                }
             }
         }
     }
@@ -462,14 +477,8 @@ impl World {
             if let Some(p) = &mut device.power
                 && p.look(&around)
             {
-                device.act.power(self.time, p.is_high);
-                let has_power = p.is_high;
-                for output in device.outputs.clone().into_iter().flatten() {
-                    self.forget(output);
-                    self.drive(output, Drive::Off);
-                }
-                if has_power {
-                    let device = &mut self.devices[i];
+                device.act.power(self.time, p.is_high, &mut out);
+                if p.is_high {
                     for (k, s) in device.pins.iter().enumerate() {
                         if let Some(s) = s {
                             device.act.edge(self.time, k, s.is_high, &mut out);

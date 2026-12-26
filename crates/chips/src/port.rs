@@ -5,7 +5,7 @@ use crate::{Act, Bus, Change, Drive, Model, PLAIN, Swaps, Talks};
 
 /// The straps for the address, the alarm, the reset, 16 pins and a second alarm.
 const PINS: &[&str] = &[
-    "SDA", "SCL", "A0|ADDR|AD0", "A1|AD1", "A2|AD2", "INT|INTA", "RESET|RST|NRST",
+    "SDA", "SCL|SCK", "A0|ADDR|AD0", "A1|AD1", "A2|AD2", "INT|INTA", "RESET|RST|NRST",
     "P0|P00|GP0|GPA0|IO0|IO0_0|IO00|P0_0", "P1|P01|GP1|GPA1|IO1|IO0_1|IO01|P0_1",
     "P2|P02|GP2|GPA2|IO2|IO0_2|IO02|P0_2", "P3|P03|GP3|GPA3|IO3|IO0_3|IO03|P0_3",
     "P4|P04|GP4|GPA4|IO4|IO0_4|IO04|P0_4", "P5|P05|GP5|GPA5|IO5|IO0_5|IO05|P0_5",

@@ -2,7 +2,7 @@
 
 use crate::bench::{hertz, known, seconds, table, volts};
 use ecad_bench::{
-    Bench, Doing, Drive, Likeness, Live, Loose, Processor, Settings, Told, Touch, Trace, Work, amps,
+    Bench, Doing, Drive, Likeness, Live, Loose, Processor, Screen, Settings, Told, Touch, Trace, Work, amps,
     programs_near, read_firmware, three,
 };
 use ecad_board::{Board, NetId};
@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 /// How long the board runs at first, and at the end to see what goes on.
-const SETTLES: f64 = 0.1;
+const SETTLES: f64 = 1e-6;
 const LOOKS: f64 = 0.1;
 
 struct Names<'a> {
@@ -46,6 +46,16 @@ impl Names<'_> {
             None => h.net.is_some_and(|n| self.board.nets[n.0 as usize] == *name),
         });
         found.ok_or_else(|| format!("{name} is nothing to press, switch, turn or plug in"))
+    }
+
+    /// What a sensor feels, as `U3.temperature` or `U3.temp`.
+    fn feel(&self, live: &Live, name: &str) -> Option<usize> {
+        let (reference, what) = name.split_once('.')?;
+        let bare = |t: &str| t.to_lowercase().replace(|c: char| !c.is_alphanumeric(), "");
+        live.feels().iter().position(|(part, feel)| {
+            self.roles.parts[*part as usize].reference.eq_ignore_ascii_case(reference)
+                && bare(feel.name).starts_with(&bare(what))
+        })
     }
 
     fn pin(&self, p: &Loose) -> (String, String) {
@@ -120,6 +130,27 @@ fn write(file: &str, names: &[&str], trace: &Trace) -> std::io::Result<()> {
     std::fs::write(file, text + "\n")
 }
 
+/// Draws a display with the eight dots that a letter for the blind has.
+fn show(screen: &Screen) {
+    const DOTS: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
+    let is_lit = |x: usize, y: usize| {
+        let dot = (x < screen.width).then(|| screen.dots.get(y * screen.width + x)).flatten();
+        dot.is_some_and(|d| d.iter().any(|c| *c > 60))
+    };
+    if !screen.dots.iter().flatten().any(|c| *c > 60) {
+        println!("  nothing, it is dark");
+        return;
+    }
+    for y in (0..screen.height).step_by(4) {
+        let letter = |x: usize| {
+            let own = (0..4).flat_map(|dy| (0..2).map(move |dx| (dx, dy)));
+            let bits = own.filter(|(dx, dy)| is_lit(x + dx, y + dy)).map(|(dx, dy)| DOTS[dy][dx]);
+            char::from_u32(0x2800 + bits.sum::<u32>()).unwrap_or(' ')
+        };
+        println!("  {}", (0..screen.width).step_by(2).map(letter).collect::<String>());
+    }
+}
+
 /// Does one thing after the other.
 fn act(live: &mut Live, names: &Names, steps: &[&str]) -> Result<(), String> {
     let mut steps = steps;
@@ -151,6 +182,11 @@ fn act(live: &mut Live, names: &Names, steps: &[&str]) -> Result<(), String> {
                 let (name, value) = what.split_once('=').ok_or("set needs NAME=VALUE")?;
                 match names.loose(live, name) {
                     Ok(pin) => live.tell(pin, told(value)?),
+                    Err(_) if names.feel(live, name).is_some() => {
+                        let felt = value.parse().ok().or_else(|| ecad_roles::value::number(value));
+                        let felt = felt.ok_or_else(|| format!("`{value}` is no number"))?;
+                        live.feel(names.feel(live, name).unwrap_or(0), felt);
+                    }
                     Err(no_pin) => {
                         let hand =
                             names.hand(live, name).map_err(|e| format!("{no_pin}, and {e}"))?;
@@ -327,6 +363,22 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
         vec![name, state, place]
     });
     table(&rows.collect::<Vec<_>>());
+    if !live.feels().is_empty() {
+        println!("\nWhat sensors feel, to change with set PART.NAME=VALUE");
+        let rows = live.feels().into_iter().map(|(part, f)| {
+            let range = format!("from {} to {}", f.least, f.most);
+            vec![names.part(part), f.name.to_owned(), format!("{} {}", f.value, f.unit), range]
+        });
+        table(&rows.collect::<Vec<_>>());
+    }
+    for (parts, address) in live.clashes() {
+        let parts: Vec<_> = parts.iter().map(|p| names.part(*p)).collect();
+        println!("\nMistake: {} all answer to address {address:#04x} on the same bus", parts.join(", "));
+    }
+    for (part, screen) in live.screens() {
+        println!("\n{} shows", names.part(part));
+        show(&screen);
+    }
     for p in live.processors() {
         let does = match p.does {
             Doing::Nothing => "has no program. Name one with --program FILE.hex".to_owned(),

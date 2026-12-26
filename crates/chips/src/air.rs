@@ -1,14 +1,14 @@
 //! Sensors for the air and the light around the board: temperature, pressure, humidity, brightness.
 
 use crate::noise::Noise;
-use crate::slave::{Registers, SCL, SDA, Slave, on};
+use crate::slave::{Registers, all_addresses, SCL, SDA, Slave, on};
 use crate::{Act, Bus, Change, Drive, Feel, Model, PLAIN, Swaps, Talks, Wire};
 
 pub const MODELS: &[Model] = &[
     Model {
         names: &["BME280"],
         pins: &["SDA|SDI", "SCL|SCK", "SDO", "CSB|CS"],
-        numbers: &[(8, &[3, 4, 5, 2])],
+        numbers: WEATHER,
         listens: &[1, 3],
         least: 1.71,
         make: |_| Box::new(Weather::new(true)),
@@ -17,7 +17,7 @@ pub const MODELS: &[Model] = &[
     Model {
         names: &["BMP280"],
         pins: &["SDA|SDI", "SCL|SCK", "SDO", "CSB|CS"],
-        numbers: &[(8, &[3, 4, 5, 2])],
+        numbers: WEATHER,
         listens: &[1, 3],
         least: 1.71,
         make: |_| Box::new(Weather::new(false)),
@@ -61,9 +61,17 @@ pub const MODELS: &[Model] = &[
         ..PLAIN
     },
     Model {
-        names: &["AHT20", "AHT21", "AHT10", "AHT25", "DHT20", "AM2301B"],
+        names: &["AHT20", "AHT21", "AHT10", "AHT25"],
         pins: &["SDA", "SCL"],
-        numbers: &[(6, &[3, 4]), (4, &[2, 4])],
+        numbers: &[(6, &[3, 4]), (4, &[4, 3])],
+        least: 2.0,
+        make: |name| on(Third::new(name)),
+        ..PLAIN
+    },
+    Model {
+        names: &["DHT20", "AM2301B"],
+        pins: &["SDA", "SCL"],
+        numbers: &[(4, &[2, 4])],
         least: 2.0,
         make: |name| on(Third::new(name)),
         ..PLAIN
@@ -71,13 +79,16 @@ pub const MODELS: &[Model] = &[
     Model {
         names: &["BH1750"],
         pins: &["SDA", "SCL", "ADDR|ADD", "DVI"],
-        numbers: &[(6, &[4, 6, 2, 5])],
+        numbers: &[(6, &[4, 6, 2, 5]), (5, &[4, 3, 5, 0])],
         listens: &[1, 2, 3],
         least: 2.4,
         make: |_| on(Bright::new()),
         ..PLAIN
     },
 ];
+
+/// The bare chip, and small boards with a row of pins: supply, ground, clock, data, select, SDO.
+const WEATHER: &[(usize, &[u32])] = &[(8, &[3, 4, 5, 2]), (6, &[4, 3, 6, 5]), (4, &[4, 3, 0, 0])];
 
 const fn warmth(value: f64, least: f64, most: f64) -> Feel {
     Feel { name: "Temperature", unit: "°C", least, most, value }
@@ -401,6 +412,10 @@ impl Act for Weather {
             2 if !self.is_bus => self.own.strap = is_high,
             _ => {}
         }
+    }
+
+    fn addresses(&self) -> Vec<u8> {
+        if self.is_bus { Vec::new() } else { all_addresses(&self.own) }
     }
 
     fn feels(&self) -> Vec<Feel> {
