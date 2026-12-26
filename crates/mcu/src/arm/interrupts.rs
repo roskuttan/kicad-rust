@@ -8,7 +8,6 @@ pub(super) const NOTHING: i16 = 256;
 pub(super) mod number {
     pub const NMI: u8 = 2;
     pub const HARD: u8 = 3;
-    pub const MEMORY: u8 = 4;
     pub const BUS: u8 = 5;
     pub const USAGE: u8 = 6;
     pub const SERVICE: u8 = 11;

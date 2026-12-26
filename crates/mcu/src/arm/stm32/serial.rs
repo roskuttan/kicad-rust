@@ -77,7 +77,7 @@ impl Serial {
         self.controls[0] & 0x2008 == 0x2008
     }
 
-    fn hears_on(&self) -> bool {
+    pub fn hears_on(&self) -> bool {
         self.controls[0] & 0x2004 == 0x2004
     }
 

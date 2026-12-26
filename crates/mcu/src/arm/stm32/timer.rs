@@ -216,7 +216,10 @@ impl Timer {
 
     /// It has a new count.
     fn arrive(&mut self) {
-        for k in (0..4).filter(|k| self.is_output(*k)) {
+        for k in 0..4 {
+            if !self.is_output(k) {
+                continue;
+            }
             if self.count == self.active[k] {
                 let tells = match self.control >> 5 & 3 {
                     1 => self.is_down,
@@ -239,7 +242,10 @@ impl Timer {
 
     /// Those waves that follow from the count alone.
     fn see_waves(&mut self) {
-        for k in (0..4).filter(|k| self.is_output(*k)) {
+        for k in 0..4 {
+            if !self.is_output(k) {
+                continue;
+            }
             let (count, at) = (self.count, self.active[k]);
             let is_on = if self.is_down { count <= at } else { count < at };
             self.waves[k] = match self.mode(k) >> 4 & 7 {
@@ -361,6 +367,12 @@ impl Timer {
             _ => {}
         }
         self.see_waves();
+    }
+
+    /// Whether the program gave it a pin.
+    pub fn drives(&self, k: usize, opposite: bool) -> bool {
+        let bit = 4 * k + if opposite { 2 } else { 0 };
+        self.is_output(k) && self.channels >> bit & 1 != 0
     }
 
     /// The level at a pin of its own, or None if it lets go of it. `opposite` is the second pin.

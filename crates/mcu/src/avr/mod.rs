@@ -40,6 +40,8 @@ pub enum Pin {
     Free,
     /// Only a weak resistor to the supply is on.
     Up,
+    /// Only a weak resistor to ground is on.
+    Down,
     Low,
     High,
 }

@@ -6,12 +6,17 @@
 
 mod interrupts;
 mod memory;
+mod model;
 mod ops;
+mod stm32;
 
 use interrupts::Interrupts;
 use memory::Tick;
 use ops::{Alu, Flags, Mode, Op, Shift, Size, Turn, decode, is_long};
+use crate::{Pin, Stop};
+pub use model::Chip;
 use std::sync::Arc;
+use stm32::Parts;
 
 const SP: usize = 13;
 const LR: usize = 14;
@@ -105,6 +110,13 @@ pub struct Arm {
     irq: Interrupts,
     tick: Tick,
     ram: Box<[u8]>,
+    parts: Parts,
+    chip: Chip,
+    /// A cycle and its moment in seconds, since when the clock is what it is now.
+    begun: (u64, f64),
+    hz: f64,
+    /// Something is moved without the processor just now.
+    moves: bool,
     /// Cycles that the flash makes it wait.
     waits: u64,
     /// The counter of cycles: its control, where it began, and what a debugger would set.
@@ -116,11 +128,11 @@ pub struct Arm {
     is_dead: bool,
     /// The first thing that went wrong, and where.
     pub trouble: Option<(u32, Fault)>,
-    pub said: Vec<u8>,
 }
 
 impl Arm {
-    pub fn new(flash: &[u8], ram: usize) -> Arm {
+    /// `flash` is the program from its first byte on. `quartz` is what is at its pins for one.
+    pub fn new(flash: &[u8], chip: Chip, quartz: Option<f64>) -> Arm {
         let core = Core {
             r: [0; 32],
             pc: 0,
@@ -145,21 +157,27 @@ impl Arm {
             core,
             irq: Interrupts::new(0xF0, 0),
             tick: Tick::default(),
-            ram: vec![0; ram].into(),
+            ram: vec![0; chip.ram].into(),
+            parts: Parts::new(quartz),
+            chip,
+            begun: (0, 0.0),
+            hz: stm32::INNER,
+            moves: false,
             waits: 0,
             counts: (0, 0, 0),
             next: u64::MAX,
             wants_reset: false,
             is_dead: false,
             trouble: None,
-            said: Vec::new(),
         };
-        arm.reset();
+        arm.reset(0x0C00_0000);
         arm
     }
 
-    pub fn reset(&mut self) {
+    /// Begins again. The time goes on. `why` is what the program can read about that.
+    pub fn reset(&mut self, why: u32) {
         let now = self.core.now;
+        self.parts.reset(now, why);
         self.irq = Interrupts::new(0xF0, 0);
         self.tick = Tick::default();
         self.counts = (0, 0, 0);
@@ -174,28 +192,46 @@ impl Arm {
         (core.block, core.alone, core.event) = (0, None, false);
         core.fault = (to & 1 == 0).then_some(Fault::Kind);
         core.now = now;
-        self.look_ahead();
+        self.after();
     }
 
     fn look_ahead(&mut self) {
-        self.next = self.tick.zero.unwrap_or(u64::MAX);
+        self.next = self.tick.zero.unwrap_or(u64::MAX).min(self.parts.next());
     }
 
     fn look_inside(&mut self) {
         if self.tick.zero.is_some_and(|z| z <= self.core.now) && self.tick.pass() {
             self.irq.raise(interrupts::number::TICK);
         }
-        self.look_ahead();
+        if self.parts.next() <= self.core.now {
+            self.parts.look(self.core.now);
+            if self.parts.wants_reset {
+                return self.reset(1 << 29);
+            }
+            self.after();
+        } else {
+            self.look_ahead();
+        }
     }
 
-    pub fn run(&mut self, until: u64) {
+    /// Runs until a moment, or until the world around it has to know something.
+    pub fn run(&mut self, until: f64) -> Stop {
+        let mut last = self.cycle(until);
         loop {
+            if let Some(stop) = self.parts.stop.take() {
+                return stop;
+            }
             if self.core.now >= self.next {
                 self.look_inside();
+                last = self.cycle(until);
                 continue;
             }
-            if self.core.now >= until {
-                return;
+            if self.core.now >= last {
+                // The clock may be another one than at the start.
+                last = self.cycle(until);
+                if self.core.now >= last {
+                    return Stop::Time;
+                }
             }
             if self.core.sleeps && self.irq.wakes() {
                 self.core.sleeps = false;
@@ -205,7 +241,7 @@ impl Arm {
                 continue;
             }
             if self.core.sleeps || self.is_dead {
-                self.core.now = self.next.min(until).max(self.core.now);
+                self.core.now = self.next.min(last).max(self.core.now);
                 continue;
             }
             self.step();
@@ -666,7 +702,7 @@ impl Arm {
             self.fail(fault);
         }
         if self.wants_reset {
-            self.reset();
+            self.reset(1 << 28);
         }
     }
 
@@ -678,18 +714,130 @@ impl Arm {
 
     // Parts around the core.
 
-    fn read_part(&mut self, _at: u32) -> Option<u32> {
-        Some(0)
+    fn read_part(&mut self, at: u32) -> Option<u32> {
+        let value = self.parts.read(at, self.core.now);
+        if !Parts::is_quiet(at, true) {
+            self.after();
+        }
+        value
     }
 
     fn write_part(&mut self, at: u32, value: u32) -> bool {
-        if at == 0x4001_3804 {
-            self.said.push(value as u8);
+        let is_there = self.parts.write(at, value, self.core.now);
+        if !Parts::is_quiet(at, false) {
+            self.after();
         }
-        true
+        is_there
     }
 
-    fn system(&self, _at: u32) -> Option<u32> {
-        Some(!0)
+    /// Follows up on what changed in the parts.
+    fn after(&mut self) {
+        if self.moves {
+            return;
+        }
+        self.moves = true;
+        while let Some(m) = self.parts.next_move() {
+            let size = |k: u32| [Size::Byte, Size::Half, Size::Word][k.min(2) as usize];
+            let value = self.load(m.from, size(m.sizes.0));
+            self.store(m.to, size(m.sizes.1), value);
+        }
+        self.moves = false;
+        if self.parts.is_other_clock {
+            self.parts.is_other_clock = false;
+            let now = self.core.now;
+            self.begun = (now, self.moment(now));
+            self.hz = self.parts.hz;
+        }
+        self.waits = self.parts.waits();
+        self.core.event |= std::mem::take(&mut self.parts.event);
+        self.irq.hold(self.parts.lines());
+        self.parts.pass_on(self.core.now);
+        self.look_ahead();
+    }
+
+    /// What is written into the chip when it is made.
+    fn system(&self, at: u32) -> Option<u32> {
+        Some(match at {
+            0x1FFF_F7E0 => 0xFFFF_0000 | (self.chip.flash / 1024) as u32,
+            0x1FFF_F7E8 => 0x0667_FF48,
+            0x1FFF_F7EC => 0x5150_8649,
+            0x1FFF_F7F0 => 0x6723_1207,
+            0x1FFF_F000..=0x1FFF_F80F => !0,
+            _ => return None,
+        })
+    }
+
+    // Time.
+
+    fn moment(&self, cycle: u64) -> f64 {
+        self.begun.1 + (cycle - self.begun.0) as f64 / self.hz
+    }
+
+    fn cycle(&self, moment: f64) -> u64 {
+        self.begun.0 + ((moment - self.begun.1).max(0.0) * self.hz) as u64
+    }
+
+    /// Seconds since it was made.
+    pub fn now(&self) -> f64 {
+        self.moment(self.core.now)
+    }
+
+    /// The moment at which its pins changed last. An instruction may run a little past it.
+    pub fn changed(&self) -> f64 {
+        self.moment(self.parts.changed.max(self.begun.0))
+    }
+
+    pub fn hz(&self) -> f64 {
+        self.hz
+    }
+
+    // The world around it.
+
+    /// Pins that are joined to something, a bit for each. Others change without a stop.
+    pub fn watch(&mut self, pins: u128) {
+        self.parts.watch(pins, self.core.now);
+        self.after();
+    }
+
+    /// Pins are counted from `PA0`: port A has 0 to 15, port B 16 to 31, and so on.
+    pub fn pin(&self, pin: usize) -> Pin {
+        self.parts.pin(pin)
+    }
+
+    /// Others give a pin this level.
+    pub fn set_level(&mut self, pin: usize, level: bool) {
+        self.parts.set_level(pin, level, self.core.now);
+        self.after();
+    }
+
+    /// Answers [`Stop::Sample`]: the voltage as a part of the reference.
+    pub fn give(&mut self, part: f64) {
+        self.parts.give(part);
+        self.after();
+    }
+
+    /// Takes what it said over its serial ports.
+    pub fn said(&mut self) -> Vec<u8> {
+        self.parts.said()
+    }
+
+    /// Types something to its serial port.
+    pub fn hear(&mut self, bytes: &[u8]) {
+        self.parts.hear(bytes, self.core.now);
+        self.after();
+    }
+
+    /// Whether it does nothing until something wakes it.
+    pub fn sleeps(&self) -> bool {
+        self.core.sleeps
+    }
+
+    /// Where it is.
+    pub fn place(&self) -> u32 {
+        self.core.pc
+    }
+
+    pub fn register(&self, r: usize) -> u32 {
+        self.core.r[r]
     }
 }
