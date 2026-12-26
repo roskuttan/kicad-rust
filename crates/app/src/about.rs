@@ -2,8 +2,8 @@
 
 use crate::app::App;
 use crate::input::Key;
-use crate::theme;
-use crate::ui::{Area, Color, Side, id, text};
+use crate::theme::{self, Color};
+use crate::ui::{Area, Side, id, text};
 
 const SAYS: [(&str, &str); 3] = [
     ("", "From a schematic to a board that is ready for the factory."),
