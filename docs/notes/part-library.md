@@ -28,3 +28,12 @@
 - `ecad_parts::sheet`: the address (`page`: DuckDuckGo among PDFs, at the maker's site where the start of the number names only one maker), `is_order`, `downloads`, `Awaited` (gives a file once it has stopped growing). A sheet about something else is told and the wait goes on.
 - Tested with folders and a small PDF written in the test. Not tried with a real browser, nor on Windows or macOS.
 - `ecad_datasheet::make::ordered` takes the parts that the order number means: by the name, then by the package and number of pins in the row of the sheet where that number stands. Several come if the sheet doesn't tell them apart, and the person picks one. Example `orders` compares it with a maker's list.
+
+## Plan: a small program, parts on demand (26 Dec 2026)
+- Aim: the library may grow without end while the program stays small. Common parts are in the program, all others are in packs outside. The search shows both, and a part that one picks is fetched by itself, without a question or any setup.
+- Measured: symbols, footprints and 3D bodies in the program take 22 MB together (KiCad's parts 6.7, its 3D models 14.7, our 1,962 parts 0.5). Our parts need about 250 bytes each, of which 17 are for the search. So a million parts would be about 250 MB, and what the search needs of them 17 MB.
+- The form of `pack.rs` fits already: the index comes first, and each piece (about 80 KB) is compressed by itself. A program can ask a server for only the index, later for one piece.
+- Where: files of a GitHub release (at most 2 GiB each and 1,000 in a release, no limit for traffic by its documentation); one answered a request for a part of a file in 0.4 s. GitHub Pages is smaller: 1 GB, 100 GB a month.
+- Whole packs can be loaded for work without a network, and people can make packs of their own. Parts in use are kept with the project, so a board opens anywhere.
+- KiCad's parts stay in a pack of their own, with licence and credits in the same file (CC-BY-SA 4.0 with its exception): a collection handed on must keep both. Ours never go into the same pack.
+- A pack needs a check sum per piece, a version, and an address that can be changed. Nothing about the person or the project is sent, only which piece is wanted.
