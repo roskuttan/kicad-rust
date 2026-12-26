@@ -117,7 +117,7 @@ fn all_at_once_is_one_step() {
         + &track("B", [10.0, 5.0], [10.0, 3.0], 0.05, "");
     let mender = mender(&items);
     let old = mender.board().doc.write(Default::default());
-    let (after, done, _) = mender.mend_all(&Compute::new(Choice::default()), &Watch::default());
+    let (after, done, _) = mender.mend_all(true, &Compute::new(Choice::default()), &Watch::default());
     let mut board = after.board().clone();
     assert!(!done.is_empty() && is_good(&board), "{done:?}");
     assert_eq!(board.undo().as_deref(), Some("Repair"));

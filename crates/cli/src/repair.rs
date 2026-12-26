@@ -25,7 +25,7 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     let mender = Mender::new(board);
     let before = mender.findings().count();
     let compute = Compute::new(Choice::default());
-    let ((mender, done, left), is_stopped) = crate::route::follow(seconds, |watch| mender.mend_all(&compute, watch));
+    let ((mender, done, left), is_stopped) = crate::route::follow(seconds, |watch| mender.mend_all(true, &compute, watch));
     for d in &done {
         println!("{}: {}", d.finding.message, d.words);
     }

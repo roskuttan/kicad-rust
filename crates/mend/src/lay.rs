@@ -59,7 +59,7 @@ pub(crate) fn lay(
         z.fills.clear();
     }
     let route = |task: Task| {
-        let mut out = route_task(task, &slim, &rules, &watch.part(), false);
+        let mut out = route_task(task, &slim, &rules, &watch.quiet_part(), false);
         only(&mut out, nets);
         out
     };
@@ -80,7 +80,7 @@ pub(crate) fn lay_pair(settled: &Board, nets: [NetId; 2], watch: &Watch) -> Copp
     let places = Places::new(settled);
     let rules = Rules::load(settled, &places);
     let task = Task::new(settled, &rules, &places);
-    let mut out = route_task(task, settled, &rules, &watch.part(), false);
+    let mut out = route_task(task, settled, &rules, &watch.quiet_part(), false);
     only(&mut out, &BTreeSet::from(nets));
     out.copper
 }

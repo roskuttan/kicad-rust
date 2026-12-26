@@ -41,6 +41,7 @@ pub mod input;
 pub mod install;
 mod joins;
 mod keep;
+mod repair;
 pub mod kept;
 mod labels;
 mod lane;

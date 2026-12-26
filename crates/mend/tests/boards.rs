@@ -47,7 +47,7 @@ fn broken_boards_are_whole_again() {
         let start = Instant::now();
         let mender = Mender::new(board);
         let broken = mender.findings().count();
-        let (mender, done, left) = mender.mend_all(&compute, &Watch::default());
+        let (mender, done, left) = mender.mend_all(true, &compute, &Watch::default());
         let after = mender.findings().count();
         println!(
             "{}: {at_first} at first, {broken} broken, {after} after {} repairs, {:.1} s",

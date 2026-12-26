@@ -628,6 +628,7 @@ dependencies = [
  "ecad-helper",
  "ecad-intent",
  "ecad-library",
+ "ecad-mend",
  "ecad-migrate",
  "ecad-neat",
  "ecad-outline",

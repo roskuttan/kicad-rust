@@ -71,6 +71,35 @@ impl Refusal {
     }
 }
 
+/// Whether mistakes of a kind can be repaired at all, by other tracks and vias.
+pub fn can_help(kind: Kind) -> bool {
+    use Kind::*;
+    matches!(
+        kind,
+        UnconnectedItems
+            | ShortingItems
+            | ItemsNotAllowed
+            | Clearance
+            | TracksCrossing
+            | CopperEdgeClearance
+            | StarvedThermal
+            | ViaDangling
+            | TrackDangling
+            | HoleToHole
+            | HolesCoLocated
+            | HoleClearance
+            | TrackWidth
+            | TrackAngle
+            | TrackSegmentLength
+            | AnnularWidth
+            | ConnectionWidth
+            | DrillOutOfRange
+            | ViaDiameter
+            | SolderMaskBridge
+            | PthInsideCourtyard
+    )
+}
+
 /// One way to repair something, before anyone knows whether it works.
 #[derive(Clone, PartialEq, Debug)]
 enum Way {
@@ -136,19 +165,24 @@ impl Mender {
         Ok(self.told(change, after))
     }
 
-    /// Repairs one thing after the other, all in one step, and tells what stays and why.
+    /// Repairs one thing after the other, all in one step, and tells what stays and why. Missing
+    /// connections are only made if `with_open`, as there may be many while a board is in work.
     pub fn mend_all(
         mut self,
+        with_open: bool,
         compute: &Compute,
         watch: &Watch,
     ) -> (Mender, Vec<Done>, Vec<(Finding<Kind>, Refusal)>) {
         let (mut done, mut left) = (Vec::new(), Vec::new());
         let mut tried = HashSet::new();
-        let total = self.findings().count() as u32;
+        let is_wanted = |f: &&Finding<Kind>| with_open || f.kind != Kind::UnconnectedItems;
+        let count = |m: &Mender| m.findings().filter(is_wanted).count() as u32;
+        let total = count(&self);
         while !watch.is_stopped() {
-            let next = self.findings().find(|f| !tried.contains(&key(f))).cloned();
+            let is_next = |f: &&Finding<Kind>| is_wanted(f) && !tried.contains(&key(f));
+            let next = self.findings().find(is_next).cloned();
             let Some(f) = next else { break };
-            watch.set(total.saturating_sub(self.findings().count() as u32) + left.len() as u32, total);
+            watch.set(total.saturating_sub(count(&self)) + left.len() as u32, total);
             match self.after(&f, compute, watch, FOLLOWERS) {
                 Ok(after) => {
                     let change = Change::between(&self.settled, &after.settled);
@@ -217,31 +251,7 @@ impl Mender {
     /// What could be done, the smallest changes first. Of each group the best one is wanted.
     fn ways(&self, f: &Finding<Kind>) -> Result<Vec<Vec<Way>>, Refusal> {
         use Kind::*;
-        let is_about_copper = matches!(
-            f.kind,
-            UnconnectedItems
-                | ShortingItems
-                | ItemsNotAllowed
-                | Clearance
-                | TracksCrossing
-                | CopperEdgeClearance
-                | StarvedThermal
-                | ViaDangling
-                | TrackDangling
-                | HoleToHole
-                | HolesCoLocated
-                | HoleClearance
-                | TrackWidth
-                | TrackAngle
-                | TrackSegmentLength
-                | AnnularWidth
-                | ConnectionWidth
-                | DrillOutOfRange
-                | ViaDiameter
-                | SolderMaskBridge
-                | PthInsideCourtyard
-        );
-        if !is_about_copper {
+        if !can_help(f.kind) {
             return Err(Refusal::Kind);
         }
         if matches!(f.kind, UnconnectedItems | StarvedThermal) {
