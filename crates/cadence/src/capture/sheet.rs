@@ -608,7 +608,7 @@ fn date(seconds: u32) -> String {
     let mut day = seconds / 86_400;
     let name = DAYS[day as usize % 7];
     // Long enough for 32 bits, until 2106.
-    let is_leap = |year: u32| year % 4 == 0 && year != 2100;
+    let is_leap = |year: u32| year.is_multiple_of(4) && year != 2100;
     let mut year = 1970;
     while day >= 365 + u32::from(is_leap(year)) {
         day -= 365 + u32::from(is_leap(year));

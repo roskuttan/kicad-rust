@@ -86,7 +86,7 @@ pub fn import_pair(
 
 /// A design or library of Capture.
 fn open(data: &[u8]) -> Option<Design> {
-    let file = Compound::read(data).filter(|f| Design::is_one(f))?;
+    let file = Compound::read(data).filter(Design::is_one)?;
     Design::read(&file)
 }
 
