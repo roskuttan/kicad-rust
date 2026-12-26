@@ -114,9 +114,7 @@ fn code_of(product: &str, end: &str, row: &[&Word], there: &[String]) -> Option<
     if let Some((_, code)) = own.max_by_key(|o| o.0) {
         return Some(code);
     }
-    let by_code: Vec<Line> = all()
-        .filter(|l| l.stem() == end)
-        .collect();
+    let by_code: Vec<Line> = all().filter(|l| l.stem() == end).collect();
     let by_label = || all().filter(|l| l.is_named(&labels)).collect::<Vec<_>>();
     let fitting = if by_code.is_empty() { by_label() } else { by_code };
     // `ESOP8-F` stands above the drawing in some sheets.

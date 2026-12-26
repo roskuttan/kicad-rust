@@ -330,7 +330,9 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
         // The same part is often drawn again.
         let products = |p: &Part| crate::make::names_in(&p.title);
         let is_again = |p: &&mut Part| {
-            p.sides == part.sides && names_of(p) == names_of(&part) && products(p) == products(&part)
+            p.sides == part.sides
+                && names_of(p) == names_of(&part)
+                && products(p) == products(&part)
         };
         match out.iter_mut().find(is_again) {
             // For another package with the same pins.
@@ -521,9 +523,12 @@ fn kinds(part: &mut Part) {
             let is_input = ["EN", "FB", "VFB", "INP", "INN"].contains(&name.as_str());
             let right = if is_usual && !about.contains("output") {
                 Some(Kind::PowerIn)
-            } else if is_input && ["enable", "feedback", "input"].iter().any(|w| about.contains(w)) {
+            } else if is_input && ["enable", "feedback", "input"].iter().any(|w| about.contains(w))
+            {
                 Some(Kind::Input)
-            } else if ["SET", "CT", "GS", "SS", "NR"].contains(&name.as_str()) {
+            } else if ["SET", "CT", "SS", "NR", "CATHODE", "ANODE"].contains(&name.as_str())
+                || about.contains("must connect")
+            {
                 Some(Kind::Passive)
             } else {
                 None
@@ -542,7 +547,7 @@ fn kinds(part: &mut Part) {
         let is_coil = ["PHASE", "LX", "SW"].iter().any(|s| is_numbered(name, s))
             && matches!(pin.kind, Kind::Input | Kind::Output | Kind::PowerIn);
         // The capacitor above a coil is fed by the part itself.
-        let is_boot = ["BST", "BOOT", "CBOOT"].iter().any(|s| is_numbered(name, s));
+        let is_boot = ["BST", "VBST", "BOOT", "CBOOT"].iter().any(|s| is_numbered(name, s));
         // `800mV` is tied to ground or left open to choose a voltage.
         let is_step = name.strip_suffix('V').is_some_and(|n| {
             let n = n.strip_suffix(['m', 'M']).unwrap_or(n);

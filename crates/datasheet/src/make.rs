@@ -594,12 +594,14 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
                 .collect();
             let mut fitting = fitting.clone();
             // `ISL89163FR` is how the order numbers of one package begin, not a product.
-            let begins: Vec<&Sold> =
-                list.iter().filter(|s| !s.is_of(name) && s.order.starts_with(name.as_str())).collect();
+            let begins: Vec<&Sold> = list
+                .iter()
+                .filter(|s| !s.is_of(name) && s.order.starts_with(name.as_str()))
+                .collect();
             let is_mine = |o: &Outline| {
-                begins.iter().any(|s| {
-                    outline::family(&s.kind).is_some_and(|k| is_family(k.0, &o.family))
-                })
+                begins
+                    .iter()
+                    .any(|s| outline::family(&s.kind).is_some_and(|k| is_family(k.0, &o.family)))
             };
             if sold.is_empty() && fitting.iter().any(|o| is_mine(o)) {
                 fitting.retain(|o| is_mine(o));

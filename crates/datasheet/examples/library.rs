@@ -4,9 +4,9 @@
 //! The other parts are in `FOLDER/left-out.txt`, with the reasons.
 
 use ecad_datasheet::make::{Ready, parts_sold};
-use ecad_datasheet::{Page, Word};
 use ecad_datasheet::pinout::plain;
 use ecad_datasheet::sold::{self, Sold};
+use ecad_datasheet::{Page, Word};
 use ecad_library::pack::of_kicad;
 use ecad_package::{Density, Symbol};
 use std::collections::{BTreeMap, HashMap, HashSet};

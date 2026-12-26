@@ -508,7 +508,8 @@ fn read_small(page: &Page, count: usize) -> Vec<Pinout> {
             Some(w) => w.middle().x,
             None => {
                 // The name at the tab.
-                let tab = named.iter().filter(|p| is_beside(p) && plain(&p.text) == plain(&pins[1].1));
+                let tab =
+                    named.iter().filter(|p| is_beside(p) && plain(&p.text) == plain(&pins[1].1));
                 let Some(x) = tab.map(|p| p.from).min_by(f64::total_cmp) else { continue };
                 x
             }
@@ -517,7 +518,9 @@ fn read_small(page: &Page, count: usize) -> Vec<Pinout> {
         let is_left = |(n, name): (&(u32, &Word), &(String, String))| {
             let at = n.1.middle();
             named.iter().any(|p| {
-                p.text == name.1 && p.to < n.1.from && (p.middle().y - at.y).abs() < 0.5 * left.step()
+                p.text == name.1
+                    && p.to < n.1.from
+                    && (p.middle().y - at.y).abs() < 0.5 * left.step()
             })
         };
         let is_drawn = left.words.iter().zip(&pins).all(is_left);
