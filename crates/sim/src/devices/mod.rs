@@ -21,7 +21,7 @@ use crate::matrix::{Complex, Entries, Entry};
 use crate::state::{Options, Sim, SmallSignal, State};
 use ecad_spice::{Circuit, Element, Error, Kind, Settings};
 
-pub(crate) trait Device {
+pub(crate) trait Device: Send {
     /// Adds to the equations at the voltages of the last iteration.
     fn load(&mut self, sim: &mut Sim);
 
