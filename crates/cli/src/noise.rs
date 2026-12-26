@@ -7,10 +7,9 @@ use std::path::Path;
 use std::process::ExitCode;
 
 const ABOUT: &str = "\
-Where this comes from: the ground of the board with its cables is calculated as an antenna, and each fast signal
-drives it. How quick, how steep and how strong the signals are is mostly what is usual for such a line.
-Far off by 10 dB either way is normal, and on real boards nothing has checked it yet. It says where to look first.
-It is never a pass: only a test house can say that.";
+How sure this is: a board that a university measured came out up to 9 dB wrong. On yours the speed, the edges and the
+strength of most signals are only what is usual, so 10 dB either way is normal. It says where to look first. It is
+never a pass: only a test house can say that.";
 
 /// `ecad noise BOARD [NET=MHZ...] [--all]`
 pub fn run(path: &str, options: &[&str]) -> crate::Outcome {

@@ -131,6 +131,7 @@ ecad why X.kicad_pcb U1        # why a part, net or track is as it is
 `ecad repair X.kicad_pcb` mends what tracks and vias can mend. Connections still open: `route` again with
 more room (a larger `shape`, or more layers). Fast signals (USB, Ethernet, memory): `ecad signals X.kicad_pcb`
 and `ecad eye X.kicad_pcb`. Antennas: `ecad vna X.kicad_pcb`.
+Noise against FCC and CE limits: `ecad noise X.kicad_pcb` (an estimate; never call it a pass).
 
 If a KiCad is there, ask it too: `kicad-cli pcb drc --severity-error X.kicad_pcb`.
 
