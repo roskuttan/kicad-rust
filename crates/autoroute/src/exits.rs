@@ -47,6 +47,7 @@ fn along(pin: &Pin) -> Option<(Vec2, f64)> {
 }
 
 impl Task {
+    /// Finds the ways out of all pads that are so close to others, and what is kept free of them.
     pub(crate) fn find_exits(&mut self, board: &Board) {
         let step = self.grid_step();
         let boxes: Vec<Rect> = self.things.iter().map(|t| if t.is_copper { t.solid.bounds } else { Rect::EMPTY }).collect();

@@ -51,7 +51,7 @@ How it is measured, and the numbers: `autorouter-tests.md`.
 - Known gaps: a pin in front of the pads that both lines have to go around on different sides (issue6039); three stations where one has room for one link only (issue14559: the short rest runs apart, 9 mm difference); vias at tight gates (issue11814).
 
 ## State and next steps (2026-12-26)
-Merged: pull requests 114 and 141, wide supplies and pairs, then planes free of tracks and the faster search. Next, in this order:
+Merged: pull requests 114 and 141, wide supplies and pairs, then planes free of tracks and the faster search, then every connection. Next, in this order, after a width for each layer, wishes of the person (layers, order, only some nets) and the known gaps of pairs:
 1. The fast tracks that still cross gaps (numbers in `autorouter-tests.md`; `TELL=plane-gap` of `quality` shows them). Fewer rounds on full boards. Ground vias at layer changes, widths for the wanted impedance; pairs no wider than the rules of each layer allow (vme-wren `zdiff_100R_inner`: 0.1 mm).
 2. vme-wren (12 layers, 1036 nets), before the faster search: first plan complete after 98 s, then 130 to 270 s per round, 10 GB of memory, 42 s to set up. After that thor, VCU118, issue25955, issue23053. Weigh it together with the GPU.
 3. GPU on wgpu, choice of devices. 4. Blind vias. 5. Lengths of groups: run `ecad-tune` after routing, before pouring. 6. Numbers on all boards, also against Freerouting.
