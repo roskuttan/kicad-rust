@@ -45,6 +45,9 @@ pub(super) fn film(does: Does) -> Option<(f32, &'static str, Draw)> {
             "Clocks that ring, the resistor that calms them, and what is too loud for a radio.",
             signals,
         ),
+        Command::Returns => {
+            (4.8, "It comes back below the track, or goes around a gap there.", returns)
+        }
         Command::What => (3.4, "Point at something and ask why it is like that.", what),
         Command::Space => (4.0, "Turn it with the mouse.", space),
         Command::Live => (4.6, "Press its buttons and see what happens.", live),
@@ -496,6 +499,46 @@ fn signals(s: &mut Stage) {
         let x = 20.0 + 14.0 * i as f32;
         let color = if i == 1 && s.t > 3.3 { theme::ERROR } else { theme::TEXT };
         s.line(&[[x, 88.0], [x, 88.0 - h * grown]], 1.8, color);
+    }
+}
+
+/// The place that a part of a way is behind of.
+fn along(way: &[At], part: f32) -> At {
+    let far = |w: &[At]| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+    let mut left = part * way.windows(2).map(far).sum::<f32>();
+    for w in way.windows(2) {
+        let l = far(w);
+        if left <= l {
+            return mix(w[0], w[1], left / l.max(1e-6));
+        }
+        left -= l;
+    }
+    way[way.len() - 1]
+}
+
+/// A current and its way back, first around a gap in the ground, then without one.
+fn returns(s: &mut Stage) {
+    let is_whole = s.t > 2.6;
+    let ground = layer(Layer::B_CU);
+    s.field([10.0, 10.0], [130.0, 92.0], 3.0, ground.fade(0.28));
+    if !is_whole {
+        s.field([66.0, 10.0], [74.0, 70.0], 0.0, theme::GROUND);
+    }
+    let (a, b) = ([22.0, 30.0], [118.0, 30.0]);
+    let around = [b, [82.0, 34.0], [78.0, 72.0], [70.0, 79.0], [62.0, 72.0], [58.0, 34.0], a];
+    let back: &[At] = if is_whole { &[b, a] } else { &around };
+    s.line(back, 9.0, ground.fade(0.45));
+    s.line(&[a, b], 3.0, front());
+    s.pad(a, front());
+    s.pad(b, front());
+    for i in 0..9 {
+        let part = (s.t / 2.4 + i as f32 / 9.0).fract();
+        if i % 2 == 0 {
+            s.dot(along(&[a, b], part), 1.9, theme::TEXT);
+        }
+        let mut p = along(back, part);
+        p[1] += if is_whole { 7.0 } else { 0.0 };
+        s.dot(p, 1.7, ground.mix(theme::TEXT, 0.45));
     }
 }
 

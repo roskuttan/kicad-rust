@@ -473,7 +473,7 @@ impl App {
 }
 
 /// A name as people say it.
-fn short(net: &str) -> &str {
+pub(crate) fn short(net: &str) -> &str {
     net.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or(net)
 }
 
@@ -482,7 +482,7 @@ fn better() -> Color {
     theme::surface(Surface::Ink(Ink::Wire, None)).on_panel()
 }
 
-fn head(ui: &mut Ui, at: Area, y: &mut f32, words: &str, count: &str) {
+pub(crate) fn head(ui: &mut Ui, at: Area, y: &mut f32, words: &str, count: &str) {
     *y += GAP;
     let row = Area::new(at.x, *y, at.w, theme::ROW).inset(14.0, 0.0);
     *y += theme::ROW;
@@ -490,7 +490,7 @@ fn head(ui: &mut Ui, at: Area, y: &mut f32, words: &str, count: &str) {
     ui.text(row, Side::Right, count, text(theme::SMALL, theme::QUIET));
 }
 
-fn says(ui: &mut Ui, at: Area, y: &mut f32, words: &str, color: Color) {
+pub(crate) fn says(ui: &mut Ui, at: Area, y: &mut f32, words: &str, color: Color) {
     let place = Area::new(at.x + 14.0, *y, at.w - 28.0, 1e4);
     *y += ui.paragraph(place, words, STEP, text(theme::SMALL, color)) + GAP;
 }

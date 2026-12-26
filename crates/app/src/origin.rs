@@ -291,6 +291,12 @@ const WORDS: &[(Command, &[Origin], &[&str])] = &[
     ),
     (Command::Signals, &[Altium], &["Signal Integrity"]),
     (
+        Command::Returns,
+        &[],
+        &["Return path", "Return current", "Ground loop", "Loop area", "Current", "Way back"],
+    ),
+    (Command::Returns, &[Altium], &["Return Path"]),
+    (
         Command::Analyzer,
         &[],
         &[

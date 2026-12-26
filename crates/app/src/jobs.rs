@@ -149,6 +149,11 @@ const CHECK: &[Entry] = &[
         "Signals and radio noise",
         "Do clocks ring, does fast data arrive, and how loud is it for FCC and CE",
     ),
+    run(
+        Command::Returns,
+        "Where the current flows",
+        "Every signal sends a current back. See its way, and whether a gap is in it",
+    ),
     run(Command::What, "What is this, and why?", "For the part, track or place under the pointer"),
     run(Command::Space, "See the board in 3D", "As it will look when it is made"),
 ];

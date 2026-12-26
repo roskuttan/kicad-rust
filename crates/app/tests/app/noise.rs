@@ -114,8 +114,8 @@ fn a_changed_board_is_said_to_be_old() {
 #[test]
 fn only_one_panel_is_open_at_a_time() {
     let mut p = clock();
-    use Command::{Analyzer, Check, Live, Signals, Simulate, Wanted};
-    let all = [Signals, Check, Wanted, Simulate, Live, Analyzer];
+    use Command::{Analyzer, Check, Live, Returns, Signals, Simulate, Wanted};
+    let all = [Signals, Returns, Check, Wanted, Simulate, Live, Analyzer];
     for before in all {
         for next in all.into_iter().filter(|&c| c != before) {
             p.app.run(before);

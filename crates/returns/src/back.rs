@@ -417,9 +417,7 @@ impl View<'_> {
         };
         let jumps = copper.joints.iter().zip(&amps.joints).zip(self.parts).map(jump).collect();
         let paths = self.ends.map_or(Vec::new(), |[start, end]| paths(copper, amps, end, start));
-        let mut far: Vec<(f64, Pt)> = paths.iter().filter_map(|p| self.farthest(p)).collect();
-        far.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let half = far.get(far.len() / 2).copied();
+        let half = self.half(&paths);
         Spread {
             near: if self.ends.is_some() { self.near(&flats) } else { self.on_the_other(&flats) },
             aside: half.map_or(0.0, |h| h.0),
@@ -433,21 +431,56 @@ impl View<'_> {
 
     /// How far a place is from the signal in millimetres, and which way that goes there.
     fn from_signal(&self, p: [f64; 2]) -> (f64, [f64; 2]) {
+        let (far, along, _) = self.beside(p);
+        (far, along)
+    }
+
+    /// The same, and how far one has come on the signal there.
+    fn beside(&self, p: [f64; 2]) -> (f64, [f64; 2], f64) {
+        let mut before = 0.0;
         let one = |w: &Wire| {
             let along = [w.b[0] - w.a[0], w.b[1] - w.a[1]];
             let length = along[0].hypot(along[1]).max(1e-9);
             let from = [p[0] - w.a[0], p[1] - w.a[1]];
             let t = ((from[0] * along[0] + from[1] * along[1]) / (length * length)).clamp(0.0, 1.0);
             let far = (from[0] - t * along[0]).hypot(from[1] - t * along[1]);
-            (far, along.map(|v| v / length * w.amps))
+            before += length;
+            (far, along.map(|v| v / length * w.amps), before - length + t * length)
         };
         let all = self.wires.iter().map(one);
-        all.min_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((f64::INFINITY, [0.0; 2]))
+        all.min_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((f64::INFINITY, [0.0; 2], 0.0))
     }
 
-    fn farthest(&self, path: &[Dot]) -> Option<(f64, Pt)> {
-        let each = path.iter().map(|d| (self.from_signal(mm(d.at)).0, d.at));
-        each.max_by(|a, b| a.0.total_cmp(&b.0))
+    /// How far half of the current is away from the signal, where that is most. Each place along the
+    /// signal is looked at by itself: on a long way every bit of the current strays somewhere, but
+    /// that is no detour as long as the others are near there.
+    fn half(&self, paths: &[Vec<Dot>]) -> Option<(f64, Pt)> {
+        let length: f64 = self.wires.iter().map(|w| (w.b[0] - w.a[0]).hypot(w.b[1] - w.a[1])).sum();
+        let count = ((length / (2.0 * self.copper.step())) as usize).clamp(1, 200);
+        let mut places: Vec<Vec<(f64, Pt)>> = vec![Vec::new(); count];
+        for path in paths {
+            let mut nearest: Vec<Option<(f64, Pt)>> = vec![None; count];
+            let mut last: Option<(usize, f64)> = None;
+            for d in path {
+                let (far, _, along) = self.beside(mm(d.at));
+                let n = ((along / length.max(1e-9) * count as f64) as usize).min(count - 1);
+                // Inside of a corner it goes past some places at once.
+                let (from, far_before) = last.unwrap_or((n, far));
+                for slot in &mut nearest[from.min(n)..=from.max(n)] {
+                    let far = far.min(far_before);
+                    if slot.is_none_or(|s| s.0 > far) {
+                        *slot = Some((far, d.at));
+                    }
+                }
+                last = Some((n, far));
+            }
+            places.iter_mut().zip(nearest).for_each(|(p, n)| p.extend(n));
+        }
+        let middle = |mut all: Vec<(f64, Pt)>| {
+            all.sort_by(|a, b| a.0.total_cmp(&b.0));
+            all.get(all.len() / 2).copied()
+        };
+        places.into_iter().filter_map(middle).max_by(|a, b| a.0.total_cmp(&b.0))
     }
 
     /// The part of the current that comes back near the track, as a mean over its length.
