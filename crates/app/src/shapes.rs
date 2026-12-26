@@ -452,6 +452,14 @@ impl App {
                 }
             }
             ui.text(row, Side::Left, label, QUIET);
+            if let ("Cut out", Some(Form::Ell { corner, .. })) = (*label, s.form) {
+                let mut row = rest.cut_top(theme::BUTTON + 2.0).inset(theme::PADDING, 1.0);
+                let place = row.cut_right(2.0 * FIELD + 18.0);
+                ui.text(row, Side::Left, "At the", QUIET);
+                if ui.side_button("corner", place, corner.name()) {
+                    pressed = Some(Pressed::Corner);
+                }
+            }
         }
         for (i, field) in fields {
             let size = sizes[i].1;
@@ -468,14 +476,6 @@ impl App {
                 if r.clicked {
                     pressed = Some(Pressed::Type(i));
                 }
-            }
-        }
-        if let Some(Form::Ell { corner, .. }) = s.form {
-            let mut row = rest.cut_top(theme::BUTTON + 2.0).inset(theme::PADDING, 1.0);
-            let place = row.cut_right(2.0 * FIELD + 18.0);
-            ui.text(row, Side::Left, "At the", QUIET);
-            if ui.side_button("corner", place, corner.name()) {
-                pressed = Some(Pressed::Corner);
             }
         }
         rest.cut_top(6.0);
