@@ -97,6 +97,25 @@ fn area_of(mm2: f64, unit: Unit) -> String {
     if v < 10.0 { format!("{v:.1} {name}") } else { format!("{v:.0} {name}") }
 }
 
+impl App {
+    /// How large the board is, and how much of that its parts need.
+    pub(crate) fn why_so_large(&self, board: &Board) -> String {
+        let area = board_area(board, CURVES).area;
+        let (w, h) = area.bounds().size();
+        let tidy = |nm: i64| ((nm + 5_000) / 10_000 * 10_000) as Nm;
+        let size = self.unit.size_of(tidy(w), tidy(h));
+        let (has, needs) = (mm2(area.area().abs()), room(board));
+        let has = area_of(has, self.unit);
+        match needs > 0.0 {
+            true => {
+                let needs = area_of(needs, self.unit);
+                format!("It is {size}, {has} in all. The parts need about {needs} of that.")
+            }
+            false => format!("It is {size}, {has} in all."),
+        }
+    }
+}
+
 impl Shaping {
     pub fn of(doc: &Document) -> Shaping {
         let board = &doc.board;

@@ -398,6 +398,15 @@ fn a_smaller_board_takes_its_rules_and_packages_along() {
         let all = pages.design.components(&pages.nets, ecad_schematic::Audience::Board);
         all.iter().filter(|c| c.footprint.contains("0402")).count()
     };
+    // The edge says how large the board is, and where the smaller ones are.
+    let edge = find(&p.doc().board).unwrap().bounds;
+    let at = |v: i32| f64::from(v) / 1e6;
+    p.wait(1.0);
+    p.points(at(edge.min.x), at(edge.min.y) + 3.0);
+    p.presses(Key::Letter('?'));
+    let says = p.app.asked().unwrap().says.join(" ");
+    assert!(says.contains("28 × 20 mm, 5.6 cm² in all"), "{says}");
+    p.presses(Key::Escape);
     let first = size(&p);
     p.does(Event::Mods(Mods { alt: true, ..Mods::default() }));
     p.presses(Key::F8);
