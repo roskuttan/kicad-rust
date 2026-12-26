@@ -4,6 +4,7 @@
 use crate::cuts::{self, Around, Cuts};
 use crate::exits::Exit;
 use crate::pairs::{self, Gate, Pair};
+use crate::quiet::Quiet;
 use crate::solid::{Outline, Part, Solid};
 use crate::wishes::Plan;
 use ecad_board::{Board, Islands, Layer, LayerSet, NetId, Footprint, Pad, PadCopper, PadKind, PadShape, Track, Via, Zone};
@@ -85,6 +86,21 @@ pub struct Net {
     pub no_vias: bool,
     /// How much worse each layer is for it than for others. Empty if it is the same.
     pub dear: Vec<f32>,
+    /// The width that a person wants or had, on all layers.
+    pub wished: Option<Wide>,
+    pub is_ground: bool,
+    /// How long its edges take in picoseconds, if they are so fast that its current needs a way back
+    /// right next to it.
+    pub edge: Option<f64>,
+}
+
+/// A width of tracks that a person wants.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Wide {
+    /// They asked for it.
+    Asked(f64),
+    /// The tracks had it before.
+    Before(f64),
 }
 
 impl Net {
@@ -159,6 +175,9 @@ impl Pin {
     }
 }
 
+/// Tracks need not go further into large pads.
+const DEEP: f64 = 750_000.0;
+
 /// Pads that are narrower than this many vias are small.
 const SMALL_PAD: f64 = 2.5;
 
@@ -166,6 +185,11 @@ impl Middle {
     fn line(a: Vec2, b: Vec2) -> Middle {
         let d = b - a;
         Middle { center: (a + b).scaled(0.5), half: Vec2::new(d.length() / 2.0, 0.0), turn: Angle(-d.y.atan2(d.x).to_degrees()) }
+    }
+
+    /// The width and height of the pad around it, if it is a large one.
+    pub fn size(&self) -> (f64, f64) {
+        (2.0 * (self.half.x + DEEP), 2.0 * (self.half.y + DEEP))
     }
 
     /// The closest point in it.
@@ -201,7 +225,9 @@ impl Pin {
 }
 
 /// The widest that supplies are planned.
-const MOST_WIDTH: f64 = 1.5e6;
+const MOST_WIDTH: f64 = 3e6;
+/// The same if a person asks for it. Zones are the better way for more.
+pub(crate) const MOST_WISHED: f64 = 5e6;
 
 /// How far the copper of tracks and vias of a class has to stay away.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -254,9 +280,15 @@ pub struct Thing {
     pub is_area: bool,
     /// The slots near it, if some class may use them.
     pub around: Option<Arc<Around>>,
+    /// It is only in the way of tracks whose half width is more than this.
+    pub spares: f64,
 }
 
 impl Thing {
+    pub fn stops(&self, half: f64) -> bool {
+        self.stops_tracks && (self.spares == 0.0 || half > self.spares)
+    }
+
     /// Whether a line that is `far` away is so near only because a slot is between them. It has to be
     /// `need` away along the surface and `air` straight.
     pub fn is_behind_slot(&self, a: Vec2, b: Vec2, far: f64, need: f64, air: f64) -> bool {
@@ -327,6 +359,8 @@ pub struct Task {
     pub plan: Arc<Plan>,
     /// The slots, if rules ask for more along the surface than straight.
     pub cuts: Option<Arc<Cuts>>,
+    /// Places that others stay out of if they can.
+    pub quiet: Vec<Quiet>,
 }
 
 struct Reader<'a> {
@@ -404,12 +438,12 @@ impl<'a> Reader<'a> {
     }
 
     /// The slots in the board, if some gap is less wide through the air.
-    fn cuts(&mut self, between: &[Vec<Gap>]) -> Option<Arc<Cuts>> {
+    fn cuts(&mut self, between: &[Vec<Gap>], widest: f64) -> Option<Arc<Cuts>> {
         let surface = self.surface.take()?;
         let with_air = self.gaps.iter().chain(between).flatten().filter(|g| g.air < f64::INFINITY);
-        let widest = with_air.map(|g| g.track.max(g.via)).fold(0.0, f64::max);
-        let half = self.classes.iter().flat_map(|c| c.width.iter().copied().chain([c.via.width])).fold(MOST_WIDTH, f64::max) / 2.0;
-        Cuts::new(surface, if widest > 0.0 { widest + half + 2_000_000.0 } else { 0.0 }).map(Arc::new)
+        let farthest = with_air.map(|g| g.track.max(g.via)).fold(0.0, f64::max);
+        let half = self.classes.iter().flat_map(|c| c.width.iter().copied().chain([c.via.width])).fold(MOST_WIDTH.max(widest), f64::max) / 2.0;
+        Cuts::new(surface, if farthest > 0.0 { farthest + half + 2_000_000.0 } else { 0.0 }).map(Arc::new)
     }
 
     fn class_of(&self, net: NetId) -> Class {
@@ -592,8 +626,6 @@ impl<'a> Reader<'a> {
 }
 
 fn pad_middle(p: &Pad, copper: &PadCopper) -> Middle {
-    /// Tracks need not go further into large pads.
-    const DEEP: f64 = 750_000.0;
     let half = Vec2::new(copper.size.x as f64 / 2.0, copper.size.y as f64 / 2.0);
     let deep = half.x.min(half.y).min(DEEP);
     Middle { center: pad_center(p, copper).vec(), half: Vec2::new(half.x - deep, half.y - deep), turn: p.angle }
@@ -696,7 +728,7 @@ impl Task {
         }
 
         let (mut things, holes) = obstacles(&mut r, every, &nets, plan.through());
-        let cuts = r.cuts(&between);
+        let cuts = r.cuts(&between, plan.widest());
         if let Some(cuts) = &cuts {
             let has_air = |t: &Thing| r.gaps[t.gaps as usize].iter().any(|g| g.air < f64::INFINITY);
             let around = |t: &mut Thing| t.around = Some(Arc::new(Around { corners: cuts.around(&t.solid), cuts: cuts.clone() }));
@@ -751,6 +783,7 @@ impl Task {
             pairs: Vec::new(),
             plan,
             cuts,
+            quiet: Vec::new(),
         };
         let roles = Roles::of(board);
         let intent = Intent::of(board, &roles, rules);
@@ -766,6 +799,7 @@ impl Task {
         plan.apply(&mut task);
         task.find_necks();
         task.find_power(board, &roles, &intent);
+        task.quiet = Quiet::find(board, &task, &roles, &intent);
         task.find_widths();
         task.find_exits(board);
         task
@@ -781,6 +815,7 @@ impl Task {
         let idle: HashSet<NodeId> = idle.flat_map(|p| p.1.pads.iter().map(|d| d.node)).collect();
         let node = |r: &ecad_roles::PadRef| board.footprints[r.part as usize].pads[r.pad as usize].node;
         for (net, it) in self.nets.iter_mut().zip(&intent.nets) {
+            (net.is_ground, net.edge) = (it.kind == NetKind::Ground, it.bus.is_fast().then(|| it.bus.needs().edge));
             if it.amps.is_none() && !matches!(it.kind, NetKind::Supply | NetKind::Ground) {
                 continue;
             }
@@ -795,9 +830,9 @@ impl Task {
 
     /// Plans supplies that carry much wider than the rest.
     fn find_widths(&mut self) {
-        const WIDTHS: [f64; 8] = [0.3e6, 0.4e6, 0.5e6, 0.6e6, 0.8e6, 1.0e6, 1.2e6, MOST_WIDTH];
+        const WIDTHS: [f64; 11] = [0.3e6, 0.4e6, 0.5e6, 0.6e6, 0.8e6, 1.0e6, 1.2e6, 1.5e6, 2e6, 2.5e6, MOST_WIDTH];
         /// At most so many times the usual width.
-        const MOST: f64 = 8.0;
+        const MOST: f64 = 15.0;
         /// How much worse a thin track is for them.
         const TOO_THIN: f32 = 3.0;
         // Each width needs more memory and time, which large boards do not have.
@@ -808,16 +843,23 @@ impl Task {
             let Some(class) = self.classes.get(self.nets[n].class) else { continue };
             let net = &self.nets[n];
             let amps = net.power.as_ref().and_then(|p| p.amps).unwrap_or(0.0);
-            let wide = |l: usize| {
+            let widest = |l: usize| class.widest[l].min(MOST_WISHED);
+            let width = |l: usize| {
                 let usual = class.width[l];
-                let needed = self.width_for(amps, 0).min(class.widest[l]).min(MOST * usual);
-                WIDTHS.into_iter().rfind(|w| *w <= needed).filter(|w| *w > 1.3 * usual && points < LARGE)
+                let before = match net.wished {
+                    Some(Wide::Asked(w)) => return w.max(class.thinnest[l]).min(widest(l)),
+                    Some(Wide::Before(w)) => w,
+                    None => 0.0,
+                };
+                let needed = self.width_for(amps, 0).min(MOST * usual).min(MOST_WIDTH).max(before).min(widest(l));
+                WIDTHS.into_iter().rfind(|w| *w <= needed).filter(|w| *w > 1.3 * usual && points < LARGE).unwrap_or(usual)
             };
-            let wide: Vec<Option<f64>> = (0..self.layers.len()).map(wide).collect();
-            let width = wide.iter().zip(&class.width).map(|(w, &usual)| w.unwrap_or(usual)).collect();
+            let width: Vec<f64> = (0..self.layers.len()).map(width).collect();
+            let is_own = width != class.width;
             let net = &mut self.nets[n];
+            net.neck.iter_mut().zip(&width).for_each(|(neck, w)| *neck = neck.min(*w));
             net.width = width;
-            net.narrow = if wide.iter().any(|w| w.is_some()) { TOO_THIN } else { NARROW };
+            net.narrow = if is_own { TOO_THIN } else { NARROW };
         }
     }
 
@@ -928,7 +970,7 @@ impl Task {
                 let mut room = f64::INFINITY;
                 tree.visit(&Rect::of([pin.center.round()]).grown(reach as Nm), |i| {
                     let t = &self.things[i];
-                    if t.stops_tracks && t.net != n as u32 && t.layers & layers != 0 {
+                    if t.stops(widest / 2.0) && t.net != n as u32 && t.layers & layers != 0 {
                         let (gap, far) = (self.gap(t, net.class), t.solid.distance(pin.center, reach));
                         let need = gap.track + widest / 2.0;
                         if far >= need || !t.is_behind_slot(pin.center, pin.center, far, need, gap.air + widest / 2.0) {
@@ -1011,7 +1053,7 @@ fn obstacles(r: &mut Reader<'_>, every: u32, nets: &[Net], through: f64) -> (Vec
                 let solid = Arc::new(Solid::of(&r.outlines.shape(item, front)));
                 let gaps = r.known_gaps(vec![Gap::of(LEAST_GAP, LEAST_GAP); r.classes.len()]);
                 let layers = r.mask(z.layers);
-                things.push(Thing { solid, layers, net: 0, gaps, stops_tracks: k.tracks, stops_vias: k.vias, is_copper: false, is_area: true, around: None });
+                things.push(Thing { solid, layers, net: 0, gaps, stops_tracks: k.tracks, stops_vias: k.vias, is_copper: false, is_area: true, around: None, spares: 0.0 });
             }
             continue;
         }
@@ -1036,23 +1078,28 @@ fn obstacles(r: &mut Reader<'_>, every: u32, nets: &[Net], through: f64) -> (Vec
             }
             for &(gaps, layers) in &by_gaps {
                 if let Some(parts) = tie_parts(r, item, layers, gaps, nets) {
+                    let parts_of: Vec<u32> = parts.iter().map(|p| p.0).filter(|n| *n != 0).collect();
                     things.extend(parts.into_iter().map(|(net, solid)| {
                         let solid = Arc::new(solid);
-                        Thing { solid, layers, net, gaps, stops_tracks: true, stops_vias: true, is_copper: true, is_area: false, around: None }
+                        Thing { solid, layers, net, gaps, stops_tracks: true, stops_vias: true, is_copper: true, is_area: false, around: None, spares: 0.0 }
                     }));
+                    // Usual tracks have to get to the pads that it lies on, wide ones do not.
+                    let nets = nets.iter().enumerate().filter(|(n, _)| parts_of.contains(&(*n as u32)));
+                    let spares = nets.map(|(_, n)| r.classes[n.class].width[layers.trailing_zeros() as usize] / 2.0).fold(0.0, f64::max);
+                    things.push(Thing { solid: solid.clone(), layers, net: 0, gaps, stops_tracks: true, stops_vias: false, is_copper: true, is_area: false, around: None, spares });
                     // Holes have to stay away from it whatever net they are on.
                     let gaps = r.known_gaps(vec![Gap::of(LEAST_GAP, LEAST_GAP); r.classes.len()]);
-                    things.push(Thing { solid: solid.clone(), layers, net: 0, gaps, stops_tracks: false, stops_vias: true, is_copper: true, is_area: false, around: None });
+                    things.push(Thing { solid: solid.clone(), layers, net: 0, gaps, stops_tracks: false, stops_vias: true, is_copper: true, is_area: false, around: None, spares: 0.0 });
                     continue;
                 }
-                things.push(Thing { solid: solid.clone(), layers, net, gaps, stops_tracks: true, stops_vias: true, is_copper: !is_bare, is_area: false, around: None });
+                things.push(Thing { solid: solid.clone(), layers, net, gaps, stops_tracks: true, stops_vias: true, is_copper: !is_bare, is_area: false, around: None, spares: 0.0 });
             }
             // Wide gaps hold on the other layers, too.
             for &(gaps, _) in by_gaps.iter().filter(|_| net != 0) {
                 let wide = r.gaps[gaps as usize].iter().map(|g| if g.track >= through { *g } else { Gap::NONE }).collect::<Vec<_>>();
                 if wide.iter().any(|g| *g != Gap::NONE) && layers != every {
                     let gaps = r.known_gaps(wide);
-                    things.push(Thing { solid: solid.clone(), layers: every & !layers, net, gaps, stops_tracks: true, stops_vias: false, is_copper: false, is_area: true, around: None });
+                    things.push(Thing { solid: solid.clone(), layers: every & !layers, net, gaps, stops_tracks: true, stops_vias: false, is_copper: false, is_area: true, around: None, spares: 0.0 });
                 }
             }
         }
@@ -1061,7 +1108,7 @@ fn obstacles(r: &mut Reader<'_>, every: u32, nets: &[Net], through: f64) -> (Vec
             let gaps = r.gaps_to(Kind::HoleClearance, Some(item), line.a, front);
             let solid = Arc::new(Solid::new(vec![Part::Bar { a, b, radius }]));
             let net = if is_bare { 0 } else { net };
-            things.push(Thing { solid, layers: every, net, gaps, stops_tracks: true, stops_vias: true, is_copper: false, is_area: false, around: None });
+            things.push(Thing { solid, layers: every, net, gaps, stops_tracks: true, stops_vias: true, is_copper: false, is_area: false, around: None, spares: 0.0 });
             let gap = r.min(Kind::HoleToHole, item, Some(item), None);
             holes.push(Hole { a, b, radius, gap: gap.max(r.checker.rules.settings.setup.hole_to_hole as f64).max(LEAST_GAP) });
         }
@@ -1078,7 +1125,7 @@ fn obstacles(r: &mut Reader<'_>, every: u32, nets: &[Net], through: f64) -> (Vec
             let least = if r.checker.rules.settings.setup.edge_clearance < 0 { s.width as f64 / 2.0 } else { 0.0 };
             let gaps = r.gaps[gaps as usize].iter().map(|g| Gap::of(g.track.max(least), g.via.max(least)));
             let gaps = r.known_gaps(gaps.collect());
-            things.push(Thing { solid, layers: every, net: 0, gaps, stops_tracks: true, stops_vias: true, is_copper: false, is_area: false, around: None });
+            things.push(Thing { solid, layers: every, net: 0, gaps, stops_tracks: true, stops_vias: true, is_copper: false, is_area: false, around: None, spares: 0.0 });
         }
     }
     ruled_out(r, every, &mut things);
@@ -1097,7 +1144,7 @@ fn ruled_out(r: &mut Reader<'_>, every: u32, things: &mut Vec<Thing>) {
         let mut add = |set: &PolySet, gaps: Vec<Gap>| {
             let solid = Arc::new(Solid::new(vec![Part::Filled(Outline::new(set))]));
             let (layers, gaps) = (layer.map_or(every, |l| 1 << l), r.known_gaps(gaps));
-            things.push(Thing { solid, layers, net: 0, gaps, stops_tracks: layer.is_some(), stops_vias: layer.is_none(), is_copper: false, is_area: true, around: None });
+            things.push(Thing { solid, layers, net: 0, gaps, stops_tracks: layer.is_some(), stops_vias: layer.is_none(), is_copper: false, is_area: true, around: None, spares: 0.0 });
         };
         let of = |is_barred: &dyn Fn(&Class) -> bool| -> Option<Vec<Gap>> {
             let gap = |c: &Class| if is_barred(c) { Gap::of(LEAST_GAP, LEAST_GAP) } else { Gap::NONE };
@@ -1176,7 +1223,7 @@ fn mask_openings(r: &mut Reader<'_>) -> Vec<Thing> {
             }
             let solid = Arc::new(Solid::new(vec![Part::Filled(Outline::new(&area))]));
             let net = nets.first().map_or(0, |n| n.0);
-            out.push(Thing { solid, layers: 1 << layer, net, gaps, stops_tracks: true, stops_vias: true, is_copper: false, is_area: true, around: None });
+            out.push(Thing { solid, layers: 1 << layer, net, gaps, stops_tracks: true, stops_vias: true, is_copper: false, is_area: true, around: None, spares: 0.0 });
         }
     }
     out

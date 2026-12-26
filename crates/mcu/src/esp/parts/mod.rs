@@ -1,6 +1,7 @@
 //! What is around the processor in an ESP32-C6. Registers that nothing special happens at only keep what
 //! is written, from the values on that they have after a reset.
 
+pub mod air;
 mod bridge;
 mod bus;
 mod carrier;
@@ -95,6 +96,7 @@ mod base {
 
 /// The numbers of the sources of interrupts.
 mod source {
+    pub const AIR: u8 = 0;
     pub const LOW_TIMER: u8 = 15;
     pub const LOW_GUARD: u8 = 18;
     pub const PROCESSOR: u8 = 22;
@@ -134,7 +136,8 @@ mod due {
     pub const BUS: usize = 15;
     pub const VOLTS: usize = 16;
     pub const BRIDGE: usize = 17;
-    pub const COUNT: usize = 18;
+    pub const AIR: usize = 18;
+    pub const COUNT: usize = 19;
 }
 
 /// Why it begins again, as the program can read it.
@@ -177,6 +180,7 @@ pub struct Parts {
     volts: Volts,
     counts: Counts,
     bridge: Bridge,
+    air: air::Air,
     /// Degrees of the chip.
     pub warmth: f64,
     /// Registers of the parts that aren't digital, by block and number.
@@ -237,6 +241,7 @@ impl Parts {
             volts: Volts::default(),
             counts: Counts::default(),
             bridge: Bridge::default(),
+            air: Default::default(),
             warmth: 25.0,
             analog: Vec::new(),
             step: QUARTZ as u32,
@@ -328,6 +333,7 @@ impl Parts {
                 due::WIRES => self.wires_move(now),
                 due::BUS => self.bus_moves(now, space),
                 due::VOLTS => self.volts_move(now),
+                due::AIR => self.air_moves(now, space),
                 _ => self.bridge_moves(now),
             }
         }
@@ -466,6 +472,7 @@ impl Parts {
                 }
                 self.is_urgent = true;
             }
+            0x600A_4000..=0x600A_5000 => self.write_air(at, value, now, space),
             0x600A_0000..=0x600A_E000 => self.write_radio(at, value),
             _ => self.set(at, value),
         }
@@ -579,6 +586,7 @@ impl Parts {
         self.volts = Volts::default();
         self.counts = Counts::default();
         self.bridge = Bridge::default();
+        self.air = Default::default();
         self.measured = [(0, 0); 2];
         self.start_pins(now);
         self.is_strapped = false;

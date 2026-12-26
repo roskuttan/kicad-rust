@@ -37,6 +37,7 @@ Rules, shapes and fills: `design-rules.md`.
 - About 562,000 findings are the same as KiCad's. The rest is understood: see below.
 - The lines `accepted KIND` tell whether we know a finding again that someone accepted in KiCad 10: 43,000 of 43,400. Most others are findings that KiCad does not have. The other way round, KiCad knows what we accept if both have the same place. Where it differs (zones, silkscreen, solder mask, courtyards) it asks once more.
 - KiCad needs the libraries that we have built in. `ecad-compare --libraries DIR BOARDS` writes them; then compare with `KICAD_CONFIG_HOME=DIR KICAD10_FOOTPRINT_DIR=DIR/footprints`.
+- Net ties: until file version 20220815 the keyword "net tie" joined all pads of a footprint, `net_tie_pad_groups` came after. `ecad_board::net_tie_groups` reads both, for boards and libraries. Tried 2026-12-26 on a 12-layer board with 691 parts (its library is older than the board): the same 45 parts differ from their library as in KiCad 11, 16 too many before.
 
 ## Wanted differences to KiCad
 - All findings of a track, not only the first one.

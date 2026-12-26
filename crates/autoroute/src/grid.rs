@@ -426,7 +426,7 @@ impl Maps {
                 let all = self.tracks.iter().filter(|t| t.floor.is_none()).map(|t| (t.class, t.half[layer]));
                 let thinnest = all.min_by(|a, b| a.1.total_cmp(&b.1));
                 let walls = |(class, half): (usize, f64)| {
-                    let walls = walls_of(task).filter(move |t| t.stops_tracks && t.layers >> layer & 1 == 1);
+                    let walls = walls_of(task).filter(move |t| t.stops(half) && t.layers >> layer & 1 == 1);
                     let walls = walls.map(|t| (t, task.gap(t, class))).map(|(t, gap)| (t, gap.track + half, gap.air + half));
                     walls.filter(|w| w.1 > 0.0).collect::<Vec<_>>()
                 };
@@ -467,6 +467,7 @@ impl Maps {
             let things = walls_of(task).filter(|t| t.stops_tracks && t.layers >> layer & 1 == 1);
             let reach = |t: &Thing| {
                 let reach = |m: &TrackMap| match m.floor {
+                    _ if !t.stops(m.half[layer]) => f64::NEG_INFINITY,
                     Some(_) if t.is_area => 0.0,
                     Some(floor) => task.gap(t, m.class).track.max(floor) + m.half[layer] - SLACK,
                     None => task.gap(t, m.class).track + m.half[layer] - SLACK,
