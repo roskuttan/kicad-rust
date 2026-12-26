@@ -50,9 +50,20 @@ Original / before / now, all without open connections. Times with three boards a
 | multichannel_mixer | 12210 / 12408 / 12408 | 1959 / 1404 / 1136 | 29 / 59 / 37 | 24 / 0 / 0 | 55 s |
 | CM5 carrier | 3055 / 4368 / 4368 | 2777 / 1609 / 1537 | 444 / 180 / 149 | 2 / 0 / 0 | 162 s |
 
-- New boards of up to 200 parts are tried again 14 % smaller, as long as everything gets connected and tracks, vias and pulls grow less than the sides shrink (`place_and_route_with` in `trial.rs`). The estimate decides first, as routing takes most of the time: on the CM5 carrier it says 6892 after 3537, and routing that one took 3 minutes for nothing.
+- New boards of up to 200 parts are tried again 14 % smaller, as long as everything gets connected and tracks, vias and pulls grow less than the area shrinks (until 26 December: than the sides; `place_and_route_with` in `trial.rs`). The estimate decides first, as routing takes most of the time: on the CM5 carrier it says 6892 after 3537, and routing that one took 3 minutes for nothing.
 - StickHub and CM5 stay larger than the originals, which have parts on both sides and, for CM5, 6 layers.
 - Which chip a capacitor belongs to: example `owners` compares the guess with finished boards. With the schematic 82 % are right (79 % before), without it 63 %. So `compare` and other checks have to give the schematic to `Roles::with_hints`; an earlier remark here about 11 wrong ones on vme-wren came from not doing so.
+
+## Smaller boards may have more track (2026-12-26)
+Since boards end near their parts and a smaller one may have as much more track as its area shrinks. Made from the schematic alone; KiCad 11 finds no errors and nothing open on any.
+
+| Board | Sides decide | Area decides |
+| --- | --- | --- |
+| pic_programmer | 124 × 88 mm, 2 vias | 116 × 82 mm, 3 vias |
+| sidloc-rffe | 40 × 28 mm, 28 vias | 36 × 26 mm, 42 vias |
+| StickHub | 42 × 30 mm, 59 vias | 38 × 28 mm, 60 vias |
+| high-current-power | 34 × 24 mm, 9 vias | 34 × 24 mm, 16 vias |
+| ecc83-pp, bmps, complex_hierarchy, multichannel_mixer | 48 × 36, 32 × 24, 78 × 56, 122 × 86 mm | the same |
 
 ## Capacitors under chips with a field of pins (2026-12-26)
 - They may go to the back if the chip has at least 100 pins (40 if the board has small parts on both sides anyway) and there are more than two copper layers: `under_chips` in `problem.rs`, `Part::flip`.
