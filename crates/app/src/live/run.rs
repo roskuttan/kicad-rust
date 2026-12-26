@@ -7,7 +7,7 @@ use super::wifi::Radio;
 use crate::app::Wake;
 use ecad_bench::{
     Bench, Feel, Hand, Live, Loose, Mark, Processor, Screen, Settings, Told, Touch, Turning, Wifi, Work,
-    all_pins, filled, open_firmware, programs_near,
+    all_pins, filled, programs_near, Lack, Program, Python, program_changed,
 };
 use ecad_board::{Board, NetId};
 use ecad_compute::Compute;
@@ -48,6 +48,8 @@ pub(crate) enum Order {
     Watch(Vec<NetId>),
     /// Gives a processor a program. Without a part, the first one gets it.
     Load(Option<String>, PathBuf),
+    /// Loads MicroPython for a processor, and starts what waits for it.
+    Python(u32),
     /// Begins its program again.
     Restart(u32),
     /// Types something to its serial port.
@@ -106,6 +108,11 @@ pub struct Worker {
     pub file: Option<String>,
     /// Why the last file was no good.
     pub trouble: Option<String>,
+    /// MicroPython can be loaded for it, because its program needs it or it has none.
+    pub python: Option<&'static Python>,
+    pub is_loading: bool,
+    /// What runs is MicroPython, which takes other ends of lines.
+    pub is_python: bool,
     /// The end of what it said over its serial port.
     pub said: String,
 }
@@ -227,6 +234,14 @@ struct Out {
     wake: Wake,
 }
 
+impl Shown {
+    /// Whether what is typed there goes to MicroPython.
+    pub(super) fn takes_python(&self, what: super::Typed) -> bool {
+        let is_it = |w: &Worker| what == super::Typed::Say(w.is.part) && w.is_python;
+        self.workers.iter().any(is_it)
+    }
+}
+
 impl Out {
     fn tell(&self, shown: Shown) {
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Some(shown);
@@ -235,7 +250,7 @@ impl Out {
 }
 
 /// Where the program of a processor is from.
-struct Program {
+struct Source {
     part: u32,
     path: PathBuf,
     /// When the file was written that was tried last.
@@ -247,7 +262,7 @@ struct Runner {
     /// The references of its parts.
     names: Vec<String>,
     folder: Option<PathBuf>,
-    programs: Vec<Program>,
+    programs: Vec<Source>,
     /// In the order of [`Live::processors`].
     workers: Vec<Worker>,
     /// What each said last, as it came.
@@ -258,6 +273,8 @@ struct Runner {
     lights: Vec<Shine>,
     /// When buttons were pressed, and which are let go again since.
     pressed: Vec<(usize, Instant, bool)>,
+    /// MicroPython on its way, for a processor.
+    loading: Vec<(u32, JoinHandle<Result<(), String>>)>,
     /// The part of a frame that is simulated at once, in seconds on the board.
     piece: f64,
 }
@@ -306,7 +323,15 @@ impl Runner {
             }
         }
         let shine = |l: &ecad_bench::Light| Shine { part: l.part, colour: l.colour, amps: 0.0 };
-        let worker = |is| Worker { is, file: None, trouble: None, said: String::new() };
+        let worker = |is: Processor| Worker {
+            python: Python::of(is.name),
+            is,
+            file: None,
+            trouble: None,
+            is_loading: false,
+            is_python: false,
+            said: String::new(),
+        };
         let mut runner = Runner {
             lights: live.lights().iter().map(shine).collect(),
             names: board.footprints.iter().map(|f| f.reference().to_owned()).collect(),
@@ -319,6 +344,7 @@ impl Runner {
             nets: board.nets.len(),
             probes: Vec::new(),
             pressed: Vec::new(),
+            loading: Vec::new(),
             piece: FRAME / 16.0,
         };
         runner.watch(start.probes);
@@ -360,6 +386,7 @@ impl Runner {
                 }
             }
             self.let_go();
+            self.take_python();
             if self.looked.elapsed().as_secs_f64() > LOOKS && !self.workers.is_empty() {
                 self.look_for_programs();
             }
@@ -412,6 +439,7 @@ impl Runner {
             Order::Feel(which, value) => self.live.feel(which, value),
             Order::Watch(nets) => self.watch(nets),
             Order::Load(part, path) => self.load(part.as_deref(), &path),
+            Order::Python(part) => self.load_python(part),
             Order::Restart(part) => {
                 if let Some(i) = self.programs.iter().position(|p| p.part == part) {
                     self.programs[i].written = None;
@@ -430,32 +458,72 @@ impl Runner {
         let is_it = |w: &&Worker| part.is_none_or(|n| self.names[w.is.part as usize] == n);
         let Some(part) = self.workers.iter().find(is_it).map(|w| w.is.part) else { return };
         self.programs.retain(|p| p.part != part);
-        self.programs.push(Program { part, path: path.to_owned(), written: None });
+        self.programs.push(Source { part, path: path.to_owned(), written: None });
         self.renew(self.programs.len() - 1);
     }
 
     /// Reads the file of a program if it is another one than before. True if the program was good.
     fn renew(&mut self, i: usize) -> bool {
-        let Program { part, path, written } = &mut self.programs[i];
-        let now = std::fs::metadata(&*path).and_then(|m| m.modified()).ok();
+        let Source { part, path, written } = &mut self.programs[i];
+        let now = program_changed(path);
         if now.is_some() && now == *written {
             return true;
         }
         *written = now;
-        let firmware = open_firmware(path).map_err(|e| e.to_string());
-        let result = firmware.and_then(|f| self.live.load(*part, &f));
-        let is_good = result.is_ok();
         let place = self.workers.iter().position(|w| w.is.part == *part);
+        let chip = place.map_or("", |at| self.workers[at].is.name);
+        let program = Program::open(path, chip);
+        let is_python = program.as_ref().is_ok_and(|p| p.is_python);
+        let result = program.and_then(|p| self.live.begin(*part, &p).map_err(Lack::Other));
+        let is_good = result.is_ok();
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
         if let Some(at) = place {
             let w = &mut self.workers[at];
-            w.trouble = result.err();
+            (w.trouble, w.python) = match result {
+                Ok(()) => (None, None),
+                Err(Lack::Other(why)) => (Some(why), None),
+                Err(Lack::Python(python)) => {
+                    let name = name.as_deref().unwrap_or("The program");
+                    (Some(format!("{name} is written in Python, and that needs MicroPython.")), Some(python))
+                }
+            };
             if is_good {
-                w.file = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                (w.file, w.is_python) = (name, is_python);
                 w.said.clear();
                 self.raw[at].clear();
             }
         }
         is_good
+    }
+
+    /// Loads MicroPython on another thread, as that takes a while.
+    fn load_python(&mut self, part: u32) {
+        let Some(w) = self.workers.iter_mut().find(|w| w.is.part == part) else { return };
+        let Some(python) = w.python.filter(|_| !w.is_loading) else { return };
+        w.is_loading = true;
+        let load = || python.fetch().map(drop).map_err(|e| e.to_string());
+        self.loading.push((part, std::thread::spawn(load)));
+    }
+
+    /// Starts what waited for MicroPython once it is there. Without a program it is one by itself.
+    fn take_python(&mut self) {
+        let is_there = |l: &mut (u32, JoinHandle<_>)| l.1.is_finished();
+        for (part, done) in self.loading.extract_if(.., is_there).collect::<Vec<_>>() {
+            let Some(at) = self.workers.iter().position(|w| w.is.part == part) else { continue };
+            self.workers[at].is_loading = false;
+            let result = done.join().unwrap_or_else(|_| Err("MicroPython can't be loaded.".into()));
+            if let Err(why) = result {
+                self.workers[at].trouble = Some(why);
+                continue;
+            }
+            if let Some(i) = self.programs.iter().position(|p| p.part == part) {
+                self.programs[i].written = None;
+                self.renew(i);
+            } else if let Some(path) = self.workers[at].python.and_then(Python::file) {
+                self.programs.push(Source { part, path, written: None });
+                self.renew(self.programs.len() - 1);
+            }
+        }
     }
 
     /// Takes programs that were made again since, and the newest one if there is none yet.
@@ -470,14 +538,16 @@ impl Runner {
         {
             let part = w.is.part;
             for path in programs_near(folder) {
-                self.programs = vec![Program { part, path, written: None }];
-                if self.renew(0) {
+                self.programs = vec![Source { part, path, written: None }];
+                // One in Python stays, until its MicroPython is loaded.
+                if self.renew(0) || self.workers[0].python.is_some() {
                     return;
                 }
             }
             // That there is only something else is no reason to complain.
             self.programs.clear();
-            self.workers[0].trouble = None;
+            let w = &mut self.workers[0];
+            (w.trouble, w.python) = (None, Python::of(w.is.name));
         }
     }
 

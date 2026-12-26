@@ -40,6 +40,12 @@ pub struct Code {
     before: Vec<(u16, u16)>,
 }
 
+/// What is burnt in puts the state of the cache at 0 when it goes to sleep, as Espressif's own program gives
+/// it no place for that. Real chips let that pass, and a program that does the same fails.
+fn is_let_go(pc: u32, to: u32) -> bool {
+    to == 0 && pc < 0x4005_0000
+}
+
 impl Default for Code {
     fn default() -> Code {
         Code { slots: vec![NONE; SLOTS].into(), ops: Vec::new(), before: Vec::new() }
@@ -323,7 +329,7 @@ impl Cpu {
                     let near = to.wrapping_sub(ram_from);
                     if near < ram_size {
                         space.ram.$put(near as usize, x!(b));
-                    } else if space.store(to, $size, x!(b)).is_none() {
+                    } else if space.store(to, $size, x!(b)).is_none() && !is_let_go(slot.pc, to) {
                         if parts.store(to, $size, x!(b), at(k), space).is_none() {
                             fault = Some((cause::STORE, to));
                             count = k;

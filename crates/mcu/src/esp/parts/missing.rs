@@ -5,7 +5,7 @@ use super::Parts;
 const NAMES: [&str; 13] = [
     "sound over I2S",
     "the CAN bus",
-    "sleep with the processor off",
+    "sleep that keeps the radio in step",
     "the small processor that runs on in sleep",
     "the wide port (PARLIO)",
     "events that go from part to part without the processor",
@@ -25,7 +25,7 @@ impl Parts {
         let what = match at {
             0x6000_C020 | 0x6000_C024 if has(2) => 0,
             0x6000_B000 | 0x6000_D000 if !has(0) => 1,
-            0x600B_0120 if has(31) => 2,
+            0x600B_0128 if value & 1 << 3 != 0 => 2,
             0x600B_0180 if value & 0xFFFF != 0 => 3,
             0x6001_5000 if has(1) => 4,
             0x6001_5008 if has(19) => 4,

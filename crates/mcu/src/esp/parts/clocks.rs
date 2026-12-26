@@ -190,11 +190,12 @@ impl Parts {
     // What stays on.
 
     fn low_time(&self, now: u64) -> u64 {
+        let now = now + self.rest.slept;
         (self.low_begun.0 + ((now - self.low_begun.1) as f64 * self.slow() / HZ as f64) as u64)
             & LONG
     }
 
-    fn look_at_low_timer(&mut self, now: u64) {
+    pub(super) fn look_at_low_timer(&mut self, now: u64) {
         let word = |k: u32| u64::from(self.get(base::LOW_TIMER + k));
         let target = (word(4) & 0xFFFF) << 32 | word(0);
         let is_on = word(4) >> 31 != 0;
@@ -226,7 +227,10 @@ impl Parts {
                 _ => self.get(at),
             },
             base::LOW_GUARD => self.read_low_guard(k),
+            base::POWER => self.read_power(k),
             base::LOW_CLOCKS if k == 0x10 => self.why | 1 << 5,
+            // Nobody burns anything in, so it is idle.
+            base::FUSES if k == 0x1D0 => self.get(at) & !15 | 1,
             base::LOW_ANALOG if k == 0 => self.get(at) & !(1 << 25),
             // Two sources of chance, which only have to look like that.
             base::LOW_PARTS if k == 0x08 => {
@@ -263,8 +267,14 @@ impl Parts {
                 self.tell_low_timer();
             }
             (base::LOW_GUARD, _) => self.write_low_guard(k, value, now),
+            (base::POWER, _) => self.write_power(k, value),
+            (base::ALWAYS, 0x40) => {
+                // The pins that woke it are forgotten with the bit for that.
+                let woke = if value >> 14 & 1 != 0 { 0 } else { self.get(at) & 0xFF };
+                self.set(at, value & !0x40FF | woke);
+            }
             (base::LOW_CLOCKS, 0x00) => {
-                self.low_begun = (self.low_time(now), now);
+                self.low_begun = (self.low_time(now), now + self.rest.slept);
                 self.set(at, value);
                 self.look_at_low_timer(now);
             }

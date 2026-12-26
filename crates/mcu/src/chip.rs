@@ -461,8 +461,8 @@ impl Core {
         match self {
             Core::Avr(a) => a.sleeps(),
             Core::Arm(a) => a.sleeps(),
-            // Its system waits for the next tick again and again, which is no sleep.
-            Core::Esp(_) => false,
+            // That its system waits for the next tick again and again is no sleep.
+            Core::Esp(e) => e.is_asleep(),
         }
     }
 

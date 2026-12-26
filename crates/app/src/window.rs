@@ -238,7 +238,7 @@ impl Open {
                         .set_title("The program of the processor")
                         .add_filter(
                             "Programs",
-                            &["hex", "elf", "bin", "ihex", "HEX", "ELF", "BIN"],
+                            &["hex", "elf", "bin", "ihex", "py", "HEX", "ELF", "BIN"],
                         );
                     let dialog = match folder {
                         Some(folder) => dialog.set_directory(folder),

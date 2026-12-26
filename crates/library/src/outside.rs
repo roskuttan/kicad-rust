@@ -235,7 +235,7 @@ fn open(folder: &Path) -> Result<Added> {
 }
 
 /// Writes a file so that nobody ever sees half of it.
-fn keep(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn keep(path: &Path, bytes: &[u8]) -> Result<()> {
     let half = path.with_extension(format!("{}-new", std::process::id()));
     fs::write(&half, bytes)?;
     fs::rename(&half, path)
@@ -246,7 +246,7 @@ fn is_web(address: &str) -> bool {
 }
 
 /// This part of a file. There is less of it where the file ends.
-fn read(address: &str, from: usize, length: usize) -> Result<Vec<u8>> {
+pub(crate) fn read(address: &str, from: usize, length: usize) -> Result<Vec<u8>> {
     if is_web(address) {
         return web(address, from, length);
     }

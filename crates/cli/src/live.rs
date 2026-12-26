@@ -3,7 +3,7 @@
 use crate::bench::{hertz, known, seconds, table, volts};
 use ecad_bench::{
     Bench, Doing, Drive, Joins, Likeness, Live, Loose, Processor, Screen, Settings, Sort, Told, Touch, Trace,
-    Turning, Visit, Wifi, Wireless, Work, amps, programs_near, open_firmware, three,
+    Turning, Visit, Wifi, Wireless, Work, amps, programs_near, Lack, Program, three,
 };
 use ecad_board::{Board, NetId};
 use ecad_roles::Roles;
@@ -234,6 +234,29 @@ fn serve(live: &mut Live, names: &Names, time: Option<f64>) -> Result<(), String
     Ok(())
 }
 
+/// Text with `\n`, `\r`, `\t` and bytes such as `\x03` in it.
+fn typed(text: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(k) = rest.find('\\') {
+        out.extend(rest[..k].bytes());
+        rest = &rest[k + 1..];
+        let byte = |from: &str| u8::from_str_radix(from.get(1..3)?, 16).ok();
+        let (new, used) = match rest.bytes().next() {
+            Some(b'n') => (b'\n', 1),
+            Some(b'r') => (b'\r', 1),
+            Some(b't') => (b'\t', 1),
+            Some(b'\\') => (b'\\', 1),
+            Some(b'x') if byte(rest).is_some() => (byte(rest).unwrap_or(0), 3),
+            _ => (b'\\', 0),
+        };
+        out.push(new);
+        rest = &rest[used..];
+    }
+    out.extend(rest.bytes());
+    out
+}
+
 /// Does one thing after the other.
 fn act(live: &mut Live, names: &Names, steps: &[&str]) -> Result<(), String> {
     let mut steps = steps;
@@ -248,12 +271,12 @@ fn act(live: &mut Live, names: &Names, steps: &[&str]) -> Result<(), String> {
                 rest
             }
             ["say", text, rest @ ..] => {
-                let text = text.replace("\\n", "\n").replace("\\r", "\r");
+                let text = typed(text);
                 let all = live.processors();
                 let [p] = &all[..] else {
                     return Err("only a board with one processor can be told something".into());
                 };
-                live.say(p.part, text.as_bytes());
+                live.say(p.part, &text);
                 rest
             }
             ["wait", time, rest @ ..] => {
@@ -306,12 +329,27 @@ fn act(live: &mut Live, names: &Names, steps: &[&str]) -> Result<(), String> {
     }
 }
 
+/// Opens a program. One in Python gets MicroPython from its site, once.
+fn opened(path: &Path, chip: &str) -> Result<Program, String> {
+    let lack = match Program::open(path, chip) {
+        Err(Lack::Python(python)) => {
+            println!("Loading MicroPython {} from {}", python.version, python.address);
+            python.fetch().map_err(|e| e.to_string())?;
+            Program::open(path, chip)
+        }
+        other => other,
+    };
+    lack.map_err(|e| match e {
+        Lack::Python(_) => "MicroPython could not be kept on this computer.".into(),
+        Lack::Other(why) => why,
+    })
+}
+
 /// Gives the processors their programs: those that were named, or the newest one near the board.
 fn load(live: &mut Live, names: &Names, file: &str, named: &[&str]) -> Result<(), String> {
     let all = live.processors();
     let from = |p: &Processor, path: &Path, live: &mut Live| {
-        let firmware = open_firmware(path).map_err(|e| e.to_string());
-        let result = firmware.and_then(|f| live.load(p.part, &f));
+        let result = opened(path, p.name).and_then(|f| live.begin(p.part, &f));
         result.map_err(|e| format!("{}: {e}", path.display()))?;
         println!("{} runs {}", names.part(p.part), path.display());
         Ok::<(), String>(())
@@ -536,6 +574,7 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
         let does = match p.does {
             Doing::Nothing => "has no program. Name one with --program FILE".to_owned(),
             Doing::Held => "is held in reset, or has too little supply".to_owned(),
+            Doing::Learns(done) => format!("gets its Python files, {done} % are there"),
             Doing::Runs => format!("runs its program at {}", hertz(p.hertz)),
             Doing::Sleeps => "sleeps until something wakes it".to_owned(),
             Doing::Other => "waits for a program over its serial port, as BOOT0 is high".to_owned(),

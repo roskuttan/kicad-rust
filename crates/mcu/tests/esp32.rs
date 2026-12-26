@@ -3,10 +3,14 @@
 use ecad_mcu::{Chip, Core, Pin, Stop, read};
 
 mod flash;
-use flash::flash;
+use flash::{SLEEPER, flash, flash_with};
 
 fn start(chip: &str) -> Core {
-    let mut core = Chip::of(chip).unwrap().start(&read(&flash()).unwrap(), None).unwrap();
+    start_with(chip, &flash())
+}
+
+fn start_with(chip: &str, flash: &[u8]) -> Core {
+    let mut core = Chip::of(chip).unwrap().start(&read(flash).unwrap(), None).unwrap();
     core.set_level(9, true);
     core.watch(1 << 8 | 1 << 9);
     core.reset(true);
@@ -46,6 +50,23 @@ fn a_program_runs_from_the_flash() {
     assert!(highs.len() > 10, "{edges:?}");
     // The loop of the chip that waits is a few cycles late.
     assert!(highs.iter().all(|h| (h - 100e-6).abs() < 2e-6), "{highs:?}");
+}
+
+#[test]
+fn it_sleeps_and_its_clock_wakes_it() {
+    let mut core = start_with("ESP32-C6", &flash_with(&SLEEPER));
+    let (edges, said) = run(&mut core, 0.07, Core::run);
+    let up = edges.iter().position(|e| e.1 == Pin::High).unwrap();
+    // 2720 ticks of 136 kHz.
+    let slept = edges[up + 1].0 - edges[up].0;
+    assert!((slept - 0.020).abs() < 20e-6, "{slept}");
+    assert!(said.contains("slept") && !said.contains("woke"), "{said}");
+    // In deep sleep it lets go of its pins, and 50 ms later it begins anew.
+    assert!(core.sleeps());
+    assert_eq!(core.pin(8), Pin::Free);
+    let (_, said) = run(&mut core, 0.15, Core::run);
+    assert!(said.contains("rst:0x5 (SLEEP_WAKEUP)") && said.contains("woke"), "{said}");
+    assert!(!core.sleeps());
 }
 
 #[test]

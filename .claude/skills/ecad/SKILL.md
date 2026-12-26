@@ -161,7 +161,8 @@ ecad live X.kicad_pcb --watch OUT --table out.csv wait 3
 ```
 
 `live` shows the lights at the **last** moment only, so for something that blinks look at the table. An
-ATmega328P, STM32F103 or ESP32-C6 runs its real program: `--program FILE.hex` (or `.elf`, `.bin`).
+ATmega328P, STM32F103 or ESP32-C6 runs its real program: `--program FILE.hex` (or
+`.elf`, `.bin`; on an ESP32-C6 also `.py`, for which MicroPython is loaded once from its site).
 
 Wi-Fi of an ESP32-C6 works without setup: a simulated router takes the name and password that the program has.
 `ecad live X.kicad_pcb serve 60` lets the board run for a minute and prints where its web page is. `join serve 60`

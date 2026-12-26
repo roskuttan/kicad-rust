@@ -38,6 +38,8 @@ impl Asked {
 impl Parts {
     pub(super) fn read_radio(&mut self, at: u32, now: u64) -> u32 {
         match at {
+            // A measurement is done at once. Newer programs look at how strong it is in between.
+            0x600A_04A0 => self.get(at) | 1 << 16,
             TIME => (now / (HZ / 1_000_000)) as u32,
             0x600A_0000..=0x600A_3FFF | 0x600A_7000..=0x600A_8FFF => {
                 let value = self.get(at);
