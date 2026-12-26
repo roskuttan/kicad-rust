@@ -175,6 +175,9 @@ pub struct Ui {
     new_stops: Vec<(Id, Area)>,
     /// Enter was pressed on the focus.
     entered: bool,
+    /// Those that slide, and by how much the arrow keys moved the focus.
+    sliders: Vec<Id>,
+    nudged: f32,
     /// Something still moves, so another frame is needed.
     pub moving: bool,
 }
@@ -207,6 +210,8 @@ impl Ui {
             stops: Vec::new(),
             new_stops: Vec::new(),
             entered: false,
+            sliders: Vec::new(),
+            nudged: 0.0,
             moving: false,
         }
     }
@@ -248,6 +253,7 @@ impl Ui {
             None => self.focus = None,
         }
         self.entered = false;
+        self.nudged = 0.0;
         let input = &mut self.input;
         input.pressed = None;
         input.released = None;
@@ -285,6 +291,15 @@ impl Ui {
 
     pub fn unfocus(&mut self) {
         self.focus = None;
+    }
+
+    /// Moves the slider that has the keys. Tells whether it is one.
+    pub fn nudge(&mut self, by: f32) -> bool {
+        let is_one = self.focus.is_some_and(|f| self.sliders.contains(&f));
+        if is_one {
+            self.nudged += by;
+        }
+        is_one
     }
 
     pub fn press_focus(&mut self) {
@@ -727,6 +742,31 @@ impl Ui {
         let color = theme::QUIET.mix(theme::TEXT, if on { 1.0 } else { lit });
         self.text(words, Side::Left, label, text(theme::BODY, color));
         r.clicked
+    }
+
+    /// A bar with a handle, for a value from 0 to 1. Gives the new one if it is moved: dragged, or by
+    /// the arrow keys to the left and right.
+    pub fn slider(&mut self, name: &str, area: Area, value: f32) -> Option<f32> {
+        let id = id(("slider", name));
+        let r = self.sense(id, area);
+        if !self.sliders.contains(&id) {
+            self.sliders.push(id);
+        }
+        let lit = self.glide(id, if r.held || r.hovered { 1.0 } else { 0.0 });
+        let handle = 6.0;
+        let way = Area::new(area.x + handle, area.y + area.h / 2.0 - 1.5, area.w - 2.0 * handle, 3.0);
+        let x = way.x + way.w * value.clamp(0.0, 1.0);
+        self.fill(way, 1.5, theme::CONTROL);
+        self.fill(Area { w: x - way.x, ..way }, 1.5, theme::QUIET.mix(theme::TEXT, lit));
+        let knob = Area::new(x - handle, area.y + area.h / 2.0 - handle, 2.0 * handle, 2.0 * handle);
+        self.frame(knob, handle, theme::QUIET.mix(theme::TEXT, lit), theme::PANEL);
+        let to = match self.input.pointer.filter(|_| r.held) {
+            Some([x, _]) => (x - way.x) / way.w.max(1.0),
+            None if self.focus == Some(id) && self.nudged != 0.0 => value + self.nudged,
+            None => return None,
+        };
+        let to = to.clamp(0.0, 1.0);
+        (to != value).then_some(to)
     }
 
     /// A list that scrolls. `inside` draws at the given offset and gives the whole height.

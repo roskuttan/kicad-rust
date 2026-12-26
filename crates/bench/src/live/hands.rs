@@ -1,9 +1,9 @@
 //! What people do with a board: press, switch, turn, plug in and pull out.
 
-use crate::stand::{PUSHED, has};
+use crate::stand::{has, is_pushed};
 use crate::view::View;
 use ecad_board::NetId;
-use ecad_roles::{Kind, PadRef};
+use ecad_roles::PadRef;
 
 /// What something on the board does under a finger.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -30,7 +30,7 @@ pub(crate) struct Contacts {
 /// Finds what can be pressed or switched at a part. Several stand for a row of small switches.
 pub(crate) fn contacts(v: &View, part: u32) -> Vec<Contacts> {
     let about = v.about(part);
-    let is_pushed = has(&about, &PUSHED) && v.part_kind(part) != Kind::Jumper;
+    let is_pushed = is_pushed(v, part);
     let number = |r: &PadRef| v.roles.pad(*r).number.parse::<u32>().ok();
     let mut pads = v.by_number(part);
     pads.retain(|r| number(r).is_some());
@@ -39,7 +39,10 @@ pub(crate) fn contacts(v: &View, part: u32) -> Vec<Contacts> {
     let plain = if is_pushed { Touch::Button } else { Touch::Switch };
     let count = pads.len();
     let pair = |a: PadRef, b: PadRef| [Some(a), Some(b), None];
-    if has(&about, &["DIP", "PIANO"]) && count >= 2 && count.is_multiple_of(2) {
+    // A row of small ones that has no name for it: each pad belongs to the one across.
+    let across = |i: usize| v.net(pads[i]) != v.net(pads[count - 1 - i]);
+    let is_row = count >= 8 && (0..count / 2).all(across);
+    if (is_row || has(&about, &["DIP", "PIANO"])) && count >= 2 && count.is_multiple_of(2) {
         let all = (0..count / 2).map(|i| pair(pads[i], pads[count - 1 - i]));
         return all.map(|p| Contacts { touch: Touch::Switch, poles: vec![p] }).collect();
     }

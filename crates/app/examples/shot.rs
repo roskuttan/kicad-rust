@@ -3,8 +3,8 @@
 //! `shot BOARD WIDTH HEIGHT SCALE STEP...` where a step is one of
 //! `at X Y`, `press`, `release`, `click`, `middle`, `wheel N`, `key NAME`, `type TEXT`, `new FOLDER/NAME`, `drop FILE`,
 //! `ctrl`, `shift`, `alt`, `up`, `wait SECONDS`, `sleep SECONDS` for work in the background, `models` until all 3D models
-//! are read, `router` until the router is done, `power` until the simulation is, `save FILE`, `time`, and `took` for the step before
-//! it. Places are in points.
+//! are read, `router` until the router is done, `power` until the simulation is, `live` until the board runs, `save FILE`, `time`,
+//! and `took` for the step before it. Places are in points.
 
 use ecad_app::app::{App, Request};
 use ecad_app::gpu::Stage;
@@ -110,6 +110,15 @@ fn main() -> Outcome<()> {
             "power" => {
                 run.settle(0.1);
                 while run.app.power.is_busy() {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    run.settle(0.02);
+                }
+                run.settle(0.2);
+            }
+            // Until the board is plugged in.
+            "live" => {
+                run.settle(0.1);
+                while !run.app.live.is_on() && run.app.live.shown().trouble.is_none() {
                     std::thread::sleep(std::time::Duration::from_millis(5));
                     run.settle(0.02);
                 }
