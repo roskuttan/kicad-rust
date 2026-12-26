@@ -102,6 +102,12 @@ pub trait Rules {
         false
     }
 
+    /// Whether an area of the net has copper at a point, or at the edge of a box around it that
+    /// reaches so far to each side.
+    fn is_poured(&self, _net: Net, _at: Pt, _reach: Pt, _layer: i16) -> bool {
+        false
+    }
+
     /// Whether a point is in an area of another net.
     fn is_plane(&self, _net: Net, _at: Pt, _layer: i16) -> bool {
         false
@@ -815,6 +821,15 @@ impl<'a> World<'a> {
 
     pub fn has_locked(&self, line: &Line) -> bool {
         line.links.iter().any(|&l| self.item(l).marker & LOCKED != 0)
+    }
+
+    /// Whether a track or via is there on a branch, and was neither taken away nor changed.
+    pub fn is_on(&self, node: NodeId, id: ItemId) -> bool {
+        self.exists(id) && {
+            let item = self.item(id);
+            let joint = self.joint_of(node, item.anchor(0), item);
+            joint.is_some_and(|j| j.links.contains(&id))
+        }
     }
 
     /// A line with nothing but one track.

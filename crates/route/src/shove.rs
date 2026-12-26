@@ -1467,7 +1467,15 @@ impl Shove {
 
     /// Straightens what was pushed since the start.
     pub fn tidy(&mut self, world: &mut World, settings: &Settings) {
-        self.queue.retain(|l| l.links.iter().all(|&id| world.exists(id)));
+        // Others may have been joined to them since, or have taken some of them away.
+        let mut lines: Vec<Line> = Vec::new();
+        for id in self.queue.iter().flat_map(|l| &l.links) {
+            let is_there = world.is_on(self.current, *id);
+            if is_there && !lines.iter().any(|l| l.links.contains(id)) {
+                lines.push(world.line(self.current, *id));
+            }
+        }
+        self.queue = lines;
         self.area = self.room_area;
         self.tidy_up(world, settings);
     }

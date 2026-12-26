@@ -90,13 +90,7 @@ impl Line {
 
     /// Whether all of its tracks are still there on a branch.
     pub fn is_on(&self, world: &World, node: NodeId) -> bool {
-        self.links.iter().all(|&l| {
-            world.exists(l) && {
-                let item = world.item(l);
-                let joint = world.joint_of(node, item.anchor(0), item);
-                joint.is_some_and(|j| j.links.contains(&l))
-            }
-        })
+        self.links.iter().all(|&l| world.is_on(node, l))
     }
 
     pub fn link(&mut self, id: ItemId) {

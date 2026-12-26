@@ -43,11 +43,11 @@ pub struct Demand {
 }
 
 /// Things of one net that are joined.
-struct Cluster {
-    items: Vec<ItemId>,
+pub struct Cluster {
+    pub items: Vec<ItemId>,
     /// The first pad that was found.
     pad: Option<ItemId>,
-    is_on_plane: bool,
+    pub is_on_plane: bool,
 }
 
 /// Where a way can start or end.
@@ -520,7 +520,8 @@ impl Mend {
                     let others = here(world, node, p, layer, net).into_iter().filter(|&o| o != via);
                     joined.extend(others.map(|o| (layer, o)));
                 }
-                let is_on_plane = layers.iter().any(|l| touches_plane(world, p, l, net));
+                let is_poured = |l: i16| l < self.layers && is_on_plane(world, world.item(via), l);
+                let is_on_plane = layers.iter().any(is_poured);
                 let is_useless = joined.iter().all(|j| j.0 == joined[0].0);
                 if is_useless && !is_on_plane && !world.item(via).is_locked() {
                     world.remove(node, via);
@@ -588,8 +589,23 @@ fn part_way(a: Pt, b: Pt, part: i32, parts: i32) -> Pt {
     pt(along(a.x, b.x), along(a.y, b.y))
 }
 
+/// Whether an area of the net has copper at a point.
 fn touches_plane(world: &World, p: Pt, layer: i16, net: Net) -> bool {
-    net.is_some() && world.rules.touches_zone(&(&Item::segment(seg(p, p), 2, net, layer)).into())
+    world.rules.is_poured(net, p, pt(0, 0), layer)
+}
+
+/// Whether something is joined to an area of its net.
+fn is_on_plane(world: &World, item: &Item, layer: i16) -> bool {
+    let half = |a: Nm, b: Nm| (b - a) / 2;
+    let on = |p: Pt, reach: Pt| world.rules.is_poured(item.net, p, reach, layer);
+    if item.is_track() {
+        let half = item.width() / 2;
+        let ends = item.ends();
+        return on(ends.a, pt(half, half)) || on(ends.b, pt(half, half));
+    }
+    let r = item.shape_on(layer).bounds();
+    let middle = pt(r.min.x + half(r.min.x, r.max.x), r.min.y + half(r.min.y, r.max.y));
+    on(middle, pt(half(r.min.x, r.max.x), half(r.min.y, r.max.y)))
 }
 
 /// The things of a net that have copper at a point.
@@ -606,7 +622,7 @@ fn here(world: &World, node: NodeId, p: Pt, layer: i16, net: Net) -> Vec<ItemId>
 }
 
 /// Everything that is joined to some things, or as far as the first so many pads.
-fn cluster(world: &World, node: NodeId, layers: i16, from: &[ItemId], pads: usize) -> Cluster {
+pub fn cluster(world: &World, node: NodeId, layers: i16, from: &[ItemId], pads: usize) -> Cluster {
     const MOST: usize = 3000;
     let mut out = Cluster { items: from.to_vec(), pad: None, is_on_plane: false };
     let mut seen: HashSet<ItemId> = from.iter().copied().collect();
@@ -618,14 +634,8 @@ fn cluster(world: &World, node: NodeId, layers: i16, from: &[ItemId], pads: usiz
         next += 1;
         let item = world.item(id);
         let is_pad = item.kind == Kinds::SOLID;
-        if !item.is_track() {
-            let is_on = |l: i16| l < layers && touches_plane(world, item.pos, l, item.net);
-            out.is_on_plane |= item.layers.iter().any(is_on);
-        } else {
-            let ends = item.ends();
-            let is_on = |p: Pt| touches_plane(world, p, item.layers.start, item.net);
-            out.is_on_plane |= is_on(ends.a) || is_on(ends.b);
-        }
+        let mut on = item.layers.iter().filter(|&l| l < layers);
+        out.is_on_plane |= on.any(|l| is_on_plane(world, item, l));
         if is_pad {
             out.pad = out.pad.or(Some(id));
             found += 1;

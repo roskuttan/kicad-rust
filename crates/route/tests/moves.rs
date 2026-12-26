@@ -142,6 +142,7 @@ fn parts_take_their_tracks_along() {
     let is_set = |name: &str| std::env::var_os(name).is_some();
     let only = std::env::var("ROUTE_ONLY").ok().map(|v| v.parse::<usize>().expect("a number"));
     let mode = if is_set("ROUTE_AROUND") { Mode::WalkAround } else { Mode::Shove };
+    let patience = Duration::from_millis(number("ROUTE_PATIENCE", 500) as u64);
     let mut times: Vec<Duration> = Vec::new();
     let mut all = [0usize; 7];
     for file in files.lines().filter(|l| !l.is_empty()) {
@@ -174,7 +175,7 @@ fn parts_take_their_tracks_along() {
             }
             router.start_carry(&[part as u32], &[]);
             let clock = Instant::now();
-            router.carry_to(&pose, Duration::from_millis(500));
+            router.carry_to(&pose, patience);
             let time = clock.elapsed();
             times.push(time);
             let open = router.open_ends();

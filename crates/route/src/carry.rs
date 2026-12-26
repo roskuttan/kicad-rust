@@ -526,10 +526,13 @@ impl Carry {
         let pushes = self.settings.mode == Mode::Shove;
         let mut mend = Mend::new(self.layers, self.settings.corners, until);
         mend.may_take = pushes;
+        let mut known = HashSet::new();
+        self.audit(world, shove.current(), &mut known, "start");
         let mut held = self.hold_ends(world, shove.current(), &mend, &holders);
         if pushes {
             for newcomer in &new {
                 self.clear(world, &mut shove, &mut mend, newcomer, &settings, until);
+                self.audit(world, shove.current(), &mut known, "clear");
             }
         }
         // Short ones have the least choice.
@@ -554,10 +557,13 @@ impl Carry {
             if !is_there {
                 self.open += 1;
             }
+            self.audit(world, shove.current(), &mut known, &format!("strand {i} {is_there} from {:?}", strand.line.chain.first()));
         }
+        self.audit(world, shove.current(), &mut known, "before tidy");
         if pushes {
             shove.tidy(world, &settings);
         }
+        self.audit(world, shove.current(), &mut known, "tidy");
         let node = shove.current();
         // They were only held for the others.
         for id in rigid {
@@ -733,6 +739,32 @@ impl Carry {
         let touching = Search { filter: Some(&those), clearance: Some(&none), ..search };
         world.line_hit(node, line, &search).is_some()
             || (!strand.too_close.is_empty() && world.line_hit(node, line, &touching).is_some())
+    }
+
+    fn audit(&self, world: &World, node: NodeId, known: &mut HashSet<(u64, u64)>, stage: &str) {
+        if std::env::var_os("MEND").is_none() { return; }
+        let (gone, new) = world.changes(node);
+        let mut nets: Vec<crate::item::Net> = gone.iter().chain(&new).filter(|id| !id.is_hole()).map(|&id| world.item(id).net).collect();
+        nets.sort_unstable(); nets.dedup();
+        for net in nets.into_iter().filter(|n| n.is_some()) {
+            let pads = world.in_net(ROOT, net, Kinds::SOLID);
+            if pads.len() > 60 { continue; }
+            let mut left: Vec<ItemId> = pads.into_iter().filter(|id| !id.is_hole()).collect();
+            while let Some(&id) = left.first() {
+                let old = crate::mend::cluster(world, ROOT, self.layers, &[id], usize::MAX);
+                left.retain(|i| !old.items.contains(i));
+                let uid = |id: &ItemId| world.item(*id).uid;
+                let olds: Vec<u64> = old.items.iter().filter(|i| world.item(**i).kind == Kinds::SOLID).map(uid).collect();
+                let now = world.in_net(node, net, Kinds::SOLID);
+                let Some(first) = now.iter().find(|i| olds.contains(&uid(i))) else { continue };
+                let new = crate::mend::cluster(world, node, self.layers, &[*first], usize::MAX);
+                let news: Vec<u64> = new.items.iter().map(uid).collect();
+                for o in olds { if !news.contains(&o) && known.insert((news[0], o)) {
+                    let it = now.iter().find(|i| uid(i) == o).map(|i| world.item(*i).pos);
+                    println!("        AUDIT {stage}: net {net:?} lost {:?} from {:?} plane {}", it, world.item(*first).pos, new.is_on_plane);
+                } }
+            }
+        }
     }
 
     pub fn node(&self) -> NodeId {
