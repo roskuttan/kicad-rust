@@ -51,6 +51,7 @@ pub fn look<'a>(router: &mut Router<'a>, tidy: &Tidy<'a>, board: &Board, rules: 
         return Seen { gaps: Vec::new(), bridges: Vec::new() };
     }
     let (board, mut gaps) = filled(&board, rules);
+    let task = router.task;
     // What is open in nets that nobody asked for is no reason to try again.
     let own: BTreeSet<u32> = router.nets().into_iter().collect();
     gaps.retain(|g| own.contains(&g.net.0));
@@ -66,5 +67,6 @@ pub fn look<'a>(router: &mut Router<'a>, tidy: &Tidy<'a>, board: &Board, rules: 
         };
         router.correct(net.0, outline);
     }
+    gaps.retain(|g| task.plan.counts(g.ends[0].at, g.ends[1].at));
     Seen { gaps, bridges: bridges(router.task, &board, tidy) }
 }

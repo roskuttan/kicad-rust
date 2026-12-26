@@ -718,11 +718,13 @@ dependencies = [
  "ecad-board",
  "ecad-compute",
  "ecad-connect",
+ "ecad-drc",
  "ecad-fill",
  "ecad-geom",
  "ecad-guide",
  "ecad-intent",
  "ecad-poly",
+ "ecad-project",
  "ecad-roles",
  "ecad-rules",
  "ecad-sexpr",
@@ -1556,6 +1558,7 @@ dependencies = [
  "ecad-scene",
  "ecad-sexpr",
  "ecad-text",
+ "rayon",
 ]
 
 [[package]]

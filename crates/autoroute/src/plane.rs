@@ -98,7 +98,7 @@ impl Sheet {
         let mut count = 0;
         for (i, row) in self.rows.rows.iter_mut().enumerate() {
             let y = self.rows.first + i;
-            let cells = &maps.tracks[self.map].cells[self.layer * grid.sheet + y * grid.columns..];
+            let cells = &maps.tracks[self.map].on(self.layer, grid)[y * grid.columns..];
             let sides = real.crossings(grid.point(y * grid.columns).y);
             let has_copper = |x: u16| sides.partition_point(|&s| s <= grid.point(x as usize).x) % 2 == 1;
             let is_free = |x: u16| {
@@ -118,7 +118,7 @@ impl Sheet {
             }
             *row = runs;
         }
-        let cells = &maps.tracks[self.map].cells[self.layer * grid.sheet..];
+        let cells = maps.tracks[self.map].on(self.layer, grid);
         self.spokes.retain(|s| {
             let is_free = |&n: &u32| {
                 let owner = cells[n as usize] & BLOCKED;
@@ -273,7 +273,7 @@ impl Islands {
                 for s in &here {
                     let Some(row) = y.checked_sub(s.rows.first).and_then(|r| s.rows.rows.get(r)) else { continue };
                     let start = layer * grid.sheet + y * grid.columns;
-                    let cells = &maps.tracks[s.map].cells[start..start + grid.columns];
+                    let cells = &maps.tracks[s.map].on(layer, grid)[y * grid.columns..][..grid.columns];
                     let bits = own.map_or(0, |o| o.of_tracks(s.map)) + start;
                     for &(from, to) in row {
                         let mut open = None;
@@ -349,7 +349,7 @@ impl Islands {
         }
         let mut islands = Islands { layers, kept: vec![false; sizes.len()], sizes, joined: Vec::new(), squares };
         for s in sheets {
-            let cells = &maps.tracks[s.map].cells[s.layer * grid.sheet..];
+            let cells = maps.tracks[s.map].on(s.layer, grid);
             for spoke in &s.spokes {
                 let free = |&n: &u32| {
                     let cell = cells[n as usize];
