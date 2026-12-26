@@ -45,8 +45,7 @@ pub fn heights(board: &Board) -> Vec<Height> {
             let mm = f64::from(up * part.place.point(corner)[2] - half);
             height.mm = height.mm.max((mm * 100.0).round() / 100.0);
         }
-        let is_made = matches!(source, Source::Made(..));
-        height.is_guess = is_made && Plan::new(f, space.stack.thickness).is_some_and(|p| p.is_guess());
+        height.is_guess = part.is_guess;
     }
     out
 }
