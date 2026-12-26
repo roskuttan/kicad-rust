@@ -844,7 +844,7 @@ fn scale(ui: &mut Ui, area: Area, (low, high): (f64, f64), here: Option<f64>) {
         ui.fill(mark, 0.0, theme::TEXT);
         let words = format!("{} here", degrees(here));
         let w = ui.width(&words, small) + 4.0;
-        let x = (x - w / 2.0).clamp(area.x, area.right() - w);
+        let x = (x - w / 2.0).min(area.right() - w).max(area.x);
         ui.text(Area::new(x, bar.bottom() + 4.0, w, 18.0), Side::Center, &words, small);
         return;
     }
@@ -852,7 +852,7 @@ fn scale(ui: &mut Ui, area: Area, (low, high): (f64, f64), here: Option<f64>) {
     for celsius in steps {
         let words = format!("{celsius:.0}");
         let w = ui.width(&words, small) + 2.0;
-        let x = (place(celsius) - w / 2.0).clamp(area.x, area.right() - w);
+        let x = (place(celsius) - w / 2.0).min(area.right() - w).max(area.x);
         ui.text(Area::new(x, bar.bottom() + 4.0, w, 18.0), Side::Center, &words, small);
     }
 }

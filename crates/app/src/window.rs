@@ -284,7 +284,12 @@ impl Open {
                 self.window.request_redraw();
                 return None;
             }
-            // Hidden or busy: the system asks again when there is something to see.
+            // Busy: what has changed must still be shown.
+            Got::Timeout => {
+                self.window.request_redraw();
+                return None;
+            }
+            // Hidden: the system asks again when there is something to see.
             _ => return None,
         };
         let more =
