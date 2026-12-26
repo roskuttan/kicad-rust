@@ -81,7 +81,7 @@ impl Shelf {
                 continue;
             }
             let bytes = match source {
-                Source::Embedded(name, _) => ecad_project::embedded_file(&board.doc, name),
+                Source::Embedded(name, sum) => ecad_project::embedded_model(&board.doc, name, sum),
                 _ => None,
             };
             self.queue.push_back((source.clone(), bytes));

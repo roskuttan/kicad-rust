@@ -14,7 +14,7 @@ mod variables;
 mod variants;
 
 pub use classes::{NetClass, NetClasses, Pattern};
-pub use embedded::{embedded_file, embedded_file_in};
+pub use embedded::{embed_model, embedded_file, embedded_file_in, embedded_model};
 pub use formula::evaluate;
 pub use frame::{Anchor, Frame, FrameItem, FrameKind, FrameText, Paper};
 pub use numbers::{NumberOrder, NumberRange, NumberRules};

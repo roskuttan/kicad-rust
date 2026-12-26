@@ -1,4 +1,6 @@
 use crate::Outcome;
+use ecad_library::outside::Outside;
+use ecad_library::pack::{About, PackedLibrary};
 use ecad_library::search::{Query, Searchable};
 use ecad_library::{Libraries, Library, SymbolInfo};
 use ecad_datasheet::make::Ready;
@@ -22,9 +24,136 @@ pub fn run(what: &str, words: &[&str]) -> Outcome {
         "read" => read_sheets(words),
         "get" => get(words),
         "packages" => packages(),
-        _ => Err(format!("ecad parts can find, add, make, read, get and packages, not {what}")
-            .into()),
+        "packs" => packs(words),
+        "share" => share(words),
+        _ => {
+            let all = "find, add, make, read, get, packages, packs and share";
+            Err(format!("ecad parts can {all}, not {what}").into())
+        }
     }
+}
+
+/// Packs of parts outside of the program: which there are, and adding and removing them.
+fn packs(words: &[&str]) -> Outcome {
+    let outside = Outside::of_user().ok_or("no folder for own parts is known")?;
+    let (all, wrong) = outside.all();
+    wrong.iter().for_each(|w| eprintln!("warning: {w}"));
+    let show = |a: &ecad_library::outside::Added| {
+        let count = |l: &[PackedLibrary]| l.iter().map(|l| l.parts.len()).sum::<usize>();
+        let (size, here) = a.size();
+        let mb = |n: usize| n as f64 / 1e6;
+        let about = &a.pack.about;
+        println!("{}  {}", about.name, a.address);
+        let (symbols, footprints) = (count(&a.pack.symbols), count(&a.pack.footprints));
+        println!("  {symbols} symbols, {footprints} footprints, licence: {}", about.licence);
+        if !about.credits.is_empty() {
+            println!("  by {}", about.credits);
+        }
+        println!("  {:.2} of {:.2} MB are on this computer", mb(here), mb(size));
+    };
+    let named = |name: &str| -> Result<Vec<_>, Box<dyn Error>> {
+        let path = std::path::absolute(name).unwrap_or_default();
+        let is_it = |a: &&ecad_library::outside::Added| {
+            a.pack.about.name == name || a.address == name || Path::new(&a.address) == path
+        };
+        let found: Vec<_> = all.iter().filter(is_it).collect();
+        if found.is_empty() { Err(format!("there is no pack {name}").into()) } else { Ok(found) }
+    };
+    match words {
+        [] if all.is_empty() => println!("no packs; add one with: ecad parts packs add ADDRESS"),
+        [] => all.iter().for_each(show),
+        ["add", addresses @ ..] if !addresses.is_empty() => {
+            for address in addresses {
+                let added = outside.add(address)?;
+                show(&added);
+                let mine = |l: &&Library| {
+                    l.pack.as_ref().is_some_and(|p| std::sync::Arc::ptr_eq(p, &added.pack))
+                };
+                let all = Libraries::for_project(Path::new("."));
+                let shown = |list: &[Library]| -> Vec<String> {
+                    list.iter().filter(mine).map(|l| l.name.clone()).collect()
+                };
+                let all = [
+                    (&added.pack.symbols, shown(&all.symbols)),
+                    (&added.pack.footprints, shown(&all.footprints)),
+                ];
+                for (own, shown) in all {
+                    for hidden in own.iter().filter(|l| !shown.contains(&l.name)) {
+                        eprintln!(
+                            "note: {} is not used, as there is another library of this name",
+                            hidden.name
+                        );
+                    }
+                }
+            }
+        }
+        ["load", names @ ..] if !names.is_empty() => {
+            for name in names {
+                for added in named(name)? {
+                    added.load_all()?;
+                    show(added);
+                }
+            }
+        }
+        ["remove", names @ ..] if !names.is_empty() => {
+            for name in names {
+                for added in named(name)? {
+                    outside.remove(&added.address)?;
+                    println!("removed {}", added.address);
+                }
+            }
+        }
+        _ => return Err("say: ecad parts packs add ADDRESS, load NAME or remove NAME".into()),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Makes a pack of the own parts for others.
+fn share(words: &[&str]) -> Outcome {
+    let (mut file, mut libraries, mut about) = (None, Vec::new(), About::default());
+    let mut folder = None;
+    let mut words = words.iter();
+    while let Some(&word) = words.next() {
+        let mut next = || words.next().copied().ok_or(format!("{word} needs a value"));
+        match word {
+            "--name" => about.name = next()?.to_owned(),
+            "--licence" | "--license" => about.licence = next()?.to_owned(),
+            "--credits" => about.credits = next()?.to_owned(),
+            "--library" => libraries.push(next()?.to_owned()),
+            "--from" => folder = Some(next()?),
+            w if w.starts_with("--") => return Err(format!("unknown option {w}").into()),
+            w if file.is_none() => file = Some(w),
+            _ => return Err("one file is enough".into()),
+        }
+    }
+    let file = Path::new(file.ok_or("name the file to write, for example my-parts.pack")?);
+    if about.licence.is_empty() {
+        return Err("others need to know what they may do with the parts: \
+                    add for example --licence CC0-1.0 or --licence CC-BY-4.0"
+            .into());
+    }
+    if about.name.is_empty() {
+        about.name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    }
+    let store = match folder {
+        Some(f) => Store::at(std::path::absolute(f)?),
+        None => Store::of_user().ok_or("no folder for own parts is known: use --from FOLDER")?,
+    };
+    let shared = store.share(&libraries, about)?;
+    shared.notes.iter().for_each(|n| eprintln!("note: {n}"));
+    if shared.symbols + shared.footprints == 0 {
+        return Err("there are no parts to share".into());
+    }
+    std::fs::write(file, &shared.bytes)?;
+    println!(
+        "{}: {} symbols, {} footprints, {} 3D files, {:.2} MB",
+        file.display(),
+        shared.symbols,
+        shared.footprints,
+        shared.models,
+        shared.bytes.len() as f64 / 1e6
+    );
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Looks through all libraries, those inside the program included.
