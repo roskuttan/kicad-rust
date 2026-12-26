@@ -239,7 +239,17 @@ fn web(address: &str, from: usize, length: usize) -> Result<Vec<u8>> {
     if length == 0 {
         return Ok(Vec::new());
     }
-    let failed = |e: ureq::Error| Error::other(format!("{address}: {e}"));
+    let failed = |e: ureq::Error| {
+        let host = address.split('/').nth(2).unwrap_or(address);
+        Error::other(match e {
+            ureq::Error::StatusCode(404 | 410) => format!("{host} has no such file"),
+            ureq::Error::StatusCode(code) => format!("{host} refuses it (code {code})"),
+            ureq::Error::Tls(_) | ureq::Error::Rustls(_) => {
+                format!("{host} cannot be trusted ({e})")
+            }
+            _ => format!("{host} cannot be reached. Are you online?"),
+        })
+    };
     let range = format!("bytes={from}-{}", from + length - 1);
     let mut answer = AGENT.get(address).header("Range", range).call().map_err(failed)?;
     // A server that knows no parts sends all of it.
