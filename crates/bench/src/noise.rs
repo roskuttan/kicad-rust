@@ -30,7 +30,7 @@ const FROM: f64 = 1e4;
 const TO: f64 = 1e8;
 const PER_DECADE: f64 = 24.0;
 /// Above this, chips live from what is inside of them and of their packages.
-const ABOVE: f64 = 3e7;
+pub const ABOVE: f64 = 3e7;
 /// The part of its most that a chip takes in one step.
 const STEP: f64 = 0.5;
 /// How often regulators switch if it isn't known.
@@ -85,6 +85,8 @@ pub struct Ripple {
     pub amps: f64,
     /// How much the voltage goes up and down at its largest capacitor.
     pub volts: f64,
+    /// The voltage there over one turn, around its middle.
+    pub wave: Vec<f32>,
     /// The chip that sees the most of it.
     pub at: Option<(u32, f64)>,
 }
@@ -318,9 +320,9 @@ fn pulse(amps: f64, more: f64, duty: f64) -> Vec<f64> {
     (0..TURN).map(at).collect()
 }
 
-/// How far a voltage goes up and down, from a current with a shape through `ohms` at each frequency
+/// A voltage over one turn, from a current with a shape through `ohms` at each frequency
 /// of a grid.
-fn swing(shape: &[f64], hertz: f64, grid: &[f64], ohms: &[Complex]) -> f64 {
+fn wave(shape: &[f64], hertz: f64, grid: &[f64], ohms: &[Complex]) -> Vec<f64> {
     let mut volts = vec![0.0; TURN];
     let last = ((TO / hertz) as usize).min(TURN / 4);
     for k in 1..=last {
@@ -341,6 +343,11 @@ fn swing(shape: &[f64], hertz: f64, grid: &[f64], ohms: &[Complex]) -> f64 {
             *v += made.re * cos - made.im * sin;
         }
     }
+    volts
+}
+
+/// How far it goes up and down.
+fn swing(volts: &[f64]) -> f64 {
     let most = volts.iter().copied().fold(f64::MIN, f64::max);
     most - volts.iter().copied().fold(f64::MAX, f64::min)
 }
@@ -583,12 +590,19 @@ impl Bench<'_> {
         let ripples = pulses.into_iter().enumerate().map(|(k, p)| {
             let of = |j: usize| {
                 let ohms: Vec<Complex> = solved.iter().map(|s| s[loads.len() + k][j]).collect();
-                swing(&p.shape, p.ripple.hertz, hertz, &ohms)
+                wave(&p.shape, p.ripple.hertz, hertz, &ohms)
             };
             let seen = loads.iter().enumerate().map(|(j, l)| (web.places[l.0].0, of(j)));
+            let seen = seen.map(|(part, wave)| (part, swing(&wave), wave));
             let seen = seen.max_by(|a, b| a.1.total_cmp(&b.1));
-            let volts = if largest.is_some() { of(loads.len()) } else { seen.map_or(0.0, |s| s.1) };
-            Ripple { volts, at: seen, ..p.ripple }
+            let at = seen.as_ref().map(|s| (s.0, s.1));
+            let wave = match largest {
+                Some(_) => of(loads.len()),
+                None => seen.map_or(Vec::new(), |s| s.2),
+            };
+            let volts = if wave.is_empty() { 0.0 } else { swing(&wave) };
+            let wave = wave.into_iter().map(|v| v as f32).collect();
+            Ripple { volts, wave, at, ..p.ripple }
         });
         let ripples = ripples.collect();
         Some(Hum { net, volts, chips, ripples })
@@ -667,6 +681,7 @@ impl Bench<'_> {
             is_guess: told.is_none(),
             amps: swings,
             volts: 0.0,
+            wave: Vec::new(),
             at: None,
         };
         Some((ripple, shape))
@@ -770,7 +785,7 @@ mod tests {
     fn swing_through_a_resistor() {
         let grid: Vec<f64> = (0..=96).map(|i| 1e4 * 10_f64.powf(f64::from(i) / 24.0)).collect();
         let ohms = vec![Complex::from(0.1); grid.len()];
-        let volts = swing(&triangle(2.0, 0.3), 2e4, &grid, &ohms);
+        let volts = swing(&wave(&triangle(2.0, 0.3), 2e4, &grid, &ohms));
         assert!((volts - 0.2).abs() < 0.004, "{volts}");
     }
 }

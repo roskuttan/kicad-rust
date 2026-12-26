@@ -4,12 +4,14 @@
 use crate::app::{App, Command};
 use crate::course;
 use crate::document::{Document, Target};
+use crate::hum;
 use crate::icons::Icon;
 use crate::input::Key;
 use crate::line::Line;
+use crate::plot::{seconds, volts};
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, Ui, id, text};
-use ecad_bench::{Course, Fed, Hot, Note, Rail, Report, Settings, Story, amps, three};
+use ecad_bench::{Course, During, Fed, Hot, Note, Rail, Report, Settings, Story, amps, three};
 use ecad_board::{Board, Layer, NetId};
 use ecad_geom::{Pt, pt};
 use ecad_project::Picture;
@@ -206,14 +208,6 @@ impl Power {
 
 fn watts(watts: f64) -> String {
     amps(watts).replace('A', "W")
-}
-
-fn volts(volts: f64) -> String {
-    amps(volts).replace('A', "V")
-}
-
-fn seconds(seconds: f64) -> String {
-    amps(seconds).replace('A', "s")
 }
 
 /// What a supply does over time.
@@ -518,11 +512,8 @@ impl Power {
                 let few = self.shown(List::Notes, report.notes.len());
                 for (i, note) in report.notes[..few].iter().enumerate() {
                     let was_clicked = self.note(ui, at, &mut y, i, note);
-                    let course = note.net.and_then(|net| course_of(report, net));
-                    let course = course.filter(|_| self.picked == Some(i) && note.during.is_some());
-                    if let Some(course) = course {
-                        y += 4.0;
-                        course::show(ui, at.inset(14.0, 0.0), &mut y, course, note.during, label);
+                    if self.picked == Some(i) {
+                        self.drawing(ui, at.inset(14.0, 0.0), &mut y, report, note, label);
                     }
                     if was_clicked {
                         goal = match (note.part, note.net) {
@@ -567,7 +558,9 @@ impl Power {
             self.rails.clear();
             for r in &rails[..self.shown(List::Rails, rails.len())] {
                 let course = course_of(report, r.net);
-                let is_watched = course.is_some() && watched.as_deref() == Some(own_name(r.net));
+                let hum = hum::of(&report.noise, r.net);
+                let can_open = course.is_some() || hum.is_some();
+                let is_watched = can_open && watched.as_deref() == Some(own_name(r.net));
                 let lost = r.lost.filter(|l| l.0 > 0.01 * r.volts.abs() && is_there(l.1));
                 let mut words: Vec<String> = Vec::new();
                 match course.map(|c| c.1.up) {
@@ -590,7 +583,7 @@ impl Power {
                 let (body, small) =
                     (text(theme::BODY, theme::TEXT), text(theme::SMALL, theme::QUIET));
                 let sign = inner.cut_left(16.0);
-                if course.is_some() {
+                if can_open {
                     let icon = if is_watched { Icon::Below } else { Icon::After };
                     ui.icon(Area { h: theme::ROW, ..sign }, icon, 14.0, theme::QUIET);
                 }
@@ -604,16 +597,30 @@ impl Power {
                     let line = Area { y: inner.y - 4.0, h: STEP, ..inner };
                     ui.text(line, Side::Left, &words.join(", "), small);
                 }
-                let Some((story, course)) = course.filter(|_| is_watched) else { continue };
+                if !is_watched {
+                    continue;
+                }
                 y += 2.0;
                 let place = at.inset(14.0, 0.0);
-                course::show(ui, place, &mut y, (story, course), None, label);
-                let first = story.plugged.iter().find(|p| p.net == r.net).map_or(0.0, |p| p.peak);
-                if first > 1.5 * r.most {
-                    let words = format!("Takes up to {} at first.", amps(first));
-                    let place = Area { y, h: STEP, ..place };
-                    ui.text(place, Side::Left, &words, small);
-                    y += STEP + GAP;
+                if let Some((story, course)) = course {
+                    course::show(ui, place, &mut y, (story, course), None, label);
+                    let own = story.plugged.iter().find(|p| p.net == r.net);
+                    let first = own.map_or(0.0, |p| p.peak);
+                    if first > 1.5 * r.most {
+                        let words = format!("Takes up to {} at first.", amps(first));
+                        let place = Area { y, h: STEP, ..place };
+                        ui.text(place, Side::Left, &words, small);
+                        y += STEP + GAP;
+                    }
+                }
+                if let Some(hum) = hum {
+                    let parts = doc.selection.iter().filter_map(|t| match t {
+                        Target::Part(part) => Some(*part),
+                        _ => None,
+                    });
+                    let mut parts = parts.filter(|p| hum.chips.iter().any(|c| c.part == *p));
+                    let hum = (&report.noise, hum);
+                    hum::show(ui, place, &mut y, hum, None, parts.next(), label);
                 }
             }
             self.rest(ui, at, &mut y, List::Rails, rails.len());
@@ -744,6 +751,31 @@ impl Power {
             self.picked = if is_picked { None } else { Some(i) };
         }
         clicked && !is_picked
+    }
+
+    /// What a note tells about, over time or over frequency.
+    fn drawing(
+        &self,
+        ui: &mut Ui,
+        area: Area,
+        y: &mut f32,
+        report: &Report,
+        note: &Note,
+        name: impl Fn(u32) -> String,
+    ) {
+        let (Some(net), Some(during)) = (note.net, note.during) else { return };
+        match during {
+            During::Start | During::Burst => {
+                let Some(course) = course_of(report, net) else { return };
+                *y += 4.0;
+                course::show(ui, area, y, course, Some(during), name);
+            }
+            During::Steps | During::Switching => {
+                let Some(hum) = hum::of(&report.noise, net) else { return };
+                *y += 4.0;
+                hum::show(ui, area, y, (&report.noise, hum), Some(during), note.part, name);
+            }
+        }
     }
 
     /// How much of this to believe.

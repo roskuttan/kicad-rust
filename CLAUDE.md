@@ -66,7 +66,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Autorouter | No fast tracks over gaps in the ground and a faster search (both in work), 12-layer boards, graphics card, blind vias, numbers against other routers |
 | Placement | Smaller new boards, capacitors on the back under large chips (both in work) |
 | Router | Several tracks side by side, parts that push tracks aside, BGA fanout |
-| Simulation | Interference (supply noise in the window next, then tolerances, crosstalk), lost voltage in colours, digital parts |
+| Simulation | Interference (tolerances next, then crosstalk), lost voltage in colours, digital parts |
 | Importers | The rest of PADS (its own files, schematics, libraries), then others by use; DXF in, STEP out |
 | Factory files | IPC-2581, ODB++, searchable text on boards |
 | Window | Kept blocks in the part chooser, fewer clicks |

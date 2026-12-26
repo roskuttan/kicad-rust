@@ -16,6 +16,10 @@ pub enum During {
     Start,
     /// All chips start to take their most at once.
     Burst,
+    /// A chip changes its current over and over, as fast as its supply likes least.
+    Steps,
+    /// A regulator switches its coil on and off.
+    Switching,
 }
 
 /// Something that looks wrong, or close to it.
@@ -89,11 +93,11 @@ impl Bench<'_> {
         let view = self.view();
         let mut out = Vec::new();
         for s in &noise.supplies {
-            let mut add = |part: u32, net: NetId, text: String| {
+            let mut add = |part: u32, net: NetId, during: During, text: String| {
                 out.push(Note {
                     part: Some(part),
                     net: Some(net),
-                    during: None,
+                    during: Some(during),
                     is_bad: false,
                     text,
                 });
@@ -126,7 +130,7 @@ impl Bench<'_> {
                     three(hertz * 1e-6),
                     three(ohms),
                 );
-                add(c.part, c.net, text);
+                add(c.part, c.net, During::Steps, text);
             }
             for r in s.ripples.iter().filter(|r| r.volts > RIPPLES * s.volts.abs()) {
                 let text = format!(
@@ -136,7 +140,7 @@ impl Bench<'_> {
                     of(r.volts),
                     view.name(r.part),
                 );
-                add(r.part, s.net, text);
+                add(r.part, s.net, During::Switching, text);
             }
         }
         out
