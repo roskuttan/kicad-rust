@@ -361,7 +361,8 @@ impl<'a> Router<'a> {
         let pin_of: HashMap<_, u32> = self.task.pins.iter().enumerate().filter_map(|(i, p)| Some((p.node?, i as u32))).collect();
         let mut kept: Vec<(u32, Vec<Wire>)> = nets.iter().map(|&n| (n, Vec::new())).collect();
         for (net, kept) in kept.iter_mut().filter(|_| is_same) {
-            for w in &old.routes[*net as usize].wires {
+            // With thinner lines there may be more pairs than before. Their ends are not known here.
+            for w in old.routes.get(*net as usize).iter().flat_map(|r| &r.wires) {
                 let mut w = Wire { spans: OnceLock::new(), ..w.clone() };
                 let mut is_known = true;
                 for p in w.pins.iter_mut().flatten() {
