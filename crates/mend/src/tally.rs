@@ -40,9 +40,4 @@ impl Tally {
     pub fn sum(&self) -> usize {
         self.0.values().sum()
     }
-
-    /// Whether everything that is wrong here was already wrong there.
-    pub fn is_within(&self, old: &Tally) -> bool {
-        self.0.iter().all(|(key, n)| *n <= old.count(key))
-    }
 }

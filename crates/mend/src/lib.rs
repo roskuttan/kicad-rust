@@ -4,28 +4,28 @@
 //! only counts if the mistake is gone and nothing else is wrong that was not before. So nobody has
 //! to trust it, and it can be shown before anyone takes it.
 
+mod change;
+mod lay;
 mod strand;
 mod tally;
 
-use ecad_autoroute::route_task;
-use ecad_autoroute::task::Task;
-use ecad_board::{Board, EditError, NetId};
+use change::Change;
+use ecad_board::{Board, Edit, EditError, NetId};
 use ecad_compute::{Compute, Watch};
 use ecad_connect::settle_nets;
-use ecad_drc::{Decisions, Finding, Kind, check_with};
-use ecad_geom::Nm;
-use ecad_rules::Rules;
+use ecad_drc::{Decisions, Finding, Kind, check_settled};
+use ecad_geom::{Nm, Pt, Rect};
 use ecad_sexpr::NodeId;
-use ecad_shape::Places;
 use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
 use tally::{Tally, key, matters};
 
 /// What a repair is called where one can take it back.
 pub const LABEL: &str = "Repair";
-/// A via is worth this much track, in nanometres, when repairs are compared.
-const VIA: f64 = 3e6;
-/// A way around that is this much longer is no repair any more, in nanometres and as a factor.
-const LONGEST: (f64, f64) = (30e6, 4.0);
+/// How much longer one line of a pair may get if it is mended alone, in millimetres and as a factor.
+const PAIR: (f64, f64) = (1.0, 1.1);
+/// So many mistakes that a repair makes itself may be repaired after it.
+const FOLLOWERS: usize = 2;
 
 /// A repaired board.
 #[derive(Clone, Debug)]
@@ -78,6 +78,8 @@ enum Way {
     /// These go, and nothing comes instead.
     Without(NodeId),
     Width(NodeId, Nm),
+    /// Both lines of a pair go, and come again side by side.
+    Pair([NetId; 2]),
 }
 
 /// Knows what is wrong with a board, and repairs it.
@@ -86,20 +88,26 @@ pub struct Mender {
     board: Board,
     /// The same with the nets that touching gives to tracks.
     settled: Board,
-    decisions: Decisions,
+    decisions: Arc<Decisions>,
     findings: Vec<Finding<Kind>>,
     tally: Tally,
+    /// Something was repaired already, and what follows belongs to the same step.
+    is_begun: bool,
 }
 
 impl Mender {
     /// Looks at a board. Its copper areas should be up to date.
     pub fn new(board: Board) -> Mender {
-        let decisions = Decisions::of(&board);
+        let decisions = Arc::new(Decisions::of(&board));
+        Mender::with(board, decisions, false)
+    }
+
+    fn with(board: Board, decisions: Arc<Decisions>, is_begun: bool) -> Mender {
         let mut settled = board.clone();
         settle_nets(&mut settled);
-        let findings = check_with(board.clone(), None, &decisions, false).findings;
+        let findings = check_settled(&settled, None, &decisions, false).findings;
         let tally = Tally::of(&findings);
-        Mender { board, settled, decisions, findings, tally }
+        Mender { board, settled, decisions, findings, tally, is_begun }
     }
 
     pub fn board(&self) -> &Board {
@@ -118,7 +126,9 @@ impl Mender {
         compute: &Compute,
         watch: &Watch,
     ) -> Result<Mend, Refusal> {
-        self.after(f, compute, watch).map(|(mend, _)| mend)
+        let after = self.after(f, compute, watch, FOLLOWERS)?;
+        let change = Change::between(&self.settled, &after.settled);
+        Ok(self.told(change, after))
     }
 
     /// Repairs one thing after the other, all in one step, and tells what stays and why.
@@ -134,9 +144,11 @@ impl Mender {
             let next = self.findings().find(|f| !tried.contains(&key(f))).cloned();
             let Some(f) = next else { break };
             watch.set(total.saturating_sub(self.findings().count() as u32) + left.len() as u32, total);
-            match self.after(&f, compute, watch) {
-                Ok((mend, after)) => {
-                    done.push(Done { finding: f, words: mend.words, settled: mend.settled });
+            match self.after(&f, compute, watch, FOLLOWERS) {
+                Ok(after) => {
+                    let change = Change::between(&self.settled, &after.settled);
+                    let settled = self.tally.sum() - after.tally.sum();
+                    done.push(Done { finding: f, words: change.words(), settled });
                     self = after;
                 }
                 Err(why) => {
@@ -150,36 +162,51 @@ impl Mender {
         (self, done, left)
     }
 
+    fn told(&self, change: Change, after: Mender) -> Mend {
+        let words = change.words();
+        let settled = self.tally.sum() - after.tally.sum();
+        Mend { board: after.board, words, gone: change.gone, new: change.new, settled }
+    }
+
+    /// The board without this finding. What a repair spoils itself may be repaired as well, up to
+    /// `followers` times.
     fn after(
         &self,
         f: &Finding<Kind>,
         compute: &Compute,
         watch: &Watch,
-    ) -> Result<(Mend, Mender), Refusal> {
-        let mut why = Refusal::NoWay;
+        followers: usize,
+    ) -> Result<Mender, Refusal> {
+        let mut pair = None;
         for group in self.ways(f)? {
-            let mut best: Option<(f64, Mend, Mender)> = None;
+            let mut best: Option<(f64, Mender)> = None;
             for way in group {
                 if watch.is_stopped() {
                     return Err(Refusal::NoWay);
                 }
-                let (mend, after, cost) = match self.attempt(&way, f, compute, watch) {
-                    Ok(Ok(found)) => found,
-                    Ok(Err(new)) => {
-                        why = if new == Refusal::Pair { new } else { why };
+                let after = match self.attempt(&way, f, compute, watch, followers) {
+                    Ok(after) => after,
+                    Err(No::NoWay) => continue,
+                    Err(No::Pair(nets)) => {
+                        pair = Some(nets);
                         continue;
                     }
-                    Err(_) => continue,
                 };
-                if best.as_ref().is_none_or(|b| cost < b.0) {
-                    best = Some((cost, mend, after));
+                let change = Change::between(&self.settled, &after.settled);
+                let cost = change.cost();
+                if !change.is_detour() && best.as_ref().is_none_or(|b| cost < b.0) {
+                    best = Some((cost, after));
                 }
             }
-            if let Some((_, mend, after)) = best {
-                return Ok((mend, after));
+            if let Some((_, after)) = best {
+                return Ok(after);
             }
         }
-        Err(why)
+        let nets = pair.ok_or(Refusal::NoWay)?;
+        if [nets[0], nets[1]].into_iter().any(|n| self.free_copper(n).len() < self.copper_of(n)) {
+            return Err(Refusal::Pair);
+        }
+        self.attempt(&Way::Pair(nets), f, compute, watch, followers).map_err(|_| Refusal::Pair)
     }
 
     /// What could be done, the smallest changes first. Of each group the best one is wanted.
@@ -239,17 +266,27 @@ impl Mender {
         let strands: Vec<Vec<NodeId>> =
             free.iter().map(|c| strand::strand(&self.settled, c.node)).collect();
         ways.push(strands.iter().cloned().map(Way::Anew).collect());
-        let whole = |net: NetId| -> Vec<NodeId> {
-            let tracks = self.settled.tracks.iter().filter(|t| t.net == net && !t.locked);
-            let vias = self.settled.vias.iter().filter(|v| v.net == net && !v.locked);
-            tracks.map(|t| t.node).chain(vias.map(|v| v.node)).collect()
-        };
         if strands.len() > 1 {
             ways.push(vec![Way::Anew(strands.concat())]);
         }
         let nets: BTreeSet<NetId> = free.iter().map(|c| c.net).collect();
-        ways.push(nets.iter().map(|&n| Way::Anew(whole(n))).collect());
+        ways.push(nets.iter().map(|&n| Way::Anew(self.free_copper(n))).collect());
+        if nets.len() > 1 {
+            ways.push(vec![Way::Anew(nets.iter().flat_map(|&n| self.free_copper(n)).collect())]);
+        }
         Ok(ways)
+    }
+
+    /// The tracks and vias of a net that are not locked.
+    fn free_copper(&self, net: NetId) -> Vec<NodeId> {
+        let tracks = self.settled.tracks.iter().filter(|t| t.net == net && !t.locked);
+        let vias = self.settled.vias.iter().filter(|v| v.net == net && !v.locked);
+        tracks.map(|t| t.node).chain(vias.map(|v| v.node)).collect()
+    }
+
+    fn copper_of(&self, net: NetId) -> usize {
+        let tracks = self.settled.tracks.iter().filter(|t| t.net == net).count();
+        tracks + self.settled.vias.iter().filter(|v| v.net == net).count()
     }
 
     fn copper(&self, node: NodeId) -> Option<Copper> {
@@ -269,77 +306,113 @@ impl Mender {
         net.filter(|n| *n != NetId::NONE)
     }
 
-    /// Tries a way out. Gives what it costs, if it settles the finding and harms nothing.
+    /// Tries a way out. It counts if it settles the finding and harms nothing.
     fn attempt(
         &self,
         way: &Way,
         f: &Finding<Kind>,
         compute: &Compute,
         watch: &Watch,
-    ) -> Result<Result<(Mend, Mender, f64), Refusal>, EditError> {
-        let mut board = self.board.clone();
-        let (gone, nets): (Vec<NodeId>, BTreeSet<NetId>) = match way {
-            Way::Anew(all) => {
-                let nets = all.iter().filter_map(|&n| self.copper(n)).map(|c| c.net);
-                (all.clone(), nets.collect())
-            }
-            Way::Join(net) => (Vec::new(), BTreeSet::from([*net])),
-            Way::Without(node) => (vec![*node], BTreeSet::new()),
-            Way::Width(..) => Default::default(),
-        };
-        if let Way::Width(node, width) = *way {
-            board.edit(LABEL, |e| e.set_width(node, width))?;
+        followers: usize,
+    ) -> Result<Mender, No> {
+        let own = key(f);
+        let mut after = self.changed(way, f, compute, watch)?;
+        if after.tally.count(&own) >= self.tally.count(&own) {
+            return Err(No::NoWay);
         }
-        if !gone.is_empty() {
-            board.edit(LABEL, |e| e.delete(&gone))?;
-        }
-        let is_begun = !gone.is_empty() || matches!(way, Way::Width(..));
-        let before: HashSet<NodeId> = copper_of(&board).collect();
-        if !nets.is_empty() {
-            let laid = match route_only(&board, &nets, compute, watch) {
-                Ok(laid) => laid,
-                Err(why) => return Ok(Err(why)),
+        for left in (0..=followers).rev() {
+            let spoiled = |f: &&Finding<Kind>| {
+                let k = key(f);
+                after.tally.count(&k) > self.tally.count(&k)
             };
-            let names = board.nets.clone();
-            if is_begun {
-                board.edit_along(LABEL, |e| laid.store(e, &names))?;
-            } else if laid.tracks.is_empty() && laid.vias.is_empty() {
-                return Ok(Err(Refusal::NoWay));
-            } else {
-                board.edit(LABEL, |e| laid.store(e, &names))?;
+            let Some(f) = after.findings().find(spoiled) else { return Ok(after) };
+            if left == 0 {
+                break;
             }
+            after = after.after(f, compute, watch, 0).map_err(|_| No::NoWay)?;
+        }
+        Err(No::NoWay)
+    }
+
+    fn changed(
+        &self,
+        way: &Way,
+        f: &Finding<Kind>,
+        compute: &Compute,
+        watch: &Watch,
+    ) -> Result<Mender, No> {
+        let mut board = self.board.clone();
+        let mut is_begun = self.is_begun;
+        let mut edit = |board: &mut Board, f: &dyn Fn(&mut Edit) -> Result<(), EditError>| {
+            let done = if is_begun { board.edit_along(LABEL, f) } else { board.edit(LABEL, f) };
+            is_begun = true;
+            done.map_err(|_| No::NoWay)
+        };
+        let gone: Vec<NodeId> = match way {
+            Way::Anew(all) => all.clone(),
+            Way::Without(node) => vec![*node],
+            Way::Pair(nets) => nets.iter().flat_map(|&n| self.free_copper(n)).collect(),
+            Way::Join(_) | Way::Width(..) => Vec::new(),
+        };
+        if !gone.is_empty() {
+            edit(&mut board, &|e| e.delete(&gone))?;
+        }
+        if let Way::Width(node, width) = *way {
+            edit(&mut board, &|e| e.set_width(node, width))?;
+        }
+        let nets: BTreeSet<NetId> = match way {
+            Way::Anew(_) => gone.iter().filter_map(|&n| self.copper(n)).map(|c| c.net).collect(),
+            Way::Join(net) => BTreeSet::from([*net]),
+            Way::Pair(_) | Way::Without(_) | Way::Width(..) => BTreeSet::new(),
+        };
+        let mut settled = board.clone();
+        settle_nets(&mut settled);
+        let laid = if let Way::Pair(nets) = *way {
+            compute.pool.install(|| lay::lay_pair(&settled, nets, watch))
+        } else if nets.is_empty() {
+            Default::default()
+        } else {
+            let place = Rect::of(self.ends_of(&gone).into_iter().chain([f.at]));
+            let is_loose = f.kind == Kind::StarvedThermal;
+            let laid = compute.pool.install(|| lay::lay(&settled, &nets, place, is_loose, watch));
+            // A short piece of one line may be mended alone, but no more.
+            let (new, old) = (laid.copper.length(), self.length_of(&gone));
+            if let Some(pair) = laid.pair.filter(|_| new > old * PAIR.1 + PAIR.0) {
+                return Err(No::Pair(pair));
+            }
+            laid.copper
+        };
+        if !laid.tracks.is_empty() || !laid.vias.is_empty() {
+            let names = settled.nets.clone();
+            edit(&mut board, &|e| laid.store(e, &names))?;
+        } else if matches!(way, Way::Join(_)) {
+            return Err(No::NoWay);
         }
         if !board.zones.is_empty() {
             let poured = ecad_fill::refill(board.clone());
-            board.edit_along("Fill zones", |e| poured.store(e))?;
+            edit(&mut board, &|e| poured.store(e))?;
         }
-
-        let findings = check_with(board.clone(), None, &self.decisions, false).findings;
-        let tally = Tally::of(&findings);
-        let own = key(f);
-        if tally.count(&own) >= self.tally.count(&own) || !tally.is_within(&self.tally) {
-            return Ok(Err(Refusal::NoWay));
-        }
-        let mut new: Vec<NodeId> = copper_of(&board).filter(|n| !before.contains(n)).collect();
-        let (old_size, new_size) = (size(&self.board, &gone), size(&board, &new));
-        let [was, is] = [old_size, new_size].map(|s| s.length + VIA * s.vias as f64);
-        if !gone.is_empty() && is > was * LONGEST.1 + LONGEST.0 {
-            return Ok(Err(Refusal::NoWay));
-        }
-        let mut gone = gone;
-        if let Way::Width(node, _) = *way {
-            (gone, new) = (vec![node], vec![node]);
-        }
-        let names: Vec<&str> =
-            nets.iter().map(|n| self.settled.nets.get(n.0 as usize).map_or("", |n| short(n))).collect();
-        let words = words(way, &names.join(" and "), old_size, new_size);
-        let settled = self.tally.sum() - tally.sum();
-        let mut again = board.clone();
-        settle_nets(&mut again);
-        let decisions = self.decisions.clone();
-        let after = Mender { board: board.clone(), settled: again, decisions, findings, tally };
-        Ok(Ok((Mend { board, words, gone, new, settled }, after, is - was)))
+        Ok(Mender::with(board, self.decisions.clone(), true))
     }
+
+    fn ends_of(&self, nodes: &[NodeId]) -> Vec<Pt> {
+        let tracks = self.settled.tracks.iter().filter(|t| nodes.contains(&t.node));
+        let vias = self.settled.vias.iter().filter(|v| nodes.contains(&v.node));
+        tracks.flat_map(|t| [t.start, t.end]).chain(vias.map(|v| v.position)).collect()
+    }
+
+    /// Millimetres of track.
+    fn length_of(&self, nodes: &[NodeId]) -> f64 {
+        let tracks = self.settled.tracks.iter().filter(|t| nodes.contains(&t.node));
+        tracks.map(|t| t.start.distance(t.end)).sum::<f64>() / 1e6
+    }
+}
+
+/// Why a way out does not work.
+enum No {
+    NoWay,
+    /// It would tear a fast pair apart.
+    Pair([NetId; 2]),
 }
 
 /// A repair among many.
@@ -354,81 +427,4 @@ struct Copper {
     node: NodeId,
     net: NetId,
     is_locked: bool,
-}
-
-#[derive(Clone, Copy)]
-struct Size {
-    length: f64,
-    tracks: usize,
-    vias: usize,
-}
-
-fn copper_of(board: &Board) -> impl Iterator<Item = NodeId> + '_ {
-    board.tracks.iter().map(|t| t.node).chain(board.vias.iter().map(|v| v.node))
-}
-
-fn size(board: &Board, nodes: &[NodeId]) -> Size {
-    let nodes: HashSet<NodeId> = nodes.iter().copied().collect();
-    let tracks: Vec<_> = board.tracks.iter().filter(|t| nodes.contains(&t.node)).collect();
-    Size {
-        length: tracks.iter().map(|t| t.start.distance(t.end)).sum(),
-        tracks: tracks.len(),
-        vias: board.vias.iter().filter(|v| nodes.contains(&v.node)).count(),
-    }
-}
-
-/// Lays what some nets lack around everything that is there.
-fn route_only(
-    board: &Board,
-    nets: &BTreeSet<NetId>,
-    compute: &Compute,
-    watch: &Watch,
-) -> Result<ecad_autoroute::Copper, Refusal> {
-    compute.pool.install(|| {
-        let places = Places::new(board);
-        let rules = Rules::load(board, &places);
-        let mut task = Task::new(board, &rules, &places);
-        let is_ours = |n: &u32| nets.contains(&NetId(*n));
-        if task.pairs.iter().any(|p| p.is_fast && p.nets.iter().any(is_ours)) {
-            return Err(Refusal::Pair);
-        }
-        // The router needs every place that it has to reach to be on the board.
-        let is_off = |p: &ecad_autoroute::task::Pin| is_ours(&p.net) && !task.bounds.contains(p.center.round());
-        if task.pins.iter().any(is_off) {
-            return Err(Refusal::NoWay);
-        }
-        // The others stay as they are, and in the way.
-        let others = |i: usize| !nets.contains(&NetId(i as u32));
-        task.nets.iter_mut().enumerate().filter(|(i, _)| others(*i)).for_each(|(_, n)| n.pins.clear());
-        task.pairs.clear();
-        let mut copper = route_task(task, board, &rules, &watch.part(), false).copper;
-        copper.tracks.retain(|t| nets.contains(&t.net));
-        copper.vias.retain(|v| nets.contains(&v.net));
-        Ok(copper)
-    })
-}
-
-/// The last part of a net's name.
-fn short(name: &str) -> &str {
-    name.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or(name)
-}
-
-fn words(way: &Way, net: &str, old: Size, new: Size) -> String {
-    let is_none = |s: Size| s.tracks + s.vias == 0;
-    let mm = |v: f64| format!("{:.1} mm", v / 1e6);
-    if is_none(new) && old.vias == 0 && old.length < 1e5 {
-        return "Takes away a tiny rest of a track, which nothing needs.".to_owned();
-    }
-    let vias = |n: usize| if n == 1 { "1 via".to_owned() } else { format!("{n} vias") };
-    let sized = |s: Size| match (s.tracks, s.vias) {
-        (0, n) => vias(n),
-        (_, 0) => format!("{} of track", mm(s.length)),
-        (_, n) => format!("{} of track and {}", mm(s.length), vias(n)),
-    };
-    match way {
-        Way::Width(_, w) => format!("Makes the track {} mm wide.", *w as f64 / 1e6),
-        _ if is_none(new) => format!("Takes away {}, which nothing needs.", sized(old)),
-        _ if is_none(old) => format!("Joins {net} with {}.", sized(new)),
-        _ => format!("Lays {net} anew here: {} instead of {}.", sized(new), sized(old)),
-    }
 }
