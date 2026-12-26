@@ -270,6 +270,21 @@ const WORDS: &[(Command, &[Origin], &[&str])] = &[
     ),
     (Command::Live, &[KiCad, OrCad], &["Transient"]),
     (Command::Live, &[Altium], &["Mixed Simulation"]),
+    (
+        Command::Analyzer,
+        &[],
+        &[
+            "VNA",
+            "Smith chart",
+            "S-parameters",
+            "S11",
+            "S21",
+            "Antenna",
+            "Matching",
+            "RF",
+            "Impedance",
+        ],
+    ),
     (Command::Around, &[], &["Decoupling", "Pull-up", "Connect chips", "Missing parts"]),
     (
         Command::Blocks,

@@ -71,7 +71,7 @@ fn says_style() -> TextStyle {
 pub(crate) struct Marks {
     /// The chosen ones have a title.
     pub dots: Vec<([f32; 2], Color, Option<String>)>,
-    lines: Vec<(Vec<[f32; 2]>, Color)>,
+    pub lines: Vec<(Vec<[f32; 2]>, Color)>,
 }
 
 pub(crate) fn color_of(level: Level) -> Color {

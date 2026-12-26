@@ -9,6 +9,14 @@
 
 - `ecad_antenna::coils` finds coils for NFC, `ecad_fields::Coil` calculates them. They are far smaller than the wave (22 m), so no wave is followed: each track is cut into strips, and the current spreads among them by what they induce in each other (Neumann's integral). Copper nearby is a grid of whirls of current. Half a second for a coil.
 
+## In the window
+F12 or "Network analyzer" (`crates/app/src/analyzer.rs`, `smith.rs`). It lists the antennas it finds and measures the first one. A click on a pad measures that pad, and a second one with Shift the way between both. The band is a guess unless a name tells it, so another one is a click away. A `.s1p` or `.s2p` file dropped on the window is laid over it as dots; the maker's file of a bought antenna has a button of its own.
+- The words are those of the command: both take them from `crates/vna/src/words.rs` and `coil.rs`. Change them there.
+- A coil shows the ohms between its ends instead of the Smith chart, and has a field for the capacitor inside its chip.
+- Lines and bought antennas are measured anew after each change of the board. Copper takes 15 to 60 s, or 90 s at 433 MHz, so its answer stays, is said to be old, and "Calculate again" starts it.
+- How sure it is always stands below the values. Keep it there.
+- Only one of F7, F10, F11 and F12 is open at a time.
+
 ## Choices
 - An antenna is found by the name of its footprint, or as tracks of a radio net that go on for 5 mm without any ground.
 - An antenna to buy has no shape on the board. Its maker's file (`--antenna`) takes the place of the calculation; without one it counts as perfect, and that is said.

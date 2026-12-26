@@ -395,6 +395,9 @@ impl App {
             if self.power.open {
                 self.power_up_or_not();
             }
+            if self.analyzer.open {
+                self.analyzer_or_not();
+            }
             self.drop_tool();
             self.select(Vec::new());
         } else {

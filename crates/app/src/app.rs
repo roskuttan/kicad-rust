@@ -2,6 +2,7 @@
 
 use crate::add_parts::{self, Adding};
 use crate::advice::Advice;
+use crate::analyzer::Analyzer;
 use crate::around::Around;
 use crate::arrival::{self, Arrival};
 use crate::asked::Asked;
@@ -105,6 +106,8 @@ pub enum Request {
     ChooseDrawing(Option<PathBuf>),
     /// Wants the program of a processor, as `Event::File`. Starts in this folder.
     ChooseProgram(Option<PathBuf>),
+    /// A file of a network analyzer.
+    ChooseMeasured(Option<PathBuf>),
     /// Wants files with parts, each as `Event::File`.
     ChooseParts,
     /// Wants a folder with designs of another program, as `Event::File`.
@@ -213,6 +216,7 @@ commands! {
     Check "Look for mistakes" "F7",
     Simulate "Power the board up, and see how warm it gets" "F10",
     Live "Switch the board on and try it out" "F11",
+    Analyzer "Measure antennas and lines, as a network analyzer does" "F12",
     Usual "Choose the usual footprints for all parts" "Shift U",
     Tidy "Tidy up the page" "Shift T",
     Around "Draw what a chip needs, or join two" "Shift A",
@@ -261,7 +265,7 @@ impl Command {
                 self,
                 Track | Pair | Lengths | Route | Arrange | NextLoose | Loose | Make | Fill
             )
-            || matches!(self, Simulate | Live)
+            || matches!(self, Simulate | Live | Analyzer)
     }
 
     pub(crate) fn is_for_schematic(self) -> bool {
@@ -296,7 +300,7 @@ impl Command {
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
             || matches!(self, What | AddParts | Bring | MakePart | Guide | Script | Check)
             || matches!(self, Route | Compare | Arrange | Look | Signal | Print | Simulate)
-            || self == Live;
+            || matches!(self, Live | Analyzer);
         !looks
     }
 
@@ -314,7 +318,7 @@ impl Command {
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack | Panels)
             || matches!(self, OpenSheet | SheetAbove | NextSheet | PreviousSheet | SelectNet)
             || matches!(self, Loose | NextLoose | Check | Guide | Units | Pointer | Simulate)
-            || self == Live;
+            || matches!(self, Live | Analyzer);
         views
             || matches!(self, New | Open | Window | Start | Search | Save | Copy | Reload)
             || matches!(
@@ -452,6 +456,7 @@ pub struct App {
     pub checks: Checks,
     pub(crate) repairs: Repairs,
     pub power: Power,
+    pub(crate) analyzer: Analyzer,
     pub live: Live,
     pub(crate) numbering: Option<Numbering>,
     pub(crate) naming: Option<crate::naming::Naming>,
@@ -573,6 +578,7 @@ impl App {
             checks: Checks::default(),
             repairs: Repairs::default(),
             power: Power::default(),
+            analyzer: Analyzer::default(),
             live: Live::default(),
             numbering: None,
             naming: None,
@@ -733,6 +739,7 @@ impl App {
         self.doc = Some(doc);
         self.forget_checks();
         self.forget_power();
+        self.forget_analyzer();
         self.forget_live();
         self.saving = None;
         self.auto = Auto::default();
@@ -1057,9 +1064,13 @@ impl App {
                 if self.checks.open && self.live.open {
                     self.plug_in_or_not();
                 }
+                if self.checks.open && self.analyzer.open {
+                    self.analyzer_or_not();
+                }
             }
             Command::Simulate => self.power_up_or_not(),
             Command::Live => self.plug_in_or_not(),
+            Command::Analyzer => self.analyzer_or_not(),
             Command::Fill => self.fill_copper(),
             Command::Route => self.route_all(),
             Command::Arrange => self.place_all(),
@@ -1178,6 +1189,7 @@ impl App {
         self.look_at_checks();
         self.look_at_repairs();
         self.look_at_power();
+        self.look_at_analyzer();
         self.look_at_live();
         self.look_at_new_parts();
         self.look_at_bringing();
@@ -1274,6 +1286,9 @@ impl App {
                 if ecad_bench::is_program(&path) {
                     return self.take_program(path);
                 }
+                if crate::analyzer::is_measured(&path) {
+                    return self.open_measured(&path);
+                }
                 if crate::plans::is_drawing(&path) {
                     return self.open_drawing(&path);
                 }
@@ -1339,6 +1354,7 @@ impl App {
             || self.asks_for_words()
             || self.scripts.has_focus()
             || self.power.is_typing()
+            || self.analyzer.is_typing()
             || self.live.is_typing()
             || self.types_length()
             || self.types_size()
@@ -1429,7 +1445,7 @@ impl App {
         }
         let clipboard = matches!(key, Key::Letter('c' | 'v' | 'x'));
         let types = self.power.is_typing() || self.live.is_typing();
-        let types = types || self.types_length() || self.types_size();
+        let types = types || self.types_length() || self.types_size() || self.analyzer.is_typing();
         let is_for_words = clipboard || !matches!(key, Key::Letter(l) if l != 'a');
         if types && self.palette.is_none() && (!mods.command || is_for_words) {
             return self.ui.input.keys.push(key);
@@ -1574,6 +1590,7 @@ impl App {
             (_, Key::F9) => Command::Script,
             (_, Key::F(10)) => Command::Simulate,
             (_, Key::F(11)) => Command::Live,
+            (_, Key::F(12)) => Command::Analyzer,
             (_, Key::Tab) => Command::Switch,
             (_, Key::Letter('h')) => Command::Panels,
             (_, Key::Letter('j')) => Command::NextLoose,
@@ -1655,6 +1672,7 @@ impl App {
         self.draw_hand();
         self.guide_marks();
         self.why_marks();
+        self.mark_analyzer();
         self.selection_box();
         self.interface(window);
         self.canvas();
@@ -2041,7 +2059,7 @@ impl App {
         let own = own.chain(self.time_to_keep_scripts()).chain(self.time_to_count());
         let own = own.chain(self.time_to_keep_work()).chain(self.time_to_lay());
         let own = own.chain(self.time_to_make()).chain(self.time_to_compare());
-        let own = own.chain(self.time_to_film());
+        let own = own.chain(self.time_to_film()).chain(self.time_to_analyze());
         notice.into_iter().chain(own).chain(self.time_to_follow()).reduce(f64::min)
     }
 }
