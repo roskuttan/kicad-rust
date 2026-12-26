@@ -39,8 +39,6 @@ pub(crate) enum Click {
     /// Goes back to the course.
     Course,
     EndCourse,
-    /// Shows the steps to a board one after the other, instead of all in one go.
-    Steps,
     /// Ends the work on the whole board.
     Stop,
 }
@@ -236,6 +234,7 @@ impl App {
                 Piece::Says(says),
                 Piece::Buttons(vec![
                     ("Make the files".to_owned(), Click::Run(Command::Make)),
+                    ("Try it out".to_owned(), Click::Run(Command::Live)),
                     ("See it in 3D".to_owned(), Click::Run(Command::Space)),
                     ("Smaller or cheaper".to_owned(), Click::Run(Command::Compare)),
                 ]),
@@ -251,7 +250,6 @@ impl App {
                 Piece::Buttons(vec![
                     ("Place the parts".to_owned(), Click::Run(Command::Arrange)),
                     ("Place and route".to_owned(), Click::Run(Command::Whole)),
-                    ("Step by step".to_owned(), Click::Steps),
                 ]),
             ];
         }
@@ -283,6 +281,9 @@ impl App {
                 command.map(|(l, c)| (l.to_owned(), Click::Run(c))).into_iter().collect();
             if next.act == Act::RouteAll {
                 row.push(("What I want".to_owned(), Click::Run(Command::Wanted)));
+            }
+            if next.act == Act::Make {
+                row.push(("Try it out".to_owned(), Click::Run(Command::Live)));
             }
             row.extend(next.lesson.map(learn));
             all.push(Piece::Buttons(row));
@@ -505,7 +506,6 @@ impl App {
             Some(Click::Act) => self.do_task(),
             Some(Click::Course) => self.guide.stage = None,
             Some(Click::EndCourse) => self.end_course(),
-            Some(Click::Steps) => self.guide.stage = self.guide.at(),
             Some(Click::Stop) => self.stop_whole(),
         }
     }
