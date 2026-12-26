@@ -45,11 +45,48 @@ fn escape(board: &mut Board, part: &str, wish: &Escape) -> Escaped {
     out
 }
 
+/// How neat it is: pairs with both lines on one layer beside each other, of how many, and how many
+/// tracks on the same layer have to cross each other on their way on.
+fn neatness(board: &Board, out: &Escaped) -> String {
+    let pad = |p: Place| match p {
+        Place::Pad(f, i) => &board.footprints[f as usize].pads[i as usize],
+        _ => unreachable!(),
+    };
+    let part = match out.pads[0].0 {
+        Place::Pad(f, _) => f as usize,
+        _ => unreachable!(),
+    };
+    let mut exits = Vec::new();
+    for (place, fate) in &out.pads {
+        let Fate::Out(layer, at) = fate else { continue };
+        let net = pad(*place).net;
+        let others = board.footprints.iter().enumerate().filter(|(f, _)| *f != part);
+        let there = others.flat_map(|(_, f)| &f.pads).filter(|p| p.net == net).map(|p| p.position);
+        let target = there.min_by_key(|p| p.distance_sq(pad(*place).position));
+        exits.push((net, *layer, *at, target.unwrap_or(*at)));
+    }
+    let (mut pairs, mut near) = (0, 0);
+    let mut crossings = 0;
+    let side = |a: ecad_geom::Pt, b: ecad_geom::Pt, p: ecad_geom::Pt| (b - a).vec().cross((p - a).vec()) > 0.0;
+    for (i, a) in exits.iter().enumerate() {
+        for b in &exits[i + 1..] {
+            let name = |n: ecad_board::NetId| &board.nets[n.0 as usize];
+            if ecad_rules::pair_name(name(a.0)).is_some_and(|(_, other, _)| other == *name(b.0)) {
+                pairs += 1;
+                near += usize::from(a.1 == b.1 && a.2.distance(b.2) < f64::from(out.pitch) * 1.05);
+            }
+            let is_crossing = side(a.2, a.3, b.2) != side(a.2, a.3, b.3) && side(b.2, b.3, a.2) != side(b.2, b.3, a.3);
+            crossings += usize::from(a.1 == b.1 && is_crossing);
+        }
+    }
+    format!("pairs together {near} of {pairs}, {crossings} crossings among {}", exits.len())
+}
+
 fn tell(out: &Escaped) -> String {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for (_, fate) in &out.pads {
         let name = match fate {
-            Fate::Out(l) => format!("out {l:?}"),
+            Fate::Out(l, _) => format!("out {l:?}"),
             Fate::Down(_) => "down".into(),
             other => format!("{other:?}"),
         };
@@ -86,7 +123,7 @@ fn chips_of_real_boards() {
         for part in parts.split_whitespace() {
             let start = Instant::now();
             let out = escape(&mut board, part, &Escape::default());
-            println!("{part} in {:?}: {}", start.elapsed(), tell(&out));
+            println!("{part} in {:?}: {}\n  {}", start.elapsed(), tell(&out), neatness(&board, &out));
             for (place, why) in out.open() {
                 let Place::Pad(f, p) = place else { continue };
                 let pad = &board.footprints[f as usize].pads[p as usize];
@@ -165,10 +202,15 @@ fn made_up_chips_get_out() {
     let cases = [(6, 0.8, 0.4, 4, 0.0), (10, 0.8, 0.4, 4, 0.0), (10, 1.0, 0.5, 4, 90.0), (16, 0.8, 0.4, 6, 0.0), (10, 0.8, 0.4, 4, 45.0), (10, 0.8, 0.4, 4, 30.0), (20, 1.0, 0.45, 8, 0.0), (12, 0.65, 0.3, 6, 0.0), (10, 0.5, 0.25, 4, 0.0)];
     for (count, pitch, ball, layers, turn) in cases {
         let mut board = made_up(count, pitch, ball, layers, turn);
+        if pitch == 0.5 {
+            let out = escape(&mut board.clone(), "U1", &Escape { vias_in_pads: true, ..Escape::default() });
+            println!("in pads: {}", tell(&out));
+        }
         let before = faults(&board);
         let start = Instant::now();
         let out = escape(&mut board, "U1", &Escape::default());
         println!("{count}x{count} at {pitch}, {layers} layers, {turn}° in {:?}: {}", start.elapsed(), tell(&out));
+        println!("  {}", neatness(&board, &out));
         let new: Vec<String> = faults(&board).into_iter().filter(|f| !before.contains(f)).collect();
         new.iter().take(5).for_each(|f| println!("  {f}"));
         if let Ok(dir) = std::env::var("ROUTE_SAVE") {

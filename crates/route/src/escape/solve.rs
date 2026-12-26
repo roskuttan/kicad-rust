@@ -106,6 +106,8 @@ pub struct Field<'a> {
     pub gaps: &'a [Vec<Gaps>],
     pub fixed: Vec<Fixed>,
     pub fills: &'a Fills,
+    /// What a via at each place costs on top, so that they stand in rows.
+    pub via_extra: &'a [f32],
     /// How much a step costs on each layer. 0: no tracks.
     pub prices: Vec<f32>,
 }
@@ -133,6 +135,8 @@ pub struct Solver<'a> {
     pub field: Field<'a>,
     pub jobs: &'a [Job],
     pub routes: Vec<Route>,
+    /// Where each leaves the chip, and on which layer.
+    exits: Vec<Option<(usize, usize)>>,
     taken: Vec<Taken>,
     nodes: Vec<Node>,
     round: u32,
@@ -190,6 +194,7 @@ impl<'a> Solver<'a> {
         let node = || Node { cost: 0.0, from: NONE, dir: NO_DIR, round: 0 };
         Solver {
             routes: vec![Route::default(); jobs.len()],
+            exits: vec![None; jobs.len()],
             taken: field.kinds.iter().map(|_| taken()).collect(),
             nodes: (0..places * field.layers).map(|_| node()).collect(),
             round: 0,
@@ -242,21 +247,54 @@ impl<'a> Solver<'a> {
             self.press = (self.press * 1.5).min(1000.0);
         }
         self.settle(&order);
+        self.get_all_out(&order, until);
+        self.polish(&order, until);
+    }
+
+    /// Everyone looks once more for the best way between the others, now that nothing has to give
+    /// way any more.
+    fn polish(&mut self, order: &[usize], until: Instant) {
+        const TIMES: usize = 3;
+        for taken in &mut self.taken {
+            taken.old_steps.fill(0.0);
+            taken.old_vias.fill(0.0);
+        }
+        for _ in 0..TIMES {
+            for &i in order {
+                if self.jobs[i].goal != Goal::Out || self.routes[i].missing > 0 {
+                    continue;
+                }
+                if Instant::now() > until {
+                    return;
+                }
+                let old = self.routes[i].clone();
+                self.take_up(i);
+                self.lead_strictly(i);
+                if self.routes[i].missing > 0 {
+                    self.take_up(i);
+                    self.routes[i] = old;
+                    self.mark(i);
+                }
+            }
+        }
+    }
+
+    fn get_all_out(&mut self, order: &[usize], until: Instant) {
         // Each of these prices for places that others have gets some out that no other one does.
         for press in [2.0, 10.0, 4.0, 1.5, 6.0, 3.0] {
-            if self.open(&order).is_empty() {
+            if self.open(order).is_empty() {
                 return;
             }
-            self.rescue(&order, press, until);
+            self.rescue(order, press, until);
             let old = self.routes.clone();
-            self.share(&order);
-            if self.open(&order).is_empty() || Instant::now() > until {
+            self.share(order);
+            if self.open(order).is_empty() || Instant::now() > until {
                 return;
             }
             // Whoever shares needs the other to stay, so that comes last.
             self.put_back(old);
         }
-        self.share(&order);
+        self.share(order);
     }
 
     fn open(&self, order: &[usize]) -> Vec<usize> {
@@ -309,6 +347,8 @@ impl<'a> Solver<'a> {
     }
 
     fn mark(&mut self, i: usize) {
+        let end = self.routes[i].ways.first().and_then(|w| w.last()).copied();
+        self.exits[i] = end.filter(|&(at, _)| self.jobs[i].goal == Goal::Out && self.field.lattice.is_edge(at));
         for ((steps, vias), taken) in self.routes[i].stamps.iter().zip(&mut self.taken) {
             steps.iter().for_each(|&s| taken.steps[s as usize] += 1);
             vias.iter().for_each(|&v| taken.vias[v as usize] += 1);
@@ -440,6 +480,7 @@ impl<'a> Solver<'a> {
     }
 
     pub fn take_up(&mut self, i: usize) {
+        self.exits[i] = None;
         let route = std::mem::take(&mut self.routes[i]);
         for ((steps, vias), taken) in route.stamps.iter().zip(&mut self.taken) {
             steps.iter().for_each(|&s| taken.steps[s as usize] -= 1);
@@ -662,7 +703,11 @@ impl<'a> Solver<'a> {
             } else if job.goal == Goal::Fill && ends_on[layer] && self.field.fills[layer][at] == job.net {
                 end = Some(cost);
             } else if is_out && l.is_edge(at) {
-                end = Some(cost + left(at) * least);
+                let cost = cost + left(at) * least;
+                // Counting the others only pays where it can still win.
+                if best.is_none_or(|b| cost < b.0) {
+                    end = Some(cost + self.leaving(job, at, layer));
+                }
             }
             if let Some(cost) = end
                 && best.is_none_or(|b| cost < b.0)
@@ -731,7 +776,8 @@ impl<'a> Solver<'a> {
             let is_inward = |a: Nm, b: Nm, m: Nm| i64::from(a - b) * i64::from(b - m) < 0;
             let inward = u8::from(is_inward(here.x, from.x, middle.x)) + u8::from(is_inward(here.y, from.y, middle.y));
             let crowd = (1.0 + self.taken[kind].old_vias[at]) * (1.0 + self.press * f32::from(others));
-            let new = cost + (VIA + INWARD * f32::from(inward)) * pitch * crowd;
+            let price = (VIA + INWARD * f32::from(inward)) * pitch + self.field.via_extra[at];
+            let new = cost + price * crowd;
             if job.goal == Goal::Fill {
                 let is_filled = |layer: usize| layer != start_layer && self.field.fills[layer][at] == job.net;
                 if (0..self.field.layers).any(is_filled) {
@@ -760,6 +806,33 @@ impl<'a> Solver<'a> {
         }
         out.reverse();
         out
+    }
+
+    /// What it costs on top to leave the chip at a place: away from the other line of the pair, and
+    /// on the wrong side of tracks that then have to be crossed on the way on.
+    fn leaving(&self, job: &Job, at: usize, layer: usize) -> f32 {
+        const CROSSING: f32 = 0.3;
+        const MOST_CROSSINGS: f32 = 6.0;
+        const APART: f32 = 16.0;
+        let l = self.field.lattice;
+        let (from, pitch) = (l.at(at), l.pitch as f32);
+        let mut cost = 0.0;
+        if let Some((there, other)) = job.mate.and_then(|m| self.exits[m]) {
+            let far = l.at(there).distance(from) as f32 / pitch;
+            cost += if other == layer { (far - 1.0).clamp(0.0, APART) } else { APART };
+        }
+        let Some(to) = job.target else { return cost * pitch };
+        let side = |a: Pt, b: Pt, p: Pt| (b - a).vec().cross((p - a).vec()) > 0.0;
+        let crosses = |(other, exit): (&Job, &Option<(usize, usize)>)| {
+            let (Some((at, on)), Some(goal)) = (*exit, other.target) else { return false };
+            if on != layer || other.net == job.net {
+                return false;
+            }
+            let start = l.at(at);
+            side(from, to, start) != side(from, to, goal) && side(start, goal, from) != side(start, goal, to)
+        };
+        let count = self.jobs.iter().zip(&self.exits).filter(|&o| crosses(o)).count();
+        (cost + (CROSSING * count as f32).min(MOST_CROSSINGS)) * pitch
     }
 
     #[allow(clippy::too_many_arguments)]

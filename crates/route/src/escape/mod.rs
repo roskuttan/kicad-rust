@@ -38,8 +38,8 @@ pub struct Escape {
 /// What became of a pad.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Fate {
-    /// A track leads out on this layer.
-    Out(Layer),
+    /// A track leads out on this layer, up to this point.
+    Out(Layer, Pt),
     /// A via leads to copper of the net that fills a layer.
     Down(Layer),
     /// It is joined to another pad of its net.
@@ -137,7 +137,7 @@ impl Router<'_> {
                     (_, Goal::Net) if ways.len() < 2 => Fate::Alone,
                     (None, _) => Fate::Open(why.unwrap_or(Why::Full)),
                     (_, Goal::Fill) => Fate::Down(layer),
-                    (_, Goal::Out) if is_first => Fate::Out(layer),
+                    (Some(&(at, _)), Goal::Out) if is_first => Fate::Out(layer, chip.lattice.on_board(at)),
                     _ => Fate::Joined,
                 };
                 is_first &= end.is_none();

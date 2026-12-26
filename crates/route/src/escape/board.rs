@@ -24,6 +24,7 @@ pub struct Chip {
     /// Two nets of each kind, if it has as many.
     nets: Vec<[Net; 2]>,
     fills: Fills,
+    via_extra: Vec<f32>,
     prices: Vec<f32>,
     pub jobs: Vec<Job>,
     /// The balls that each job is about.
@@ -137,6 +138,13 @@ impl Chip {
             prices[l as usize] = 1.05 + 0.05 * n as f32;
         }
         let fills = router.fills(&lattice);
+        let off_center = |i: usize| {
+            let p = lattice.on_board(i);
+            let near = all_at.iter().map(|a| p.distance(*a)).fold(f64::MAX, f64::min);
+            let off = (near - f64::from(pitch) / std::f64::consts::SQRT_2).abs();
+            if wish.vias_in_pads { near.min(off) as f32 } else { off as f32 }
+        };
+        let via_extra = if is_grid { (0..lattice.len()).map(off_center).collect() } else { vec![0.0; lattice.len()] };
         let mut chip = Chip {
             balls,
             lattice,
@@ -144,6 +152,7 @@ impl Chip {
             gaps,
             nets: nets.iter().map(two).collect(),
             fills,
+            via_extra,
             prices,
             jobs: Vec::new(),
             balls_of: Vec::new(),
@@ -168,6 +177,7 @@ impl Chip {
             gaps: &self.gaps,
             fixed: (0..self.kinds.len()).map(|k| self.fixed(router, k)).collect(),
             fills: &self.fills,
+            via_extra: &self.via_extra,
             prices: self.prices.clone(),
         }
     }
@@ -298,14 +308,17 @@ impl Router<'_> {
         let least = |layer: i16| self.world.rules.least_width(ball.net, ball.at, layer).max(own.min_width);
         // Some more room for tracks between vias is worth a smaller via.
         let (mut via, mut fits) = ((own.via_diameter, own.via_drill), true);
-        if room.is_grid && !wish.vias_in_pads {
+        if room.is_grid {
             let across = (f64::from(room.pitch) / std::f64::consts::SQRT_2) as Nm;
             let inner = if layers > 2 { 1 } else { layers - 1 };
-            let is_beside_pads = |v: &(Nm, Nm)| across - room.pad / 2 - v.0 / 2 >= gap;
+            let is_in_pads = |v: &(Nm, Nm)| v.1 <= room.pad && room.pitch - v.0.max(room.pad / 2 + v.0 / 2) >= gap;
+            let is_between_pads = |v: &(Nm, Nm)| across - room.pad / 2 - v.0 / 2 >= gap;
+            let is_beside_pads = |v: &(Nm, Nm)| if wish.vias_in_pads { is_in_pads(v) } else { is_between_pads(v) };
             let has_lane = |v: &(Nm, Nm)| room.pitch - v.0 - 2 * gap >= least(inner);
             let all = if wish.via.is_some() { vec![via] } else { self.vias_down_from(ball, via) };
+            // Else as large as fits, as smaller holes cost more.
             let both = all.iter().find(|v| is_beside_pads(v) && has_lane(v));
-            let found = both.or_else(|| all.iter().rfind(|v| is_beside_pads(v)));
+            let found = both.or_else(|| all.iter().find(|v| is_beside_pads(v)));
             fits = found.is_some();
             via = found.or(all.last()).copied().unwrap_or(via);
         }
