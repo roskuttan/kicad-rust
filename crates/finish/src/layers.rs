@@ -5,6 +5,7 @@ use ecad_library::Libraries;
 use ecad_roles::{Drawn, Roles};
 use ecad_schematic::{Audience, Design, Nets};
 use ecad_stackup::{Choice, Offer, Purpose, offer, planned};
+use std::cmp::Ordering;
 
 /// The layer stacks that a new board for a schematic could have: which one to take and why, and what
 /// gets worse with fewer layers. `board` is the one to put the parts on, such as an empty one.
@@ -20,9 +21,11 @@ pub fn stacks(design: &Design, board: &Board, libraries: &Libraries) -> Result<O
 pub(crate) fn told(offer: &Offer, taken: &Choice) -> String {
     let Choice { why, build, .. } = taken;
     let layers = taken.layers();
-    let order = match offer.best().layers() == layers {
-        true => format!("{layers} copper layers, because {why}"),
-        false => format!("{layers} copper layers, as you wished; {} would be best", offer.best().layers()),
+    let best = offer.best().layers();
+    let order = match layers.cmp(&best) {
+        Ordering::Equal => format!("{layers} copper layers, because {why}"),
+        Ordering::Less => format!("{layers} copper layers, as you wished; {best} would be best"),
+        Ordering::Greater => format!("{layers} copper layers, as you wished; {best} are enough"),
     };
     if build.is_usual { order } else { format!("{order}. Order it from {} as {}", build.maker, build.name) }
 }

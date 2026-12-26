@@ -2,8 +2,8 @@
 
 use ecad_board::{BLANK, Board, Layer};
 use ecad_roles::Roles;
-use ecad_signal::{Known, Lines, Stack};
-use ecad_stackup::{Offer, Purpose, offer, planned, with_layers};
+use ecad_signal::{Known, Lines, Place, Stack};
+use ecad_stackup::{Build, Offer, Purpose, offer, planned, with_layers};
 
 /// A part with pads at places in millimetres, each on a net.
 fn part(name: &str, value: &str, pads: impl Iterator<Item = (f64, f64, String)>) -> String {
@@ -132,5 +132,19 @@ fn a_choice_is_written_the_way_kicad_keeps_it() {
         let ohms = |lines: Lines| lines.single(&choice.place(0), 200_000).unwrap().ohms;
         assert!((ohms(Lines::new(stack)) - ohms(choice.lines())).abs() < 0.1);
         assert_eq!(new.footprints.len(), 2);
+    }
+}
+
+#[test]
+fn widths_are_those_of_a_maker() {
+    // JLCPCB's help page 331 has these results of its own calculator for a board of two layers.
+    const MIL: f64 = 25_400.0;
+    let copper = [Layer::F_CU, Layer::B_CU];
+    let lines = Lines::new(Build::with(2, 1.6)[0].stack(&copper));
+    for (beside, theirs) in [(Some(30.0), 83.0), (None, 107.0)] {
+        let beside = beside.map(|b: f64| (b * MIL) as i32);
+        let place = Place { layer: Layer::F_CU, front: None, back: Some(Layer::B_CU), beside };
+        let ours = f64::from(lines.width_for(&place, 50.0, 100_000..=5_000_000).unwrap()) / MIL;
+        assert!((ours / theirs - 1.0).abs() < 0.02, "{ours:.1} mil and not {theirs}");
     }
 }

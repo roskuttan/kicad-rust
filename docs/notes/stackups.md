@@ -30,6 +30,8 @@ Crate `ecad-stackup`. It chooses the copper layers of a new board from its parts
 | One-Air-Max, tinytapeout, coldfire, video | 4 | 2 | |
 | StickHub, pic_programmer, mixer | 2 | 2 | |
 
+RoyalBlue54L and tinytapeout were made from their schematics with 2 and with 4 layers: everything is connected each time, with as many rule faults (12 and 5).
+
 People take more layers than the least. Ours is the fewest that should be enough, not the most comfortable.
 
 ## Builds (`builds.txt`)
@@ -39,7 +41,7 @@ People take more layers than the least. Ours is the fewest that should be enough
 
 ## Checked
 - KiCad 11 reads the written stack and keeps every value (`pcb upgrade`), and finds no errors on the CM5 carrier made with it.
-- The width of 50 ohms on JLC04161H-3313 agrees with JLCPCB's calculator.
+- Widths for 50 ohms on two layers, as JLCPCB's help page 331 quotes its calculator: 83 mil with ground 30 mil beside, 107 mil without. Ours: 84.0 and 108.3.
 
 ## Next
 - Memory by its kind: LPDDR4, DDR5 and LPDDR5 ask for more layers than DDR3 and DDR4.
