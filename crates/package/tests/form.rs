@@ -20,7 +20,7 @@ fn the_examples_of_every_shape_are_a_part() {
         (made.name, numbers.iter().filter(|n| !n.is_empty()).count())
     });
     // Those with a metal area have one pad more.
-    assert_eq!(made.each_ref().map(|m| m.1), [8, 48, 9, 33, 64, 2, 8, 10], "{made:?}");
+    assert_eq!(made.each_ref().map(|m| m.1), [8, 48, 9, 33, 64, 2, 8, 10, 3, 3], "{made:?}");
     assert_eq!(made[0].0, "SOIC-8_3.9x4.9mm_P1.27mm");
 }
 
@@ -68,9 +68,35 @@ fn knows_the_names_of_packages() {
         assert_eq!(Form::named(name), Some(shape));
     }
     assert!(Form::ALL.iter().all(|s| Form::named(s.name()) == Some(*s)));
-    assert_eq!(Form::named("TO-220"), None);
-    // Its fourth lead is a wide one.
-    assert_eq!(Form::named("SOT-223"), None);
+    for (name, shape) in [
+        ("TO-220", Form::Upright),
+        ("TO-92", Form::Upright),
+        ("TO-252", Form::Tab),
+        // Its fourth lead is a wide one.
+        ("SOT-223", Form::Tab),
+    ] {
+        assert_eq!(Form::named(name), Some(shape));
+    }
+}
+
+#[test]
+fn the_tab_has_the_number_of_its_lead() {
+    let numbers = |made: &ecad_package::Made| -> Vec<String> {
+        made.pads.iter().map(|p| p.0.clone()).collect()
+    };
+    // The middle lead is cut short.
+    let dpak = make(Form::Tab, &[]).unwrap();
+    assert_eq!(numbers(&dpak), ["1", "3", "2"]);
+    assert!(dpak.name.starts_with("TO-252-2_"), "{}", dpak.name);
+    let whole = make(Form::Tab, &[("without", ""), ("joined", "2")]).unwrap();
+    assert_eq!(numbers(&whole), ["1", "2", "3", "2"]);
+    assert!(whole.name.ends_with("_TabPin2"), "{}", whole.name);
+    let own = make(Form::Tab, &[("without", "")]).unwrap();
+    assert_eq!(numbers(&own), ["1", "2", "3", "4"]);
+    // Pads next to each other keep their distance.
+    let areas: Vec<_> = dpak.pads.iter().map(|p| p.1).collect();
+    let edge = |i: usize, side: f64| areas[i].at.0 + side * areas[i].size.0 / 2.0;
+    assert!(edge(2, -1.0) - edge(0, 1.0) > 0.49, "{areas:?}");
 }
 
 #[test]

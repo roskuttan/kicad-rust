@@ -13,8 +13,10 @@ const BOOK: &str = include_str!("book.txt");
 /// JEDEC MS-026 has the same sizes. The others wait for the maker's list to confirm them.
 const SEEN: &str = include_str!("seen.txt");
 
-const KEYS: [&str; 11] =
-    ["body", "span", "between", "pitch", "width", "lead", "thick", "gap", "height", "pad", "ball"];
+const KEYS: [&str; 16] = [
+    "body", "span", "between", "pitch", "width", "lead", "thick", "gap", "height", "pad", "ball",
+    "out", "tab", "behind", "without", "joined",
+];
 
 /// A line: the code, how many sheets say the same, the pins, and the sizes.
 pub fn write(o: &Outline, sheets: usize) -> String {
@@ -45,26 +47,37 @@ fn size(text: &str) -> Option<Size> {
     }
 }
 
+/// Reads `body=4x4 pitch=0.5`.
+pub(crate) fn sizes_of<'a>(
+    words: impl Iterator<Item = &'a str>,
+) -> Option<BTreeMap<&'static str, Vec<Size>>> {
+    words
+        .map(|w| {
+            let (key, all) = w.split_once('=')?;
+            let key = KEYS.iter().find(|k| **k == key)?;
+            Some((*key, all.split('x').map(size).collect::<Option<Vec<_>>>()?))
+        })
+        .collect()
+}
+
 fn read(line: &str) -> Option<Outline> {
     let mut words = line.split_whitespace();
     let code = words.next()?;
     let sheets: usize = words.next()?.parse().ok()?;
     let mut kind = own_code(code);
-    let mut sizes = BTreeMap::new();
+    let mut rest = Vec::new();
     for w in words {
-        let (key, all) = w.split_once('=')?;
         // Other codes don't say what kind they are.
-        if key == "kind" {
+        if let Some(all) = w.strip_prefix("kind=") {
             let (family, form) = family(all)?;
             let pins = code.trim_start_matches(char::is_alphabetic).split('.').next()?;
             let pins = pins.parse().ok()?;
             kind = Some(Code { family, form, pins, body: None, pitch: None });
-            continue;
+        } else {
+            rest.push(w);
         }
-        let key = KEYS.iter().find(|k| **k == key)?;
-        sizes.insert(*key, all.split('x').map(size).collect::<Option<Vec<_>>>()?);
     }
-    let kind = kind?;
+    let (kind, sizes) = (kind?, sizes_of(rest.into_iter())?);
     let doubts = if sheets > 1 {
         Vec::new()
     } else {

@@ -3,9 +3,10 @@
 use crate::hash::FastMap;
 use crate::item::{Kinds, Layers, Net, Origin, Thing};
 use crate::places::{CopperLayers, Place};
+use crate::router::best;
 use crate::world::Rules;
-use ecad_board::{Board, Layer, NetId, Pad, Track, Via, ViaKind};
-use ecad_geom::{Nm, Pt, pt};
+use ecad_board::{Board, Layer, NetId, Pad, Track, Via, ViaKind, Zone};
+use ecad_geom::{Nm, Pt, Rect, pt};
 use ecad_poly::Segment;
 use ecad_rules::{Checker, Item, Kind, Severity, pair_name};
 use ecad_shape::Shape;
@@ -49,6 +50,89 @@ pub struct BoardRules<'a> {
     answers: RefCell<FastMap<[Key; 2], Nm>>,
     pairs: FastMap<Net, [Net; 2]>,
     zones: OnceCell<Vec<ZoneArea>>,
+    /// The copper that areas are filled with.
+    pours: OnceCell<FastMap<(NetId, Layer), Vec<Pour>>>,
+}
+
+/// A piece of copper with its edges sorted into rows, so that points in it are found fast.
+struct Pour {
+    number: u32,
+    area: Rect,
+    rows: Vec<Vec<Segment>>,
+}
+
+impl Pour {
+    fn new(ring: &[Pt]) -> Option<Pour> {
+        let area = Rect::of(ring.iter().copied());
+        if ring.len() < 3 {
+            return None;
+        }
+        let count = (ring.len() / 4).clamp(1, 1024);
+        let mut pour = Pour { number: 0, area, rows: vec![Vec::new(); count] };
+        for (i, &a) in ring.iter().enumerate() {
+            let b = ring[(i + 1) % ring.len()];
+            for row in pour.row(a.y.min(b.y))..=pour.row(a.y.max(b.y)) {
+                pour.rows[row].push(Segment { a, b });
+            }
+        }
+        Some(pour)
+    }
+
+    fn row(&self, y: Nm) -> usize {
+        let (off, high) = ((y - self.area.min.y) as i64, (self.area.max.y - self.area.min.y) as i64);
+        ((off * self.rows.len() as i64 / (high + 1)) as usize).min(self.rows.len() - 1)
+    }
+
+    fn contains(&self, p: Pt) -> bool {
+        let crosses = |s: &&Segment| {
+            let (a, b) = if s.a.y <= s.b.y { (s.a, s.b) } else { (s.b, s.a) };
+            let (run, rise) = ((b.x - a.x) as i64, (b.y - a.y) as i64);
+            a.y <= p.y && p.y < b.y && (p.x - a.x) as i64 * rise < (p.y - a.y) as i64 * run
+        };
+        self.area.contains(p) && self.rows[self.row(p.y)].iter().filter(crosses).count() % 2 == 1
+    }
+
+    fn touches(&self, shape: &Shape) -> bool {
+        let area = shape.bounds();
+        if !self.area.touches(&area) {
+            return false;
+        }
+        let middle = pt(
+            area.min.x + (area.max.x - area.min.x) / 2,
+            area.min.y + (area.max.y - area.min.y) / 2,
+        );
+        if self.contains(middle) && shape.contains(middle) {
+            return true;
+        }
+        let near = |s: &&Segment| {
+            Rect::of([s.a, s.b]).touches(&area) && Shape::track(s.a, s.b, 0).touches(shape, 0)
+        };
+        let rows = self.row(area.min.y.max(self.area.min.y))..=self.row(area.max.y.min(self.area.max.y));
+        area.min != area.max && self.rows[rows].iter().flatten().any(|s| near(&s))
+    }
+}
+
+/// All copper of areas. Where an area is not filled yet, its outline stands for it.
+fn pours_of(board: &Board, layers: &CopperLayers) -> FastMap<(NetId, Layer), Vec<Pour>> {
+    let mut out: FastMap<(NetId, Layer), Vec<Pour>> = FastMap::default();
+    let of_parts = board.footprints.iter().flat_map(|f| &f.zones);
+    let is_area = |z: &&Zone| z.keepout.is_none() && z.teardrop.is_none();
+    for z in of_parts.chain(&board.zones).filter(is_area) {
+        for fill in &z.fills {
+            let own = out.entry((z.net, fill.layer)).or_default();
+            own.extend(Pour::new(fill.outline.points()));
+        }
+        if z.fills.is_empty() {
+            for layer in (0..64).filter_map(|n| layers.layer(n)).filter(|&l| z.layers.contains(l)) {
+                let own = out.entry((z.net, layer)).or_default();
+                own.extend(z.outline.iter().filter_map(|c| Pour::new(c.points())));
+            }
+        }
+    }
+    for (number, pour) in out.values_mut().flatten().enumerate() {
+        pour.number = number as u32;
+    }
+    out
 }
 
 /// Both nets of each differential pair, by either of them.
@@ -104,6 +188,7 @@ impl<'a> BoardRules<'a> {
             layers,
             answers: RefCell::default(),
             zones: OnceCell::new(),
+            pours: OnceCell::new(),
         }
     }
 
@@ -300,7 +385,11 @@ impl Rules for BoardRules<'_> {
         let groups = self.checker.rules.net_ties(f);
         let net = NetId(other.net().code().unwrap_or(0));
         let is_tied = |p: &&Pad| p.net == net && groups.iter().any(|g| g.contains(&p.number));
-        let Some(layer) = self.layers.layer(other.layers().start) else { return false };
+        let (mut at, mut layer) = (at, other.layers().start);
+        if let Some(pose) = &tie.item.pose {
+            (at, layer) = (pose.back(at), pose.layer(layer, self.layers.count()));
+        }
+        let Some(layer) = self.layers.layer(layer) else { return false };
         let max_error = self.checker.rules.settings.setup.max_error;
         let spot = Shape::Circle { center: at, radius: 0 };
         f.pads.iter().filter(is_tied).any(|p| {
@@ -316,6 +405,29 @@ impl Rules for BoardRules<'_> {
         let shape = track.shape(-1);
         let mut zones = self.zones().iter().filter(|z| z.net.0 == net && z.layers.contains(layer));
         zones.any(|z| z.area.touches(shape, 0))
+    }
+
+    fn islands(&self, net: Net, shape: &Shape, layer: i16, out: &mut Vec<u32>) {
+        let (Some(net), Some(layer)) = (net.code(), self.layers.layer(layer)) else { return };
+        let pours = self.pours.get_or_init(|| pours_of(self.checker.board, &self.layers));
+        let Some(own) = pours.get(&(NetId(net), layer)) else { return };
+        out.extend(own.iter().filter(|pour| pour.touches(shape)).map(|pour| pour.number));
+    }
+
+    fn is_plane(&self, net: Net, at: Pt, layer: i16) -> bool {
+        let Some(layer) = self.layers.layer(layer) else { return false };
+        let mut others = self.zones().iter().filter(|z| net != Net::new(z.net.0));
+        others.any(|z| z.net != NetId::NONE && z.layers.contains(layer) && z.area.contains(at))
+    }
+
+    fn via_size(&self, net: Net) -> Option<(Nm, Nm)> {
+        let setup = &self.checker.rules.settings.setup;
+        let mut via = Via::new(self.checker.board.doc.root());
+        via.net = NetId(net.code()?);
+        let ruled = |kind| best(self.checker.eval(kind, Item::Via(&via), None, Some(Layer::F_CU)));
+        let diameter = ruled(Kind::ViaDiameter).unwrap_or(0).max(setup.via_diameter);
+        let drill = ruled(Kind::HoleSize).unwrap_or(0).max(setup.hole_size);
+        (drill > 0 && diameter > drill).then_some((diameter, drill))
     }
 
     fn has_physical(&self) -> bool {

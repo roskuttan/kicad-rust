@@ -8,7 +8,9 @@ use crate::shelf::Sample;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, Ui, id, text};
 use ecad_library::SymbolLibrary;
-use ecad_package::{Density, Field, Form, Kind, Made, PinTable, Symbol, Unmatched, match_pads};
+use ecad_package::{
+    Density, Field, Form, Inside, Kind, Made, PinTable, Symbol, Unmatched, match_pads,
+};
 use ecad_parts::Found;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -233,6 +235,8 @@ impl NewPart {
                 footprint: new.footprint.as_ref().map_or(String::new(), |f| f.name.clone()),
                 datasheet: self.text(Spot::Link).trim().to_owned(),
                 figures: String::new(),
+                // `N-channel MOSFET` as its description, and pins named G, D and S.
+                inside: self.inside(),
             };
             match symbol.make() {
                 Ok(made) => new.symbol = Some(made.text),
@@ -241,6 +245,11 @@ impl NewPart {
         }
         new.table = table;
         self.result = new;
+    }
+
+    /// The transistor or diode that its description tells of.
+    fn inside(&self) -> Option<Inside> {
+        Inside::of_words(self.text(Spot::About))
     }
 
     /// What is missing before the part can be made. `None` if nothing is.
@@ -272,6 +281,10 @@ impl NewPart {
         }
         if !r.unmatched.pads.is_empty() {
             all.push(format!("Pads without a pin: {}", few(&r.unmatched.pads)));
+        }
+        if let Some(inside) = self.inside().filter(|i| !i.fits(&r.table.pins)) {
+            let names = inside.names().join(", ");
+            all.push(format!("Name the pins {names} to get its usual symbol"));
         }
         let lines: Vec<String> = r.table.left_out.iter().map(|(n, _)| n.to_string()).collect();
         if !lines.is_empty() {
@@ -452,7 +465,8 @@ impl App {
         let letter = row.cut_right(52.0);
         row.cut_right(8.0);
         self.part_field(new, Spot::Name, row, "Such as TPS54331", false);
-        self.part_field(new, Spot::Letter, letter, "U", false);
+        let usual = new.inside().map_or("U", Inside::reference);
+        self.part_field(new, Spot::Letter, letter, usual, false);
         let mut row = line(FIELD);
         label(&mut self.ui, &mut row, "What it is");
         self.part_field(new, Spot::About, row, "3 A step-down converter, 28 V", false);
