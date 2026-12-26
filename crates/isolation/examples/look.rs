@@ -19,6 +19,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for b in &c.bridged {
             println!("  {} {} is bridged", b.what, b.reference);
         }
+        let mains: Vec<_> = (0..board.nets.len() as u32).map(ecad_board::NetId).filter(|n| c.is_mains(*n)).collect();
+        if let Some((gap, layer, at)) = ecad_copper::Picture::new(&board).gap(&mains) {
+            let mm = |nm: i32| f64::from(nm) / 1e6;
+            println!("  smallest gap around the mains: {:.3} mm on {} at {:.2}, {:.2}", mm(gap), layer.name(), mm(at.x), mm(at.y));
+        }
         for l in ecad_isolation::lacks(&board, &roles) {
             println!("  ! {}", l.text);
         }

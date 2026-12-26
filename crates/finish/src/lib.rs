@@ -24,3 +24,10 @@ pub use layouts::{Aim, Allowed, Ask, Layout, aims, layouts};
 pub use fine::{keep_sizes, sizes_beside};
 pub use ready::{Ready, is_open, marked, ready};
 pub use smaller::Swap;
+
+/// Writes what a board tried on to the project and the rules next to `path`: classes for its fast signals,
+/// and gaps for the mains. To be called when the board itself is saved.
+pub fn keep(board: &mut ecad_board::Board, path: &std::path::Path) -> std::io::Result<()> {
+    ecad_isolation::keep(board, path)?;
+    ecad_classes::keep(board, path)
+}

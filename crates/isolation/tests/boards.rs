@@ -64,7 +64,7 @@ fn the_mains_end_at_their_supply() {
     for (net, wanted) in [("/L", MAINS), ("/N", MAINS), ("/LIVE", MAINS), ("GND", Carries::Low), ("+5V", Carries::Low)] {
         assert_eq!(carries(&b, net), wanted, "{net}");
     }
-    let kinds: Vec<Kind> = gaps(&circuits(&b, &Roles::of(&b))).gaps.iter().map(|g| g.need.kind).collect();
+    let kinds: Vec<Kind> = gaps(&b, &circuits(&b, &Roles::of(&b))).gaps.iter().map(|g| g.need.kind).collect();
     assert_eq!(kinds, [Kind::Unknown, Kind::Lines, Kind::Basic, Kind::Reinforced]);
     assert_eq!(texts(&b), [""; 0]);
 }

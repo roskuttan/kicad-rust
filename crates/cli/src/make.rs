@@ -57,7 +57,7 @@ pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
     });
     let mut built = built?;
     std::fs::write(&path, built.board.doc.write(Default::default()))?;
-    ecad_classes::keep(&mut built.board, &path)?;
+    ecad_finish::keep(&mut built.board, &path)?;
     let board = &built.board;
     println!(
         "{} {}: {} parts, {} tracks and {} vias",

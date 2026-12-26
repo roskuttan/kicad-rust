@@ -138,7 +138,7 @@ impl Maker<'_> {
             return Ok(None);
         }
         std::fs::write(&file, built.board.doc.write(Default::default()))?;
-        ecad_classes::keep(&mut built.board, &file)?;
+        crate::keep(&mut built.board, &file)?;
         let mut layout = self.judged(&plan.name, built);
         layout.uses.fine = plan.fine;
         Ok(Some(layout))

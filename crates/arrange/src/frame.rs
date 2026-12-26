@@ -98,8 +98,8 @@ pub(crate) fn needed(parts: &[Part]) -> f64 {
 }
 
 /// The board to begin with, which is [`Options::room`] times as large as its parts, and whether it is a
-/// new one that nobody drew.
-pub fn frame(board: &Board, parts: &[Part], options: &Options) -> (Outline, bool) {
+/// new one that nobody drew. `gaps` are square millimetres that it needs beside them.
+pub fn frame(board: &Board, parts: &[Part], options: &Options, gaps: f64) -> (Outline, bool) {
     let drawn = board.shapes.iter().filter(|s| s.layers.contains(Layer::EDGE));
     let drawn = drawn.flat_map(|s| drawing(&s.geometry, 0, false, 10_000)).fold(Rect::EMPTY, |a, s| a.union(s.bounds()));
     if drawn.size().0 > i64::from(MM) && drawn.size().1 > i64::from(MM) {
@@ -111,7 +111,7 @@ pub fn frame(board: &Board, parts: &[Part], options: &Options) -> (Outline, bool
     // Usual boards are not made smaller for what may go to the back.
     let on = |side: usize| parts.iter().filter(|p| p.stands_on() == side).map(|p| p.area).sum::<f64>();
     let own = if options.tight { needed(parts) } else { on(0).max(on(1)) };
-    let area = options.area.unwrap_or(options.room * own);
+    let area = options.area.unwrap_or(options.room * own + gaps);
     let (aspect, is_round) = (options.aspect.max(0.1), options.form == Form::Round);
     let mut height = (area / aspect).sqrt().max(LEAST);
     let is_facing = |p: &&Part| p.edge.as_ref().is_some_and(|e: &EdgeWish| e.is_facing);

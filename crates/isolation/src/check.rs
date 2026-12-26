@@ -68,7 +68,7 @@ fn found(board: &Board, circuits: &Circuits) -> Vec<Lack> {
         let text = format!("The two sides of the {} {} are joined elsewhere, so that all of it hangs on the mains", b.what, b.reference);
         out.push(Lack { text, nodes: vec![f.node], gap: None });
     }
-    let gaps = gaps(circuits);
+    let gaps = gaps(board, circuits);
     if gaps.is_empty() {
         return out;
     }

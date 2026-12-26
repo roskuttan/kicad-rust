@@ -4,6 +4,7 @@
 //! Two nets are in one circuit if current can flow from one to the other. Parts that isolate join only the
 //! pins of each side, so what is left apart in the end is what has to stay apart on the board.
 
+use crate::{Kind, Need};
 use ecad_board::{Board, Footprint, Layer, NetId};
 use ecad_geom::{MM, Nm, Pt};
 use ecad_intent::Intent;
@@ -87,6 +88,35 @@ impl Circuits {
     /// The circuits on both sides of a part.
     pub fn ends(&self, b: &Barrier) -> [Option<usize>; 2] {
         b.nets.map(|n| self.index(n))
+    }
+
+    /// What two nets need between them, if that is more than usual. The same as the rules of [`crate::gaps`].
+    pub fn need(&self, a: NetId, b: NetId) -> Option<Need> {
+        if a == b {
+            return None;
+        }
+        let volts = self.mains().unwrap_or(USUAL);
+        let is_line = |n: NetId| self.lines.contains(&n);
+        let is_earth = |n: NetId| self.of(n).is_some_and(|c| c.carries == Carries::Earth);
+        let need = |kind: Kind, volts: f64| Some(Need::new(kind, volts));
+        match (self.is_mains(a), self.is_mains(b)) {
+            (true, true) if is_line(a) && is_line(b) => need(Kind::Lines, volts),
+            (true, false) | (false, true) if is_earth(a) || is_earth(b) => need(Kind::Basic, volts),
+            (true, false) | (false, true) => need(Kind::Reinforced, volts),
+            _ => {
+                let (a, b) = (self.index(a)?, self.index(b)?);
+                let is_apart = a != b && self.apart().is_superset(&[a, b].into());
+                let kind = if self.is_told { Kind::Told } else { Kind::Unknown };
+                self.between.filter(|_| is_apart).and_then(|volts| need(kind, volts))
+            }
+        }
+    }
+
+    /// The circuits at the parts that isolate, and all on the mains.
+    pub(crate) fn apart(&self) -> BTreeSet<usize> {
+        let mut out: BTreeSet<usize> = self.barriers.iter().flat_map(|b| self.ends(b)).flatten().collect();
+        out.extend((0..self.all.len()).filter(|&i| matches!(self.all[i].carries, Carries::Mains { .. })));
+        out
     }
 
     /// The voltage of the mains, if there are any.
@@ -233,15 +263,15 @@ fn sides(board: &Board, roles: &Roles, intent: &Intent, i: usize) -> Option<(&'s
     (what != "transformer" || apart(f, &sides) >= SIGNAL).then_some((what, sides))
 }
 
+/// The copper of a pad.
+pub(crate) fn pad_shapes(f: &Footprint, i: u32) -> Vec<Shape> {
+    let p = &f.pads[i as usize];
+    ecad_shape::item::pad_copper(p, p.stack.on(Layer::F_CU), 5_000)
+}
+
 /// How far the copper of the pads of two sides is apart.
 pub(crate) fn apart(f: &Footprint, [a, b]: &[Vec<u32>; 2]) -> Nm {
-    let shapes = |side: &[u32]| -> Vec<Shape> {
-        let of = |&i: &u32| {
-            let p = &f.pads[i as usize];
-            ecad_shape::item::pad_copper(p, p.stack.on(Layer::F_CU), 5_000)
-        };
-        side.iter().flat_map(of).collect()
-    };
+    let shapes = |side: &[u32]| -> Vec<Shape> { side.iter().flat_map(|&i| pad_shapes(f, i)).collect() };
     let (a, b) = (shapes(a), shapes(b));
     let is_near = |by: Nm| a.iter().any(|a| b.iter().any(|b| a.touches(b, by)));
     // Shapes only tell whether they are nearer than something.

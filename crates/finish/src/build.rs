@@ -161,6 +161,10 @@ pub fn build_with(
         let rules = Rules::load(&board, &Places::new(&board));
         route(&board, &rules, compute, watch).copper.add_to(&mut board)?;
     }
+    // Tracks of the mains now also need room on the other layers.
+    if board.zones.iter().any(|z| z.keepout.is_none()) {
+        ecad_isolation::free_areas(&mut board)?;
+    }
     watch.begin("filling the copper areas");
     let poured = ecad_fill::refill(board.clone());
     board.edit("Fill zones", |e| poured.store(e))?;

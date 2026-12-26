@@ -50,6 +50,11 @@ pub fn ready(
     if !signals.is_empty() {
         signals.try_on(&mut board);
     }
+    let circuits = ecad_isolation::circuits(&board, &Roles::of(&board));
+    let gaps = ecad_isolation::gaps(&board, &circuits);
+    if !gaps.is_empty() {
+        gaps.try_on(&mut board);
+    }
     let mut ready = Ready { board, roles, layers, signals, is_bare };
     // If there is an outline already, the parts are placed for the planes that there will be.
     let mut board = ready.board.clone();
@@ -63,6 +68,7 @@ impl Ready {
     pub fn add_ground(&self, board: &mut Board) -> Result<(), EditError> {
         if self.is_bare {
             add_ground(board, &self.roles)?;
+            ecad_isolation::free_areas(board)?;
         }
         Ok(())
     }

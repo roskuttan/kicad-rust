@@ -1,6 +1,7 @@
 //! Where all parts are during the search, and what that costs. Moves are tried, then kept or taken
 //! back.
 
+use crate::apart::Apart;
 use crate::heat::Warming;
 use crate::shield::Cover;
 use crate::problem::{Place, Problem, Pull, shifted};
@@ -113,7 +114,7 @@ fn touch(a: &Rect, b: &Rect) -> bool {
     (a.min.x < b.max.x) & (a.max.x > b.min.x) & (a.min.y < b.max.y) & (a.max.y > b.min.y)
 }
 
-fn common(a: &Rect, b: &Rect) -> f64 {
+pub fn common(a: &Rect, b: &Rect) -> f64 {
     let x = i64::from(a.max.x.min(b.max.x)) - i64::from(a.min.x.max(b.min.x)) - i64::from(SLACK);
     let y = i64::from(a.max.y.min(b.max.y)) - i64::from(a.min.y.max(b.min.y)) - i64::from(SLACK);
     if x <= 0 || y <= 0 {
@@ -215,7 +216,15 @@ impl<'a> State<'a> {
                 }
             }
         }
-        sum
+        sum + self.too_close(i)
+    }
+
+    /// How much its pins are in the wide gaps that others need, and the other way round.
+    fn too_close(&self, i: usize) -> f64 {
+        let Some(apart) = &self.problem.apart else { return 0.0 };
+        let is_fixed = |i: usize| self.problem.parts[i].is_fixed;
+        let others = apart.others(i).filter(|&j| !(is_fixed(i) && is_fixed(j)));
+        others.map(|j| apart.between(i, self.places[i], j, self.places[j])).sum()
     }
 
     fn overlap_between(&self, i: usize, j: usize, side: usize) -> f64 {
@@ -248,6 +257,9 @@ impl<'a> State<'a> {
             let hit = |&j: &usize| j != i && self.overlap_between(i, j, side) > 0.0;
             out.extend(self.found.iter().map(|&j| j as usize).filter(hit));
         }
+        if let Some(apart) = &self.problem.apart {
+            out.extend(apart.others(i).filter(|&j| apart.between(i, place, j, self.places[j]) > 0.0));
+        }
         out.sort_unstable();
         out.dedup();
         out
@@ -271,7 +283,8 @@ impl<'a> State<'a> {
                 }
             }
         }
-        true
+        let is_near = |a: &Apart| a.others(i).any(|j| a.between(i, place, j, self.places[j]) > 0.0);
+        !self.problem.apart.as_ref().is_some_and(is_near)
     }
 
     pub fn outside_of(&self, i: usize) -> f64 {
