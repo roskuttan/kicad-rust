@@ -317,7 +317,7 @@ impl Core {
         }
     }
 
-    /// Only what was kept last can be gone back to.
+    /// Goes back to a moment. What was kept after it is worth nothing any more.
     pub fn go_back(&mut self, kept: &Kept) {
         match (self, kept) {
             (Core::Avr(a), Kept::Avr(k)) => a.clone_from(k),
@@ -329,6 +329,13 @@ impl Core {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Nobody goes back to before this moment any more.
+    pub fn forget(&mut self, before: &Kept) {
+        if let (Core::Esp(a), Kept::Esp(k, _)) = (self, before) {
+            a.forget(k);
         }
     }
 
@@ -404,7 +411,17 @@ impl Core {
     }
 
     pub fn sleeps(&self) -> bool {
-        each!(self, a => a.sleeps())
+        match self {
+            Core::Avr(a) => a.sleeps(),
+            Core::Arm(a) => a.sleeps(),
+            // Its system waits for the next tick again and again, which is no sleep.
+            Core::Esp(_) => false,
+        }
+    }
+
+    /// Its pin GPIO9 was low when it started, so that it waits for a new program.
+    pub fn waits(&self) -> bool {
+        matches!(self, Core::Esp(a) if a.waits())
     }
 
     /// What the program has turned on that isn't simulated.

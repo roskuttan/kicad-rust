@@ -15,8 +15,11 @@ const CODE: u8 = 2;
 pub struct Memory {
     pub bytes: Box<[u8]>,
     marks: Box<[u8]>,
-    /// Lines as they were at the last moment to go back to.
+    /// Lines as they were before they changed, the oldest first.
     kept: Vec<(u32, [u8; SIZE])>,
+    /// How many there were before the first of them, and how many when a moment was kept last.
+    gone: u64,
+    last: u64,
     keeps: bool,
     /// Something was written where instructions had been taken apart.
     pub is_stale: bool,
@@ -29,6 +32,8 @@ impl Memory {
             bytes: vec![fill; size].into(),
             marks: vec![0; size >> LINE].into(),
             kept: Vec::new(),
+            gone: 0,
+            last: 0,
             keeps: false,
             is_stale: false,
         }
@@ -38,25 +43,43 @@ impl Memory {
         self.bytes.len()
     }
 
-    /// From here on it can go back to how it is now.
-    pub fn keep(&mut self) {
+    /// From here on it can go back to how it is now, by what this gives.
+    pub fn keep(&mut self) -> u64 {
         if self.keeps {
-            for (line, _) in self.kept.drain(..) {
-                self.marks[line as usize] |= KEEP;
+            // Lines that changed since the last moment have to be kept again.
+            let from = (self.last - self.gone) as usize;
+            for (line, _) in &self.kept[from..] {
+                self.marks[*line as usize] |= KEEP;
             }
         } else {
             self.keeps = true;
             self.marks.iter_mut().for_each(|m| *m |= KEEP);
         }
+        self.last = self.gone + self.kept.len() as u64;
+        self.last
     }
 
-    pub fn go_back(&mut self) {
-        for (line, bytes) in self.kept.drain(..) {
+    /// Nobody goes back to before this moment any more.
+    pub fn forget(&mut self, before: u64) {
+        let count = before.saturating_sub(self.gone) as usize;
+        // Moving the others costs something, so it is done when it is worth it.
+        if count == self.kept.len() || count > 256 && count > self.kept.len() / 2 {
+            self.kept.drain(..count);
+            self.gone += count as u64;
+        }
+    }
+
+    pub fn go_back(&mut self, to: u64) {
+        let count = to.saturating_sub(self.gone) as usize;
+        while self.kept.len() > count
+            && let Some((line, bytes)) = self.kept.pop()
+        {
             let line = line as usize;
             self.is_stale |= self.marks[line] & CODE != 0;
             self.marks[line] |= KEEP;
             self.bytes[line << LINE..][..SIZE].copy_from_slice(&bytes);
         }
+        self.last = to;
     }
 
     #[cold]
@@ -164,20 +187,34 @@ mod tests {
     fn it_goes_back_to_how_it_was() {
         let mut m = Memory::new(256, 7);
         m.set_word(4, 1);
-        m.keep();
+        let first = m.keep();
         let was = m.bytes.clone();
         m.set_word(62, 0x0102_0304);
         m.set_byte(200, 1);
-        m.go_back();
+        m.go_back(first);
         assert_eq!(m.bytes, was);
         m.set_half(127, 5);
         m.put(10, &[1; 100]);
-        m.go_back();
+        m.go_back(first);
         assert_eq!(m.bytes, was);
+        // A moment within another one.
         m.set_byte(0, 9);
-        m.keep();
+        m.set_byte(100, 3);
+        let second = m.keep();
+        let then = m.bytes.clone();
         m.set_byte(0, 8);
-        m.go_back();
-        assert_eq!(m.byte(0), 9);
+        m.set_byte(201, 8);
+        m.go_back(second);
+        assert_eq!(m.bytes, then);
+        m.set_byte(0, 7);
+        m.go_back(first);
+        assert_eq!(m.bytes, was);
+        // Nobody needs the first one any more.
+        m.set_byte(0, 6);
+        let third = m.keep();
+        m.forget(third);
+        m.set_byte(0, 5);
+        m.go_back(third);
+        assert_eq!(m.byte(0), 6);
     }
 }

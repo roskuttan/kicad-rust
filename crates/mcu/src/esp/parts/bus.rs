@@ -44,7 +44,6 @@ pub struct Bus {
     idle: bool,
     out: Vec<u8>,
     into: Vec<u8>,
-    seen: bool,
 }
 
 impl Bus {
@@ -63,7 +62,15 @@ impl Parts {
         let ctrl = self.get(base::BUS + 0x08);
         let length = (self.get(base::BUS + 0x1C) & 0x3_FFFF) + 1;
         let is = |bit: u32| user >> bit & 1 != 0;
-        let lanes = |two: bool, four: bool| if four { 4 } else if two { 2 } else { 1 };
+        let lanes = |two: bool, four: bool| {
+            if four {
+                4
+            } else if two {
+                2
+            } else {
+                1
+            }
+        };
         let mut pieces = Vec::new();
         if is(31) {
             let bits = (self.get(base::BUS + 0x18) >> 28) + 1;
@@ -94,7 +101,8 @@ impl Parts {
             self.fetch(carrier::BUS, bytes, space).unwrap_or_default()
         } else {
             let from = if is(25) { 32 } else { 0 };
-            let all: Vec<u8> = (0..16).flat_map(|k| self.get(WORDS + k * 4).to_le_bytes()).collect();
+            let all: Vec<u8> =
+                (0..16).flat_map(|k| self.get(WORDS + k * 4).to_le_bytes()).collect();
             all[from..].iter().copied().take(bytes).collect()
         };
         let clock = self.get(base::BUS + 0x0C);
@@ -129,7 +137,6 @@ impl Parts {
             idle,
             out,
             into: vec![0; if is(28) { bytes } else { 0 }],
-            seen,
         };
         self.bus = bus;
         self.skip_empty();
@@ -205,7 +212,11 @@ impl Parts {
         for (k, signal) in LINES.into_iter().enumerate() {
             let is_used = (k as u32) < piece.lanes;
             // The wire for the answers is only driven if data goes out over it too.
-            let drives = if k == 1 { is_used && piece.lanes > 1 && !takes_all } else { !(takes_all && is_used) };
+            let drives = if k == 1 {
+                is_used && piece.lanes > 1 && !takes_all
+            } else {
+                !(takes_all && is_used)
+            };
             self.set_drives(signal, drives, now);
             match levels[k] {
                 Some(level) => self.put_signal(signal, level, now),
@@ -244,7 +255,11 @@ impl Parts {
         match self.bus.phase {
             1 => {
                 self.put_signal(CLOCK, !self.bus.idle, now);
-                if self.bus.is_second { self.put_data(now) } else { self.take_data() }
+                if self.bus.is_second {
+                    self.put_data(now)
+                } else {
+                    self.take_data()
+                }
                 self.bus.phase = 2;
                 self.bus.next = at + self.bus.first;
             }

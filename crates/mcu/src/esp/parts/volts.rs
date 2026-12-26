@@ -7,7 +7,8 @@ use crate::esp::space::Space;
 use crate::{Reference, Source, Stop};
 
 /// For each range the voltage in millivolts that gives a number. Those stand in every chip.
-const MARKS: [(f64, f64); 4] = [(750.0, 2850.0), (1000.0, 2850.0), (1500.0, 2900.0), (2800.0, 2850.0)];
+const MARKS: [(f64, f64); 4] =
+    [(750.0, 2850.0), (1000.0, 2850.0), (1500.0, 2900.0), (2800.0, 2850.0)];
 /// How far off the straight line is in the two large ranges, by powers of the voltage. The figures are
 /// from Espressif's ESP-IDF (Apache-2.0).
 const ERRORS: [[f64; 3]; 4] = [

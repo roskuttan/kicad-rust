@@ -326,10 +326,4 @@ impl Parts {
             self.plan_serial(k, now);
         }
     }
-
-    /// A moment that a wave of so many cycles takes, for the tests of the speed.
-    pub fn serial_hz(&self, which: usize) -> f64 {
-        HZ as f64 / self.bit(which)
-    }
 }
-

@@ -432,6 +432,7 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
             Doing::Runs => format!("runs its program at {}", hertz(p.hertz)),
             Doing::Sleeps => "sleeps until something wakes it".to_owned(),
             Doing::Other => "waits for a program over its serial port, as BOOT0 is high".to_owned(),
+            Doing::Waits => "waits for a new program, as GPIO9 was low when it started".to_owned(),
             Doing::Lost(why) => format!("failed: {why}"),
         };
         println!("\n{} {does}", names.part(p.part));

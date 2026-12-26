@@ -86,7 +86,8 @@ impl Parts {
     /// Keeps what is around the chip when it begins again.
     pub(super) fn start_pins(&mut self, now: u64) {
         let old = self.pins;
-        self.pins = Pins { watched: old.watched, around: old.around, does: old.does, ..Pins::default() };
+        self.pins =
+            Pins { watched: old.watched, around: old.around, does: old.does, ..Pins::default() };
         for pin in HELD {
             let at = base::MUX + 4 + pin * 4;
             self.set(at, self.get(at) | 1 << 8 | 1 << 9);
@@ -111,7 +112,7 @@ impl Parts {
         let conf = self.get(base::PINS + TO + k * 4);
         let is_open = self.has(base::PINS + EACH + k * 4, 2);
         let (takes, is_on, level) = match mux >> 12 & 7 {
-            1 => {
+            f if f == 1 || f == 0 && matches!(p, 0..=3 | 8..=15) => {
                 let signal = conf & 0xFF;
                 let own = bit(self, base::PINS + DRIVES);
                 let (takes, is_on, level) = if signal >= OWN {

@@ -21,7 +21,12 @@ impl Parts {
         }
     }
 
-    pub(super) fn see_clocks(&mut self, k: u32, now: u64) {
+    pub(super) fn write_clocks(&mut self, k: u32, value: u32, now: u64) {
+        let old = self.get(base::CLOCKS + k);
+        self.set(base::CLOCKS + k, value);
+        if value & !old & 2 != 0 {
+            self.renew(k, now);
+        }
         match k {
             0x110 | 0x118 => {
                 let step = self.processor_step();
@@ -31,7 +36,49 @@ impl Parts {
                 }
             }
             0x00..=0x14 => self.see_serials(now),
+            0x38 => self.see_light(now),
             _ => {}
+        }
+    }
+
+    /// A part begins anew, because the program pulls its reset.
+    fn renew(&mut self, k: u32, now: u64) {
+        // Its registers, how many bytes of them, its interrupt, its moment, and its wires with their rest.
+        let (at, size, source, moment, wires, rest) = match k {
+            0x20 => (base::WIRES, 0x100, source::WIRES, Some(due::WIRES), 45..47, true),
+            // What is in the memory of the pulses stays.
+            0x2C => (base::PULSES, 0x100, source::PULSES, Some(due::PULSES), 71..73, false),
+            0x34 => (base::LIGHT, 0x1000, source::LIGHT, Some(due::LIGHT), 0..6, false),
+            0x80 => (base::VOLTS, 0x1000, source::VOLTS, Some(due::VOLTS), 0..0, false),
+            0x94 => (base::COUNTS, 0x1000, source::COUNTS, None, 0..0, false),
+            0x9C => (base::BRIDGE, 0x1000, source::BRIDGE, Some(due::BRIDGE), 87..93, false),
+            0xC0 => (base::BUS, 0x1000, source::BUS, Some(due::BUS), 0..0, false),
+            _ => return,
+        };
+        for word in (at..at + size).step_by(4) {
+            if self.get(word) != 0 {
+                self.set(word, 0);
+            }
+        }
+        let resets = self.resets.clone();
+        for (word, value) in resets.iter().filter(|(word, _)| (at..at + size).contains(word)) {
+            self.set(*word, *value);
+        }
+        match k {
+            0x20 => self.wires = Default::default(),
+            0x2C => self.pulses = Default::default(),
+            0x34 => self.light = Default::default(),
+            0x80 => self.volts = Default::default(),
+            0x94 => self.counts = Default::default(),
+            0x9C => self.bridge = Default::default(),
+            _ => self.bus = Default::default(),
+        }
+        if let Some(moment) = moment {
+            self.set_due(moment, u64::MAX);
+        }
+        self.raise(source, false);
+        for wire in wires {
+            self.put_signal(wire, rest, now);
         }
     }
 

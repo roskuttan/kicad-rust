@@ -63,10 +63,6 @@ impl Lines {
         true
     }
 
-    pub fn wants(&self, source: u8) -> bool {
-        self.wants >> source & 1 != 0
-    }
-
     pub fn set_way(&mut self, source: usize, line: u8) {
         if let Some(way) = self.ways.get_mut(source) {
             *way = line;

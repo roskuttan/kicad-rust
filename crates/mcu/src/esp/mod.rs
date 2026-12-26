@@ -13,8 +13,8 @@ mod parts;
 mod space;
 
 use self::core::{Code, Cpu};
-pub use legs::{Pad, numbered, pad_of};
 use crate::{Firmware, Pin, Stop};
+pub use legs::{Pad, numbered, pad_of};
 use memory::Memory;
 use parts::{HZ, Parts, QUARTZ, reset};
 use space::{Map, Space};
@@ -25,7 +25,6 @@ const C6: Map = Map {
     ram: (0x4080_0000, 0x4088_0000),
     low: (0x5000_0000, 0x5000_4000),
     flash: (0x4200_0000, 0x4300_0000),
-    parts: (0x6000_0000, 0x600D_0000),
 };
 
 /// A kind of chip, or a module with it.
@@ -39,7 +38,8 @@ pub struct EspKind {
 impl EspKind {
     /// By what a part is called, in capitals: `ESP32-C6-WROOM-1-N8`.
     pub fn of(names: &str) -> Option<EspKind> {
-        let word = names.split_whitespace().find(|w| w.contains("ESP32-C6") || w.contains("ESP32C6"))?;
+        let word =
+            names.split_whitespace().find(|w| w.contains("ESP32-C6") || w.contains("ESP32C6"))?;
         // The C61 is another one.
         let (_, rest) = word.split_once("C6")?;
         if rest.starts_with(|c: char| c.is_ascii_digit()) {
@@ -47,7 +47,8 @@ impl EspKind {
         }
         let size = |w: &str| {
             let w = w.strip_prefix('F').unwrap_or(w);
-            let digits: String = w.strip_prefix(['N', 'H'])?.chars().take_while(char::is_ascii_digit).collect();
+            let digits: String =
+                w.strip_prefix(['N', 'H'])?.chars().take_while(char::is_ascii_digit).collect();
             digits.parse().ok().filter(|n| [2, 4, 8, 16, 32].contains(n))
         };
         let flash = rest.split(['-', '_']).find_map(size).map(|n: usize| n << 20);
@@ -87,6 +88,8 @@ fn burnt() -> &'static Burnt {
 /// What [`Esp::keep`] gives.
 #[derive(Clone, Debug)]
 pub struct EspKept {
+    /// The moment, for each of the memories.
+    at: [u64; 4],
     cpu: Cpu,
     parts: Parts,
     table: [u16; 256],
@@ -124,20 +127,22 @@ impl Esp {
     /// Puts a program in, in any form in which the tools write it.
     pub fn start(firmware: &Firmware, kind: EspKind, quartz: f64) -> Result<Esp, String> {
         // What is there without a program is about as large as the smallest flash.
-        let wants = firmware.beside.iter().chain(&firmware.pieces).map(|p| p.0 as usize + p.1.len());
+        let wants =
+            firmware.beside.iter().chain(&firmware.pieces).map(|p| p.0 as usize + p.1.len());
         let wants = if firmware.machine.is_some() { 0 } else { wants.max().unwrap_or(0) };
         let size = kind.flash.unwrap_or_else(|| wants.next_power_of_two().clamp(4 << 20, 16 << 20));
         let flash = image::image(firmware, &FILES, size)?;
         Ok(Esp::new(&flash, size, quartz))
     }
 
+    fn memories(&mut self) -> [&mut Memory; 4] {
+        [&mut self.space.ram, &mut self.space.low, &mut self.space.flash, self.parts.memory()]
+    }
+
     /// How it is now. The large memories go back by themselves.
     pub fn keep(&mut self) -> EspKept {
-        for m in [&mut self.space.ram, &mut self.space.low, &mut self.space.flash] {
-            m.keep();
-        }
-        self.parts.keep();
         EspKept {
+            at: self.memories().map(Memory::keep),
             cpu: self.cpu.clone(),
             parts: self.parts.light(),
             table: self.space.table,
@@ -146,14 +151,21 @@ impl Esp {
     }
 
     pub fn go_back(&mut self, kept: &EspKept) {
-        for m in [&mut self.space.ram, &mut self.space.low, &mut self.space.flash] {
-            m.go_back();
+        for (m, at) in self.memories().into_iter().zip(kept.at) {
+            m.go_back(at);
         }
         self.parts.go_back(&kept.parts);
         self.cpu.clone_from(&kept.cpu);
         self.space.other_table |= self.space.table != kept.table || self.space.page != kept.page;
         self.space.table = kept.table;
         self.space.page = kept.page;
+    }
+
+    /// Nobody goes back to before this moment any more.
+    pub fn forget(&mut self, before: &EspKept) {
+        for (m, at) in self.memories().into_iter().zip(before.at) {
+            m.forget(at);
+        }
     }
 
     /// Begins again. The time goes on.
@@ -204,8 +216,9 @@ impl Esp {
         self.cpu.pc
     }
 
-    pub fn sleeps(&self) -> bool {
-        self.cpu.sleeps
+    /// It waits for a new program over a cable, as GPIO9 was low when it started.
+    pub fn waits(&self) -> bool {
+        self.parts.is_for_download()
     }
 
     /// Runs until a moment, or until the world around it has to know something.

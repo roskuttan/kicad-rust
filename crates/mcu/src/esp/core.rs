@@ -148,8 +148,6 @@ pub struct Cpu {
     /// Registers that only keep what is written.
     others: Vec<(u16, u32)>,
     pub sleeps: bool,
-    /// Exceptions within exceptions, without any instruction in between.
-    pub trouble: Option<(u32, u32)>,
 }
 
 /// An instruction that couldn't be done: why, and with what.
@@ -175,7 +173,6 @@ impl Cpu {
             own_pins: [0; 2],
             others: Vec::new(),
             sleeps: false,
-            trouble: None,
         }
     }
 

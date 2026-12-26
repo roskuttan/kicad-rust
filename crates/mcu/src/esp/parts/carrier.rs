@@ -168,7 +168,8 @@ impl Parts {
                 told |= if next == 0 { 2 | 8 } else { 2 };
             }
             self.set(conf(OUT, way) + 0x20, next);
-            self.carrier.out[w] = Link { at: if next == 0 { link.at } else { next }, done: 0, runs: next != 0 };
+            self.carrier.out[w] =
+                Link { at: if next == 0 { link.at } else { next }, done: 0, runs: next != 0 };
             self.happens(OUT_INTS, way, told);
             if is_last && self.is_within(way) {
                 return (bytes, true);
@@ -207,10 +208,12 @@ impl Parts {
                 self.carrier.into[w].done = done;
                 return;
             }
-            let head = head & !(0xFFF << 12 | LAST | OWNED) | done << 12 | if ends { LAST } else { 0 };
+            let head =
+                head & !(0xFFF << 12 | LAST | OWNED) | done << 12 | if ends { LAST } else { 0 };
             space.store(link.at, 4, head);
             self.set(conf(IN, way) + 0x20, next);
-            self.carrier.into[w] = Link { at: if next == 0 { link.at } else { next }, done: 0, runs: next != 0 };
+            self.carrier.into[w] =
+                Link { at: if next == 0 { link.at } else { next }, done: 0, runs: next != 0 };
             if ends {
                 self.set(conf(IN, way) + 0x18, link.at);
             }

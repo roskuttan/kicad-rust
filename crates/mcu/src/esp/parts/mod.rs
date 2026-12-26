@@ -24,8 +24,6 @@ mod wires;
 use super::memory::Memory;
 use super::space::Space;
 use crate::{Pin, Stop};
-use std::collections::VecDeque;
-use std::sync::Arc;
 use bridge::Bridge;
 use bus::Bus;
 use carrier::Carrier;
@@ -38,6 +36,8 @@ use lines::Lines;
 use pins::Pins;
 use pulses::Pulses;
 use serial::Serial;
+use std::collections::VecDeque;
+use std::sync::Arc;
 use ticks::{General, Ticks};
 use usb::Usb;
 use volts::Volts;
@@ -201,8 +201,6 @@ pub struct Parts {
     /// Why it began the last time.
     why: u32,
     chance: u64,
-    /// Addresses that were used and that nothing is known about, with the first use of each.
-    pub strange: Vec<u32>,
     asked: radio::Asked,
     asked_analog: radio::Asked,
     /// What it has turned on that isn't simulated, bit by bit.
@@ -254,7 +252,6 @@ impl Parts {
             low_rang: 0,
             why: reset::POWER,
             chance: 0x1234_5678_9ABC_DEF1,
-            strange: Vec::new(),
             asked: Default::default(),
             asked_analog: Default::default(),
             missing: 0,
@@ -264,14 +261,13 @@ impl Parts {
         parts
     }
 
-    pub fn keep(&mut self) {
-        self.raw.keep();
+    pub fn memory(&mut self) -> &mut Memory {
+        &mut self.raw
     }
 
-    /// Takes the registers back, and all else from a copy that has no registers.
+    /// Takes all but the registers from a copy that has none.
     pub fn go_back(&mut self, light: &Parts) {
-        let mut raw = std::mem::replace(&mut self.raw, Memory::new(0, 0));
-        raw.go_back();
+        let raw = std::mem::replace(&mut self.raw, Memory::new(0, 0));
         self.clone_from(light);
         self.raw = raw;
     }
@@ -453,10 +449,7 @@ impl Parts {
             base::LONG => self.write_long(k, value),
             base::CURVE => self.write_curve(k, value),
             base::PINS => self.write_pins(k, value, now),
-            base::CLOCKS => {
-                self.set(at, value);
-                self.see_clocks(k, now);
-            }
+            base::CLOCKS => self.write_clocks(k, value, now),
             0x600A_F000 if at >= base::ANALOG => self.write_analog(at, value),
             0x600B_0000..=0x600B_3000 => self.write_low(at, value, now),
             base::PRIORITY => {
@@ -466,7 +459,8 @@ impl Parts {
                         self.raise(source::PROCESSOR + ((k - 0x90) / 4) as u8, value & 1 != 0);
                     }
                     0x00..=0x8C | 0xA8 => {
-                        self.lines.write(0x2000_1000 | if k == 0xA8 { 8 } else { priority(k) }, value);
+                        self.lines
+                            .write(0x2000_1000 | if k == 0xA8 { 8 } else { priority(k) }, value);
                     }
                     _ => {}
                 }
@@ -517,7 +511,8 @@ impl Parts {
 
 /// A number for a line, so that many of them are light to remember.
 fn number_of(line: &[u8]) -> u64 {
-    line.iter().fold(0xCBF2_9CE4_8422_2325, |sum, b| (sum ^ u64::from(*b)).wrapping_mul(0x100_0000_01B3))
+    line.iter()
+        .fold(0xCBF2_9CE4_8422_2325, |sum, b| (sum ^ u64::from(*b)).wrapping_mul(0x100_0000_01B3))
 }
 
 /// Where the controller has what the other place of the same registers calls by another number.
@@ -547,7 +542,7 @@ impl Parts {
                 | reset::PROCESSOR_LOW_GUARD
         );
         if !is_all {
-            return self.see_clocks(0x110, now);
+            return self.write_clocks(0x110, self.get(base::CLOCKS + 0x110), now);
         }
         let had_power = why != reset::POWER;
         let stays = |at: u32| {
@@ -606,6 +601,10 @@ impl Parts {
         self.is_strapped = true;
         let strap = u32::from(is_high(8)) << 2 | u32::from(is_high(9)) << 3;
         self.set(base::PINS + 0x38, strap);
+    }
+
+    pub fn is_for_download(&self) -> bool {
+        self.is_strapped && !self.has(base::PINS + 0x38, 3)
     }
 
     pub fn take_said(&mut self) -> Vec<u8> {

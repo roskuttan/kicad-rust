@@ -14,11 +14,23 @@ pub struct Ciphers {
 }
 
 const DIGEST_START: [u32; 8] = [
-    0x6A09_E667, 0xBB67_AE85, 0x3C6E_F372, 0xA54F_F53A, 0x510E_527F, 0x9B05_688C, 0x1F83_D9AB,
+    0x6A09_E667,
+    0xBB67_AE85,
+    0x3C6E_F372,
+    0xA54F_F53A,
+    0x510E_527F,
+    0x9B05_688C,
+    0x1F83_D9AB,
     0x5BE0_CD19,
 ];
 const SHORT_START: [u32; 8] = [
-    0xC105_9ED8, 0x367C_D507, 0x3070_DD17, 0xF70E_5939, 0xFFC0_0B31, 0x6858_1511, 0x64F9_8FA7,
+    0xC105_9ED8,
+    0x367C_D507,
+    0x3070_DD17,
+    0xF70E_5939,
+    0xFFC0_0B31,
+    0x6858_1511,
+    0x64F9_8FA7,
     0xBEFA_4FA4,
 ];
 const OLD_START: [u32; 5] = [0x6745_2301, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476, 0xC3D2_E1F0];
@@ -67,7 +79,11 @@ impl Parts {
         let blocks: Vec<_> = text.chunks_exact(64).map(|b| *GenericArray::from_slice(b)).collect();
         let mut length = if kind == 1 { 7 } else { 8 };
         if kind == 0 {
-            let mut short = if goes_on { [state[0], state[1], state[2], state[3], state[4]] } else { OLD_START };
+            let mut short = if goes_on {
+                [state[0], state[1], state[2], state[3], state[4]]
+            } else {
+                OLD_START
+            };
             sha1::compress(&mut short, &blocks);
             state[..5].copy_from_slice(&short);
             length = 5;
@@ -126,10 +142,18 @@ impl Parts {
         let mut block = *GenericArray::from_slice(text);
         if is_long {
             let cipher = aes::Aes256::new(GenericArray::from_slice(&key));
-            if decrypts { cipher.decrypt_block(&mut block) } else { cipher.encrypt_block(&mut block) }
+            if decrypts {
+                cipher.decrypt_block(&mut block)
+            } else {
+                cipher.encrypt_block(&mut block)
+            }
         } else {
             let cipher = aes::Aes128::new(GenericArray::from_slice(&key));
-            if decrypts { cipher.decrypt_block(&mut block) } else { cipher.encrypt_block(&mut block) }
+            if decrypts {
+                cipher.decrypt_block(&mut block)
+            } else {
+                cipher.encrypt_block(&mut block)
+            }
         }
         block.into()
     }

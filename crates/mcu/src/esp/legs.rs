@@ -61,22 +61,24 @@ const Q: i8 = -2;
 const N: i8 = -3;
 
 /// ESP32-C6-WROOM-1 and WROOM-1U, from their data sheet, version 1.4, table 3-1.
-const WROOM: [i8; 29] =
-    [N, N, R, 4, 5, 6, 7, 0, 1, 8, 10, 11, 12, 13, 9, 18, 19, 20, 21, 22, 23, N, 15, 17, 16, 3, 2, N, N];
+const WROOM: [i8; 29] = [
+    N, N, R, 4, 5, 6, 7, 0, 1, 8, 10, 11, 12, 13, 9, 18, 19, 20, 21, 22, 23, N, 15, 17, 16, 3, 2,
+    N, N,
+];
 /// ESP32-C6-MINI-1, the first 31 of its 53 pads.
 const MINI: [i8; 31] = [
-    N, N, N, N, 2, 3, N, R, 4, 5, N, 0, 1, N, 6, 7, 12, 13, 14, 15, N, 8, 9, 18, 19, 20, 21, 22, 23, 17,
-    16,
+    N, N, N, N, 2, 3, N, R, 4, 5, N, 0, 1, N, 6, 7, 12, 13, 14, 15, N, 8, 9, 18, 19, 20, 21, 22,
+    23, 17, 16,
 ];
 /// The chip alone in its package with 40 pins, and with flash inside in the one with 32, from tables 2-1
 /// and 2-2 of the data sheet.
 const LARGE: [i8; 41] = [
-    N, N, N, R, N, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, N, N, N, N, N, N, N, 15, N, 16, 17, 18, 19,
-    20, 21, 22, 23, N, Q, Q, N, N,
+    N, N, N, R, N, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, N, N, N, N, N, N, N, 15, N, 16,
+    17, 18, 19, 20, 21, 22, 23, N, Q, Q, N, N,
 ];
 const SMALL: [i8; 33] = [
-    N, N, N, R, N, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, N, 16, 17, 18, 19, 20, 21, 22, 23, N, Q, Q,
-    N, N,
+    N, N, N, R, N, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, N, 16, 17, 18, 19, 20, 21, 22, 23,
+    N, Q, Q, N, N,
 ];
 
 /// By the number of a pad and how many there are.

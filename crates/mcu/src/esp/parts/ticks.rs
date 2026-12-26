@@ -210,7 +210,8 @@ impl Parts {
     fn look_at_general(&mut self, group: usize, now: u64) {
         let at = self.at(group);
         let conf = self.get(at);
-        let alarm = u64::from(self.get(at + 0x14) & 0x3F_FFFF) << 32 | u64::from(self.get(at + 0x10));
+        let alarm =
+            u64::from(self.get(at + 0x14) & 0x3F_FFFF) << 32 | u64::from(self.get(at + 0x10));
         let value = self.general(group, now);
         let moment = if conf >> 31 == 0 || conf >> 10 & 1 == 0 {
             u64::MAX
@@ -234,8 +235,8 @@ impl Parts {
         // The alarm switches itself off, and can begin anew with the value that is laid ready.
         let conf = self.get(at);
         if conf >> 29 & 1 != 0 {
-            let value = u64::from(self.get(at + 0x1C) & 0x3F_FFFF) << 32
-                | u64::from(self.get(at + 0x18));
+            let value =
+                u64::from(self.get(at + 0x1C) & 0x3F_FFFF) << 32 | u64::from(self.get(at + 0x18));
             (self.timers[group].value, self.timers[group].since) = (value, now);
         }
         self.set(at, conf & !(1 << 10));

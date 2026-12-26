@@ -10,7 +10,6 @@ pub struct Map {
     pub ram: (u32, u32),
     pub low: (u32, u32),
     pub flash: (u32, u32),
-    pub parts: (u32, u32),
 }
 
 /// A row of the table for the flash that points somewhere.

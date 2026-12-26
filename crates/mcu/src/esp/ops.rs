@@ -237,7 +237,11 @@ fn short(w: u32, at: u32) -> Op {
         }
         (0, 2 | 6) => {
             let v = (w >> 7 & 0x38 | bit(6, 2) | bit(5, 6)) as i32;
-            if w >> 13 & 7 == 2 { op(Kind::LoadW, y, x, 0, v) } else { op(Kind::StoreW, 0, x, y, v) }
+            if w >> 13 & 7 == 2 {
+                op(Kind::LoadW, y, x, 0, v)
+            } else {
+                op(Kind::StoreW, 0, x, y, v)
+            }
         }
         (1, 0) => op(Kind::AddI, d, d, 0, small),
         (1, 1 | 5) => {
@@ -278,12 +282,8 @@ fn short(w: u32, at: u32) -> Op {
             }
         }
         (1, 6 | 7) => {
-            let v = bit(12, 8)
-                | bit(11, 4)
-                | bit(10, 3)
-                | (w << 1 & 0xC0)
-                | (w >> 2 & 6)
-                | bit(2, 5);
+            let v =
+                bit(12, 8) | bit(11, 4) | bit(10, 3) | (w << 1 & 0xC0) | (w >> 2 & 6) | bit(2, 5);
             let kind = if w >> 13 & 1 == 0 { Kind::Beq } else { Kind::Bne };
             op(kind, 0, x, 0, far((v << 23) as i32 >> 23))
         }

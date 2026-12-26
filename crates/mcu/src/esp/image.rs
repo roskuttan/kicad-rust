@@ -109,7 +109,10 @@ pub fn image(firmware: &Firmware, kind: &Kind, size: usize) -> Result<Vec<u8>, S
         put(&mut flash, at, &app);
     }
     if flash.len() > size {
-        return Err(format!("The program needs {} bytes of flash, and there are {size}.", flash.len()));
+        return Err(format!(
+            "The program needs {} bytes of flash, and there are {size}.",
+            flash.len()
+        ));
     }
     Ok(flash)
 }
@@ -299,7 +302,7 @@ mod tests {
         let f = Firmware { pieces, machine: Some(RISC), entry: 0x4080_0010, ..Firmware::default() };
         let app = app_of(&f, &KIND).unwrap();
         // Walks over its pieces as the bootloader does.
-        let (mut at, mut seen, mut memory) = (24, Vec::new(), Vec::new());
+        let (mut at, mut seen, mut memory) = (24, Vec::new(), Vec::<u8>::new());
         for _ in 0..app[1] {
             let (to, long) = (word(&app, at).unwrap(), word(&app, at + 4).unwrap() as usize);
             at += 8;

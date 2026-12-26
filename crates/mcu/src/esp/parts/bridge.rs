@@ -89,7 +89,8 @@ impl Parts {
         if c.mode == 0 || c.step == 0.0 {
             return None;
         }
-        let marks = (0..3).filter(|p| self.count_of(*p) == t).flat_map(|p| self.bridge.pairs[p].marks);
+        let marks =
+            (0..3).filter(|p| self.count_of(*p) == t).flat_map(|p| self.bridge.pairs[p].marks);
         let value = if c.down {
             marks.chain([0]).filter(|m| *m < c.value).max()
         } else {

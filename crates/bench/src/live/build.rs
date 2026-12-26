@@ -1358,6 +1358,7 @@ impl<'a> Plan<'a> {
             reference: None,
             supply,
             run: None,
+            core: None,
             is_alone: true,
         };
         for &pad in &pads {
