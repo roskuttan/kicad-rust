@@ -86,6 +86,19 @@ impl Casing {
                     lead_thickness: more.thick.unwrap_or(0.2).min(0.3 * height),
                     pins: all(pins, *pitch),
                     middle: middle.as_ref().map(two),
+                    is_joined: false,
+                })
+            }
+            Package::Joined { body, lead_length, lead_width, pitch, rows, metal, .. } => {
+                Casing::NoLead(NoLead {
+                    body: two(body),
+                    height,
+                    lead_width: one(lead_width),
+                    lead_length: one(lead_length),
+                    lead_thickness: more.thick.unwrap_or(0.25).min(0.3 * height),
+                    pins: Pins { rows: *rows, columns: 0, pitch: *pitch as f32, gaps: vec![] },
+                    middle: Some(two(metal)),
+                    is_joined: true,
                 })
             }
             Package::Balls { name, body, ball, pitch, columns, rows, without } => {

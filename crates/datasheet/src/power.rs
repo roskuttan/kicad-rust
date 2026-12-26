@@ -81,7 +81,7 @@ fn numbers(text: &str) -> impl Iterator<Item = f64> {
 fn prove(o: &mut Outline, lacks: Option<&str>, pages: &[Page]) {
     let is_code = |t: &str| t.trim_matches(['(', ')', ',']) == o.code;
     let values = |p: &Page| -> Vec<f64> { p.words.iter().flat_map(|w| numbers(&w.text)).collect() };
-    let wanted: Vec<(&str, [f64; 3])> = ["body", "pitch", "span", "out", "width", "tab"]
+    let wanted: Vec<(&str, [f64; 3])> = ["body", "pitch", "span", "out", "width", "tab", "pad"]
         .iter()
         .filter(|k| lacks != Some(**k))
         .filter_map(|k| Some((*k, o.sizes.get(k)?)))

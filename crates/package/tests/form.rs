@@ -20,7 +20,7 @@ fn the_examples_of_every_shape_are_a_part() {
         (made.name, numbers.iter().filter(|n| !n.is_empty()).count())
     });
     // Those with a metal area have one pad more.
-    assert_eq!(made.each_ref().map(|m| m.1), [8, 48, 9, 33, 64, 2, 8, 10, 3, 3], "{made:?}");
+    assert_eq!(made.each_ref().map(|m| m.1), [8, 48, 9, 33, 64, 2, 8, 10, 3, 3, 8], "{made:?}");
     assert_eq!(made[0].0, "SOIC-8_3.9x4.9mm_P1.27mm");
 }
 
@@ -71,6 +71,8 @@ fn knows_the_names_of_packages() {
     for (name, shape) in [
         ("TO-220", Form::Upright),
         ("TO-92", Form::Upright),
+        ("PowerPAK SO-8", Form::Joined),
+        ("LFPAK56", Form::Tab),
         ("TO-252", Form::Tab),
         // Its fourth lead is a wide one.
         ("SOT-223", Form::Tab),
@@ -146,4 +148,21 @@ fn sides_can_have_places_without_a_pin() {
     assert_eq!(numbers(&seven), "1 2 3 4 5 6 7");
     let skipping = [seven[0], seven[1], ("skip", "yes"), ("pad", "2 x 3")];
     assert_eq!(numbers(&skipping), "1 2 3 4 5 6 8 9");
+}
+
+#[test]
+fn the_metal_is_one_with_a_row() {
+    let made = make(Form::Joined, &[]).unwrap();
+    let numbers: Vec<&str> = made.pads.iter().map(|p| p.0.as_str()).collect();
+    assert_eq!(numbers, ["1", "2", "3", "4", "5", "6", "7", "8", "5"]);
+    let span = |i: usize| {
+        let a = made.pads[i].1;
+        [a.at.0 - a.size.0 / 2.0, a.at.0 + a.size.0 / 2.0]
+    };
+    // The second row touches the metal, the first one doesn't.
+    assert!(span(4)[0] < span(8)[1] && span(4)[1] > span(8)[1], "{:?} {:?}", span(4), span(8));
+    assert!(span(8)[0] - span(0)[1] > 0.19, "{:?} {:?}", span(0), span(8));
+    let one = make(Form::Joined, &[("joined", "5")]).unwrap();
+    assert!(one.pads[4..].iter().all(|p| p.0 == "5"));
+    assert!(make(Form::Joined, &[("pad", "5.2 x 3.9")]).is_err());
 }

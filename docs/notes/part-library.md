@@ -16,7 +16,7 @@
 - `ecad_schematic::Pairing`: pins without a pad; 78 of KiCad's 18,242 symbols with a footprint have some. The chooser warns.
 - PR 113, 119: `ecad parts find|add|make|packages`; in the window `add_parts.rs` (dropped files) and `make_part.rs` (form). Questions per package: `ecad_package::Form`. Altium and Eagle libraries work (tested end to end), EasyEDA Standard since PR 140; EasyEDA Pro since PR 147, all through `ecad_formats::read_library`.
 - PR 151: the own folder can hold several libraries besides `My_Parts` (`Store::library(name)`); imported folders of other programs land there.
-- Plan: one place to manage own parts (all own libraries, not only `My_Parts`); more open sources. PR 121: sides with places without a pin (SOT-23 with 3 or 5 pins); 529 of 541 now equal KiCad's. From 2026-12-26 `Form::Tab` (TO-252, TO-263, SOT-223, SOT-89) and `Form::Upright` (TO-220, TO-247, TO-92); compared by hand with KiCad's nine: same places, leads a little narrower (IPC). Cannot be made yet: leads of different widths (SOT-143).
+- Plan: one place to manage own parts (all own libraries, not only `My_Parts`); more open sources. PR 121: sides with places without a pin (SOT-23 with 3 or 5 pins); 529 of 541 now equal KiCad's. From 2026-12-26 `Form::Tab` (TO-252, TO-263, SOT-223, SOT-89) and `Form::Upright` (TO-220, TO-247, TO-92); compared by hand with KiCad's nine: same places, leads a little narrower (IPC). `Form::Joined` is for power MOSFETs of 5 × 6 mm (PowerPAK, TDSON, WPAK): the metal is one with the second row of contacts and has the first number of that row, or all have the number in `joined`. Cannot be made yet: leads of different widths (SOT-143).
 - Pictures without a window (`shot`) need the apt package `mesa-vulkan-drivers`.
 
 ## Electrical figures
