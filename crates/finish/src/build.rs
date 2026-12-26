@@ -1,14 +1,13 @@
 //! Makes a board of a schematic, or brings one up to date, with all parts placed and connected.
 
 use crate::doubts::{About, Doubt, count, doubts};
-use crate::ground::add_ground;
-use crate::layers::{wanted, with_layers, with_planes};
+use crate::ready::{marked, ready};
 use ecad_arrange::{Options, place_and_route_with};
 use ecad_autoroute::route;
-use ecad_board::{Board, EditError, Layer};
+use ecad_board::{Board, EditError};
 use ecad_compute::{Compute, Watch};
 use ecad_library::Libraries;
-use ecad_roles::{Drawn, Roles};
+use ecad_roles::Drawn;
 use ecad_rules::Rules;
 use ecad_schematic::{Audience, Design, Nets};
 use ecad_sexpr::NodeId;
@@ -60,11 +59,7 @@ pub fn build_with(
     compute: &Compute,
     watch: &Watch,
 ) -> Result<Built, EditError> {
-    // Nobody began with the copper yet.
-    let is_empty = |b: &Board| b.tracks.is_empty() && b.vias.is_empty() && b.zones.iter().all(|z| z.keepout.is_some());
-    if is_empty(&board) && let Some(marked) = with_planes(&board) {
-        board = marked;
-    }
+    board = marked(board);
     let mut there: HashSet<NodeId> = board.footprints.iter().map(|f| f.node).collect();
     if wish.anew {
         there.clear();
@@ -79,35 +74,20 @@ pub fn build_with(
     if !new.is_empty() {
         (wish.show)(&board);
         let only = (!there.is_empty()).then_some(new);
-        let hints = Drawn::of(design);
-        let mut roles = Roles::with_hints(&board, &hints);
-        let is_bare = board.tracks.is_empty() && board.vias.is_empty();
-        let is_simple = board.layers.iter().filter(|l| l.layer.is_copper()).count() == 2;
-        if there.is_empty() && is_simple && !has_outline(&board) {
-            let (count, why) = wanted(&board, &roles);
-            if count > 2 {
-                board = with_layers(&board, count);
-                roles = Roles::with_hints(&board, &hints);
-            }
-            layers = why.map(|why| format!("{count} copper layers, because {why}"));
-        }
-        if is_bare {
-            // If there is an outline already, the parts are placed for the planes that there will be.
-            add_ground(&mut board, &roles)?;
-        }
+        let ready = ready(board, &Drawn::of(design), there.is_empty())?;
         let with_ground = |b: &mut Board| {
-            if is_bare {
-                add_ground(b, &roles)?;
-            }
+            ready.add_ground(b)?;
             (wish.show)(b);
             Ok(())
         };
         let options = Options { only, ..Options::default() };
-        let found = place_and_route_with(&board, &roles, &options, compute, watch, &with_ground)?;
-        if let Some(best) = found.first() {
-            board = best.finished()?;
-            (wish.show)(&board);
-        }
+        let found = place_and_route_with(&ready.board, &ready.roles, &options, compute, watch, &with_ground)?;
+        board = match found.first() {
+            Some(best) => best.finished()?,
+            None => ready.board.clone(),
+        };
+        layers = ready.layers.clone();
+        (wish.show)(&board);
     }
     if board.footprints.iter().any(|f| !f.pads.is_empty()) {
         watch.begin("laying what is still open");
@@ -128,10 +108,6 @@ pub fn build_with(
     }
     all.extend(doubts(&board, false));
     Ok(Built { board, update, doubts: all, layers })
-}
-
-fn has_outline(board: &Board) -> bool {
-    board.shapes.iter().any(|s| s.layers.contains(Layer::EDGE))
 }
 
 /// Parts for which there was no footprint.
