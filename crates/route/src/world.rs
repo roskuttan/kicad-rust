@@ -808,7 +808,6 @@ impl<'a> World<'a> {
     }
 
     /// The items on the board that belong to one thing.
-    #[cfg(test)]
     pub fn of_origin(&self, origin: Origin) -> Vec<ItemId> {
         let is_it = |id: &ItemId| self.item(*id).parent == Some(origin);
         let mut ids: Vec<ItemId> = self.placed().filter(is_it).collect();

@@ -1,9 +1,11 @@
 //! Moves parts about on real boards and looks at what happens to the tracks.
 
 use ecad_board::{Board, Edit};
+use ecad_connect::{Network, Part};
 use ecad_drc::Kind;
 use ecad_geom::{Angle, Pt, pt};
-use ecad_route::{Copper, Mode, Place, Pose, Router, Settings};
+use ecad_shape::item::Outlines;
+use ecad_route::{JoinEnd, Copper, Mode, Place, Pose, Router, Settings};
 use ecad_rules::Rules;
 use ecad_shape::Places;
 use std::collections::HashSet;
@@ -52,30 +54,36 @@ fn faults(board: &Board) -> [Vec<String>; 3] {
     [those(&CLOSE), those(&[Kind::UnconnectedItems]), those(&[Kind::TrackDangling, Kind::ViaDangling])]
 }
 
-/// Takes up what is too close now and lets the autorouter join everything.
-fn finish(old: &Board, board: &mut Board) {
-    let clock = Instant::now();
-    let close = |b: &Board| {
-        let found = ecad_drc::check(b.clone(), true).findings;
-        found.into_iter().filter(|f| CLOSE.contains(&f.kind)).collect::<Vec<_>>()
+/// Fills the areas, and joins what was only joined by copper that is not there any more.
+fn join_again(old: &Board, board: &mut Board) -> usize {
+    let filled = |b: &Board| {
+        let mut b = b.clone();
+        let poured = ecad_fill::refill(b.clone());
+        b.edit("Fill zones", |e| poured.store(e)).unwrap();
+        b
     };
-    let before: Vec<String> = close(old).into_iter().map(|f| f.message).collect();
-    let mut bad = std::collections::HashSet::new();
-    for f in close(board).iter().filter(|f| !before.contains(&f.message)) {
-        bad.extend(f.items.iter().map(|i| i.node));
+    let (old, new) = (filled(old), filled(board));
+    let rules = Rules::load(&new, &Places::new(&new));
+    let (now, then) = (Outlines::new(&new, &rules), Outlines::new(&old, &rules));
+    let (now, then) = (Network::new(&now), Network::new(&then));
+    let ends = |gap: &ecad_connect::Gap| {
+        gap.ends.map(|end| match end.part {
+            Part::Item(i) => {
+                JoinEnd::Thing(now.contacts.items[i as usize].item.node().unwrap())
+            }
+            Part::Piece(i) => JoinEnd::Pour(gap.net, end.at, now.pieces[i as usize].layer),
+        })
+    };
+    let gaps: Vec<[JoinEnd; 2]> = now.lost(&then).iter().map(ends).collect();
+    if gaps.is_empty() {
+        return 0;
     }
-    let tracks = board.tracks.iter().filter(|t| !t.locked).map(|t| t.node);
-    let vias = board.vias.iter().filter(|v| !v.locked).map(|v| v.node);
-    let gone: Vec<_> = tracks.chain(vias).filter(|n| bad.contains(n)).collect();
-    board.edit("Take up", |e| e.delete(&gone)).unwrap();
-    let look = clock.elapsed();
-    let clock = Instant::now();
-    let rules = Rules::load(board, &Places::new(board));
-    let compute = ecad_compute::Compute::new(ecad_compute::Choice { cores: None });
-    let watch = ecad_compute::Watch::default();
-    let out = ecad_autoroute::route(board, &rules, &compute, &watch);
-    println!("    took up {}, wanted {}, open {}, {look:.1?} and {:.1?}", gone.len(), out.wanted, out.open.len(), clock.elapsed());
-    out.copper.add_to(board).unwrap();
+    let places = Places::with_rules(&new, &rules);
+    let mut router = Router::new(rules.on(&new, &places), Settings::default());
+    let left = router.join(&gaps, Duration::from_millis(500));
+    let changes = router.changes();
+    board.edit("Join", |e| changes.apply(e)).unwrap();
+    left
 }
 
 /// A fault without what changes when a track gets longer.
@@ -198,9 +206,8 @@ fn parts_take_their_tracks_along() {
                 put(e, node, &pose)
             })
             .unwrap();
-            if is_set("ROUTE_FINISH") {
-                finish(&board, &mut new);
-            }
+            let left = if is_set("ROUTE_AGAIN") { join_again(&board, &mut new) } else { 0 };
+            let open = open + left;
             let after = faults(&new);
             let known: Vec<HashSet<String>> =
                 before.iter().map(|all| all.iter().map(|f| gist(f)).collect()).collect();

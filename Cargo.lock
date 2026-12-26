@@ -1332,9 +1332,8 @@ name = "ecad-route"
 version = "0.1.0"
 dependencies = [
  "earcut",
- "ecad-autoroute",
  "ecad-board",
- "ecad-compute",
+ "ecad-connect",
  "ecad-drc",
  "ecad-edit",
  "ecad-fill",

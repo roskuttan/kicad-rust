@@ -385,7 +385,11 @@ impl Rules for BoardRules<'_> {
         let groups = self.checker.rules.net_ties(f);
         let net = NetId(other.net().code().unwrap_or(0));
         let is_tied = |p: &&Pad| p.net == net && groups.iter().any(|g| g.contains(&p.number));
-        let Some(layer) = self.layers.layer(other.layers().start) else { return false };
+        let (mut at, mut layer) = (at, other.layers().start);
+        if let Some(pose) = &tie.item.pose {
+            (at, layer) = (pose.back(at), pose.layer(layer, self.layers.count()));
+        }
+        let Some(layer) = self.layers.layer(layer) else { return false };
         let max_error = self.checker.rules.settings.setup.max_error;
         let spot = Shape::Circle { center: at, radius: 0 };
         f.pads.iter().filter(is_tied).any(|p| {

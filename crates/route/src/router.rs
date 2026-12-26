@@ -4,6 +4,8 @@ use crate::bundle::Bundle;
 use crate::carry::{Carry, Pose};
 use crate::changes::Changes;
 use crate::drag::{Drag, Dragger, Moved};
+use crate::joints::place_of;
+use crate::mend::Anchor;
 use crate::hash::FastSet;
 use crate::item::{Item, Kinds, LOCKED, Layers, Net, Origin};
 use crate::lay::Lay;
@@ -22,6 +24,7 @@ use crate::world::{ItemId, NodeId, ROOT, Search, World};
 use ecad_board::{Layer, NetId, PadKind, Track, ViaKind};
 use ecad_geom::{Nm, Pt, Rect};
 use ecad_rules::{Checker, Item as Thing, Kind, Limit};
+use ecad_shape::Shape;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,6 +37,15 @@ pub(crate) enum Action {
     Drag(Box<dyn Drag>),
     Tune(Box<Tuner>),
     Carry(Box<Carry>),
+}
+
+/// Something that a connection is missing to.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum JoinEnd {
+    /// By where the file describes it.
+    Thing(ecad_sexpr::NodeId),
+    /// Poured copper at a point.
+    Pour(NetId, Pt, Layer),
 }
 
 /// Why no track can start at a place.
@@ -294,11 +306,44 @@ impl<'a> Router<'a> {
         }
     }
 
+    /// Joins what is missing a connection, for areas that were filled again and do not reach
+    /// everything any more. Gives how many are still missing. The rest is as after `start_carry`.
+    pub fn join(&mut self, gaps: &[[JoinEnd; 2]], patience: Duration) -> usize {
+        self.start_carry(&[], &[]);
+        let Action::Carry(carry) = &mut self.action else { return 0 };
+        let mut missing = 0;
+        let mut all = Vec::new();
+        for ends in gaps {
+            let anchors = ends.map(|end| match end {
+                JoinEnd::Thing(node) => {
+                    let board = self.checker.board;
+                    let own = self.places.iter().position(|p| p.on(board).node() == Some(node))?;
+                    let own = self.world.of_origin(own as Origin).into_iter().next()?;
+                    let item = self.world.item(own);
+                    Some((item.net, place_of(item), Anchor::Thing(own)))
+                }
+                JoinEnd::Pour(net, at, layer) => {
+                    let layer = self.layers.number(layer)?;
+                    let net = Net::new(net.0);
+                    let near = Shape::Circle { center: at, radius: 1000 };
+                    let mut found = Vec::new();
+                    self.world.rules.islands(net, &near, layer, &mut found);
+                    Some((net, at, Anchor::Pour(*found.first()?)))
+                }
+            });
+            match anchors {
+                [Some(a), Some(b)] => all.push((a.0, a.1, [a.2, b.2])),
+                _ => missing += 1,
+            }
+        }
+        carry.join(&mut self.world, &all, patience);
+        missing + carry.open()
+    }
+
     /// How many tracks have no way to where their pad is now. They are not joined any more.
     pub fn open_ends(&self) -> usize {
         if let Action::Carry(carry) = &self.action { carry.open() } else { 0 }
     }
-
 
     /// Follows the pointer. False if there is no way: a dragged thing then stays where it could
     /// go last. A single track always ends where it could get to.

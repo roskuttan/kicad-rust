@@ -25,6 +25,7 @@ use crate::world::{Along, ItemId, NodeId, ROOT, Search, World};
 use ecad_geom::{Angle, Nm, Pt, pt};
 use ecad_shape::Shape;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Where something is, seen from where it was.
@@ -49,6 +50,13 @@ impl Pose {
         p.rotated(self.turn) + self.about + self.by
     }
 
+    /// Where something was that is there now.
+    pub fn back(&self, p: Pt) -> Pt {
+        let p = (p - self.about - self.by).rotated(-self.turn);
+        let p = if self.is_flipped { pt(-p.x, p.y) } else { p };
+        p + self.about
+    }
+
     fn shape(&self, shape: &Shape) -> Shape {
         let shape = shape.placed(Angle::ZERO, pt(0, 0) - self.about);
         let shape = if self.is_flipped { shape.mirrored() } else { shape };
@@ -56,7 +64,7 @@ impl Pose {
     }
 
     /// The layer that one becomes, of so many.
-    fn layer(&self, layer: i16, count: i16) -> i16 {
+    pub fn layer(&self, layer: i16, count: i16) -> i16 {
         if self.is_flipped { count - 1 - layer } else { layer }
     }
 
@@ -67,6 +75,7 @@ impl Pose {
     fn item(&self, old: &Item, count: i16) -> Item {
         let mut new = old.clone();
         new.rank = -1;
+        new.pose = old.traits.net_tie.then(|| Arc::new(*self));
         new.pos = self.point(old.pos);
         new.shape = self.shape(&old.shape);
         new.layers = self.layers(old.layers, count);
@@ -693,6 +702,27 @@ impl Carry {
             self.clear_rests(world, shove.current(), mend, net);
         }
         open
+    }
+
+    /// Joins what is missing a connection, without moving anything along.
+    pub fn join(&mut self, world: &mut World, gaps: &[(Net, Pt, [Anchor; 2])], patience: Duration) {
+        let until = Instant::now() + patience;
+        world.kill_children(self.base);
+        self.clashes.clear();
+        let mut shove = Shove::new(world.branch(self.base));
+        let joints = std::mem::take(&mut self.joints);
+        let mut mend = Mend::new(joints, self.settings.corners, until);
+        mend.may_take = self.settings.mode == Mode::Shove;
+        self.open = 0;
+        for &(net, near, ends) in gaps {
+            let is_joined = shove.try_out(world, |shove, world| {
+                mend.join(world, shove.current(), net, near, ends)
+            });
+            self.open += usize::from(!is_joined);
+        }
+        self.trim(world, shove.current(), &mend);
+        self.last = Some(shove.current());
+        self.joints = mend.joints;
     }
 
     /// Cuts off all ends that lead nowhere because of what was changed.
