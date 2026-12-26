@@ -33,8 +33,8 @@ impl Stage {
         match self {
             Stage::Schematic => "Schematic",
             Stage::Parts => "Parts",
-            Stage::Placement => "Placement",
-            Stage::Tracks => "Tracks",
+            Stage::Placement => "Place",
+            Stage::Tracks => "Route",
             Stage::Check => "Check",
             Stage::Make => "Make",
         }

@@ -7,7 +7,7 @@ use ecad_app::input::{Event, Key, Mods};
 use ecad_board::Board;
 use std::time::Duration;
 
-const BOARD: &str = r#"(kicad_pcb (version 20241229) (generator "test") (general (thickness 1.6))
+pub const BOARD: &str = r#"(kicad_pcb (version 20241229) (generator "test") (general (thickness 1.6))
   (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
   (net 0 "") (net 1 "GND") (net 2 "/A")
   (gr_rect (start 0 0) (end 40 20) (stroke (width 0.1) (type solid)) (fill none) (layer "Edge.Cuts") (uuid "d"))
@@ -23,7 +23,7 @@ fn person() -> Person {
 }
 
 impl Person {
-    fn waits_for_tracks(&mut self) {
+    pub fn waits_for_tracks(&mut self) {
         while self.app.auto.is_busy() {
             std::thread::sleep(Duration::from_millis(1));
             self.wait(0.01);

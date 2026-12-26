@@ -616,6 +616,7 @@ impl App {
         self.analyzer.open = !self.analyzer.open;
         if self.analyzer.open {
             self.checks.open = false;
+            self.wanted.open = false;
             if self.power.open {
                 self.power_up_or_not();
             }
@@ -1031,16 +1032,21 @@ impl Analyzer {
             if let Some(a) = own.filter(|_| coil.is_none()) {
                 let now = of.band(picked).or(a.band).map_or(USUAL[0], |b| b.from);
                 let bands = Band::all().into_iter().filter(|b| b.from >= LEAST);
-                let mut row = Area { h: theme::BUTTON, ..inner(y) };
-                row = row.inset(-6.0, 0.0);
-                y += theme::BUTTON + GAP;
+                let whole = inner(y).inset(-6.0, 0.0);
+                let mut row = Area { h: theme::BUTTON, ..whole };
                 for (band, label) in bands.zip(BANDS) {
-                    let place = row.cut_left(ui.width(label, body) + 12.0);
+                    let w = ui.width(label, body) + 12.0;
+                    // A narrow panel has two rows of them.
+                    if w > row.w {
+                        row = Area { y: row.bottom(), h: theme::BUTTON, ..whole };
+                    }
+                    let place = row.cut_left(w);
                     let is_on = band.from == now;
                     if ui.button(&format!("band {label}"), place, label, is_on) && !is_on {
                         pressed = Some(Pressed::Band(a.name.clone(), band));
                     }
                 }
+                y = row.bottom() + GAP;
             }
 
             let seen = of.answer();

@@ -87,6 +87,7 @@ impl App {
         let other = self.other.as_mut().map(|o| &mut o.doc).filter(|d| d.is_unsaved());
         match doc.save().and_then(|()| other.map_or(Ok(()), Document::save)) {
             Ok(()) => {
+                self.save_wishes();
                 self.retitle();
                 self.tell("Saved".to_owned(), false);
                 if let Some(next) = next {

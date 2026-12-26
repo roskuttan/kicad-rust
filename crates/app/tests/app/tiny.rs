@@ -163,7 +163,14 @@ fn nothing_that_is_pressed_ends_the_app() {
                 break;
             }
         }
-        std::fs::remove_dir_all(around).unwrap();
+        // Work in the background, such as files for the factory, may still write there for a moment.
+        drop(p);
+        let mut tries = 0;
+        while let Err(e) = std::fs::remove_dir_all(&around) {
+            tries += 1;
+            assert!(tries < 500, "{around:?} is still written to: {e}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
     assert!(wrong.is_empty(), "{} mistakes:\n{}", wrong.len(), wrong.join("\n"));
 }
