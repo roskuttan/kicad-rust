@@ -50,6 +50,7 @@ and voltage of the net. Pad names are left out, as the pointer tells the net.
 A chip whose work is simpler than that of the real one has a `~` at its corner, one that isn't simulated a `?` in `WARNING`,
 and the list says why. Never leave such a sign out: what isn't real must not look real.
 A display shows its picture on its part, as it is mounted, and larger in the list. What sensors feel are sliders.
+A motor has a shaft beside its part or plug, a disc of `PANEL` with a hand in `TEXT` that turns as the motor does and blurs as it would, with its speed or angle.
 What a processor writes stands in a `FIELD`, in the plain letters, with a line below to type to it.
 
 ## Signs at parts

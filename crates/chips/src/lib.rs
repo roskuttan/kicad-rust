@@ -24,11 +24,14 @@ mod motion;
 mod noise;
 mod port;
 mod screen;
+mod servo;
+pub mod steps;
 mod slave;
 mod waves;
 mod wire;
 
 pub use bus::{Bus, Swaps};
+pub use servo::servo;
 pub use wire::{Talks, Wire};
 
 use std::fmt::Debug;
@@ -182,6 +185,16 @@ pub trait Act: Debug + Send + Sync {
     /// What it takes from its supply now, for a chip whose [`Model::loads`] is set.
     fn amps(&self, _now: f64) -> f64 {
         0.0
+    }
+
+    /// Whether it is there at all. What is plugged in shows only once something speaks to it.
+    fn is_there(&self) -> bool {
+        true
+    }
+
+    /// How far it has turned, in degrees, for what turns.
+    fn turned(&self, _now: f64) -> Option<f64> {
+        None
     }
 
     /// The light that it gives, with 255 for the most of each colour.

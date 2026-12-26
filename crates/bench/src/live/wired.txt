@@ -10,6 +10,8 @@
 # in UP DOWN [part]        from where on inputs are high and low again, in volts or as part of the rail
 # out HIGH LOW [N N]       what outputs resist, in ohms, and how many diodes are in between
 #                          (0.7 V each, two for a Darlington)
+# coils in|out|PIN         it drives coils. The diodes against their kick are in it, have to stand
+#                          outside of it, or are in it and lead to this pin
 # pulls up|down|both       which way outputs pull
 # late SECONDS             from an input to an output
 # tie PIN PIN OHMS         a resistor that is always there
@@ -23,6 +25,7 @@
 = ULN20 ULQ20 ULN28 MC1413 NCV1413 SN7546 TBD62003 TBD62083 TPL7407 XL2003 XD2003 KID65003
 in 1.6 1.3
 out 1 1.3 0 1
+coils COM|COMMON|CLAMP|VCC|K
 pulls down
 late 2.5e-7
 tie I#|IN#|#B GND|E 4140
@@ -39,12 +42,26 @@ tie I#|IN# GND 20000
 and I#|IN#>O#|OUT#
 
 # Four half bridges of bipolar transistors.
-= L293 SN754410
+= L293D SN754410
+on VCC1|VSS 4.4
+rail l VCC1|VSS GND
+rail m VCC2|VS GND
+in 1.9 1.6
+out 1.1 0.8 1 1
+coils in
+late 8e-7
+passhigh EN12|12EN=1,1A|IN1>1Y@m|OUT1@m
+passhigh EN12|12EN=1,2A|IN2>2Y@m|OUT2@m
+passhigh EN34|34EN=1,3A|IN3>3Y@m|OUT3@m
+passhigh EN34|34EN=1,4A|IN4>4Y@m|OUT4@m
+
+= L293
 on VCC1|VSS 4.4
 rail l VCC1|VSS GND
 rail m VCC2|VS GND
 in 1.9 1.6
 out 1 0.65 1 1
+coils out
 late 8e-7
 passhigh EN12|12EN=1,1A|IN1>1Y@m|OUT1@m
 passhigh EN12|12EN=1,2A|IN2>2Y@m|OUT2@m
@@ -58,6 +75,7 @@ rail a VS SENSEA
 rail b VS SENSEB
 in 1.9 1.6
 out 0.5 0.4 1 1
+coils out
 late 2e-6
 passhigh ENA,IN1>OUT1@a
 passhigh ENA,IN2>OUT2@a
@@ -71,6 +89,7 @@ rail l VCC GND
 rail m VM1|VM2|VM3|VM PGND1|PGND2|PGND|GND
 in 0.55 0.45 part
 out 0.25 0.25
+coils in
 late 2e-7
 tie AIN1 GND 200000
 tie AIN2 GND 200000
@@ -89,6 +108,7 @@ rail b VM|VCC BISEN|ISEN34|GND
 rail l VM|VCC GND
 in 1.4 1.1
 out 0.2 0.16
+coils in
 late 3e-7
 tie AIN1|IN1 GND 150000
 tie AIN2|IN2 GND 150000
@@ -105,6 +125,7 @@ rail l VCC|VM|VBB GND|GNDA
 rail m VM|VBB LSS|ISEN|PGND|GNDP|GND
 in 1.4 1
 out 0.15 0.15
+coils in
 late 2e-7
 tie IN1 GND 100000
 tie IN2 GND 100000
@@ -118,6 +139,7 @@ rail a VBB LSS12
 rail b VBB LSS34
 in 1.4 1
 out 0.3 0.3
+coils in
 late 2e-7
 pair IN1,IN2>OUT1@a,OUT2@a
 pair IN3,IN4>OUT3@b,OUT4@b
@@ -128,6 +150,7 @@ rail l VCC|VM GND|GNDA
 rail m VM GNDP|GND
 in 1.4 1
 out 0.15 0.15
+coils in
 late 2e-7
 phase PH|PHASE,EN|ENBL,SLEEP|NSLEEP=1>OUT2@m,OUT1@m
 
@@ -138,6 +161,7 @@ rail l VBB|VM GND
 rail m VBB|VM SENSE
 in 1.6 1.2
 out 0.5 0.35
+coils in
 late 5e-7
 phase PHASE,ENABLE,SLEEP|NSLEEP=1>OUT+@m,OUT-@m
 
@@ -149,6 +173,7 @@ rail a VS SENSEA|SENSE|GND
 rail b VS SENSEB|GND
 in 1.4 1.1
 out 0.2 0.2
+coils in
 late 2e-7
 phase PHA|PH,PWMA|PWM,STBY|STBY/RESET=1>OUTA1@a|OUT1@a,OUTA2@a|OUT2@a
 phase PHB,PWMB,STBY|STBY/RESET=1>OUTB1@b,OUTB2@b
@@ -157,6 +182,7 @@ phase PHB,PWMB,STBY|STBY/RESET=1>OUTB1@b,OUTB2@b
 on VCC|VDD 2.5
 in 1.6 1
 out 1.4 0.9
+coils in
 late 3e-7
 low IA|IA1,IB|IB1>OA|OA1,OB|OB1
 low IA2,IB2>OA2,OB2
@@ -165,6 +191,7 @@ low IA2,IB2>OA2,OB2
 on VCC|VDD 2
 in 1.4 1
 out 0.3 0.2
+coils in
 late 3e-7
 pair FI|INA|IA|IN1,BI|INB|IB|IN2>FO|OUTA|OA|OUT1,BO|OUTB|OB|OUT2
 pair INC|IN3,IND|IN4>OUTC|OUT3,OUTD|OUT4
@@ -176,6 +203,7 @@ rail l VCC GNDA|GND
 rail b VCC GNDB|GND
 in 2.6 1.6
 out 0.014 0.005
+coils in
 late 3e-6
 chop INA,PWM=1,EN/DIAGA|EN/DIAA|ENA=1>OUTA
 chop INB,PWM=1,EN/DIAGB|EN/DIAB|ENB=1>OUTB@b
@@ -185,6 +213,7 @@ chop INB,PWM=1,EN/DIAGB|EN/DIAB|ENB=1>OUTB@b
 on VS 5.5
 in 1.75 1.6
 out 0.007 0.009
+coils in
 late 5e-6
 passhigh INH,IN>OUT
 

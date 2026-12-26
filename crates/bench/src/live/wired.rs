@@ -188,6 +188,8 @@ pub struct Entry {
     flows: Vec<([Vec<String>; 2], String)>,
     /// Pins with a small resistor in between whose current counts.
     meters: Vec<(String, [Vec<String>; 2], f64)>,
+    /// Where the diodes against the kick of coils are, if it is made for them.
+    coils: Option<Vec<String>>,
     /// What the ends of names say.
     by: Vec<By>,
     feel: Option<Feel>,
@@ -263,6 +265,17 @@ pub struct Give {
     pub formula: Vec<Bit>,
 }
 
+/// Where the diodes are that catch the kick of a coil at its outputs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Catch {
+    /// In the chip, to both ends of its supply.
+    Inside,
+    /// In the chip, from its outputs to this pin.
+    To(usize),
+    /// The board has to have them.
+    Outside,
+}
+
 /// What a chip does, with the places of its pins.
 #[derive(Debug)]
 pub struct Fit {
@@ -283,6 +296,8 @@ pub struct Fit {
     /// Small resistors whose current counts.
     pub meters: Vec<([usize; 2], f64)>,
     pub feel: Option<Feel>,
+    /// Whether it is made for coils and motors.
+    pub coils: Option<Catch>,
 }
 
 impl Fit {
@@ -444,6 +459,7 @@ fn read(text: &'static str) -> Vec<Entry> {
                 now.ohms = [number(0), number(1)];
                 now.diodes = [2, 3].map(|k| if words.len() > k { number(k) as u8 } else { 0 });
             }
+            "coils" => own.coils = Some(names(words[0])),
             "pulls" => now.pulls = [words[0] != "down", words[0] != "up"],
             "late" => {
                 now.delay = number(0);
@@ -870,6 +886,11 @@ pub fn find(names: &str, legs: &[Leg]) -> Option<Fit> {
             let is_ground = ends[1].iter().any(|n| n.starts_with("GND"));
             (far.is_some() || is_ground).then_some((finder.find(&ends[0])?, far, *ohms))
         };
+        let catch = |all: &Vec<String>| match &*all[0] {
+            "in" => Catch::Inside,
+            "out" => Catch::Outside,
+            _ => finder.find(all).map_or(Catch::Outside, Catch::To),
+        };
         let make =
             |(names, figures): &(Vec<String>, [f64; 3])| Some((finder.find(names)?, *figures));
         Some(Fit {
@@ -884,6 +905,7 @@ pub fn find(names: &str, legs: &[Leg]) -> Option<Fit> {
             flows,
             meters: finder.meters().map(|(_, ends, ohms)| (ends, ohms)).collect(),
             feel: entry.feel,
+            coils: entry.coils.as_ref().map(catch),
         })
     })
 }
