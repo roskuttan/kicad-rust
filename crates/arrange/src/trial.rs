@@ -2,7 +2,8 @@
 //! search goes by cannot tell layouts apart that are a few vias from each other.
 
 use crate::{Form, Options, Proposal, arrange, old_tracks};
-use ecad_autoroute::{Outcome, route};
+use ecad_autoroute::wishes::Wishes;
+use ecad_autoroute::{Outcome, route_as_wished};
 use ecad_board::{Board, EditError};
 use ecad_compute::{Compute, Watch};
 use ecad_congest::Weights;
@@ -237,7 +238,9 @@ pub fn try_out_with(
         })?;
         prepare(&mut placed)?;
         let rules = Rules::load(&placed, &Places::new(&placed));
-        let routed = route(&placed, &rules, compute, &watch.part());
+        // Vias between ground areas tell nothing about a layout. They come at the end.
+        let wishes = Wishes { no_ground_vias: true, ..Wishes::of(&placed).0 };
+        let routed = route_as_wished(&placed, &rules, &wishes, compute, &watch.part());
         let uneven = with_lengths(&placed, &routed)?.1;
         Ok(Trial { proposal, routed, placed, uneven })
     };

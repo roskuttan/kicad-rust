@@ -62,6 +62,8 @@ The antenna of RoyalBlue54L is on its radio module, and that of its second radio
 
 Of the 784 pins of vme-wren, the signals need 4.1 layers with tracks to get out, and get 5.
 
+**Not decided for vme-wren:** routed again with both numbers (`other_layers`, 400 s each, 26 December), 1226 of its connections stay open with 10 layers and 1202 with 12. The router stops long before the layers are full, so this says nothing about how many are needed. Try again when it finishes such boards.
+
 ## Builds (`builds.txt`)
 - JLCPCB for 4 and 6 layers (jlcpcb.com/impedance), PCBWay for 4 to 18. Read in December 2026; heights are those after pressing.
 - `*` marks what a maker builds if nobody asks. Others cost a little in the choice, and `ecad make` says under which name to order them.

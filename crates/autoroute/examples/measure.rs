@@ -1,7 +1,7 @@
 //! Takes the tracks off finished boards, routes them again, and lets KiCad compare both.
 
 use ecad_autoroute::wishes::{VARIABLES, Wishes};
-use ecad_autoroute::{Outcome, real::gaps, route_task, strip, task::Task};
+use ecad_autoroute::{Outcome, real::gaps, route_task, stitch::add_ground_vias, strip, task::Task};
 use ecad_board::Board;
 use ecad_compute::Watch;
 use ecad_rules::Rules;
@@ -51,7 +51,7 @@ fn count_gaps(board: &Board, rules: &Rules, log: bool) -> usize {
 const WRONG: &str = "with tracks or vias";
 /// What a router can be blamed for, if a track or via is in it.
 const OURS: &[&str] = &[
-    "clearance", "tracks_crossing", "shorting_items", "hole_clearance", "copper_edge_clearance", "track_width",
+    "clearance", "creepage", "tracks_crossing", "shorting_items", "hole_clearance", "copper_edge_clearance", "track_width",
     "via_diameter", "annular_width", "drill_out_of_range", "hole_to_hole", "items_not_allowed", "zones_intersect", "holes_co_located",
 ];
 
@@ -71,7 +71,7 @@ fn main() {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         let sum = |board: &Board| (board.tracks.iter().map(|t| t.start.distance(t.end)).sum::<f64>() / 1e6, board.vias.len());
         let all = sum(&board);
-        strip(&mut board).unwrap();
+        let tracks = strip(&mut board).unwrap();
         let kept = sum(&board);
         let human = (all.0 - kept.0, all.1 - kept.1);
         let nodes = board.tracks.iter().map(|t| t.node).chain(board.vias.iter().map(|v| v.node));
@@ -89,10 +89,15 @@ fn main() {
         let rules = Rules::load(&board, &places);
         // Wishes come from the environment, by the names that projects have for them.
         let wishes = VARIABLES.map(|v| std::env::var(v).unwrap_or_default());
-        let (wishes, wrong) = Wishes::read(&wishes.each_ref().map(|w| &w[..]));
+        let (mut wishes, wrong) = Wishes::read(&wishes.each_ref().map(|w| &w[..]));
+        // What the old tracks tell, as when a person routes a board again.
+        if std::env::var("BEFORE").is_ok_and(|b| b == "1") {
+            wishes.before = tracks;
+        }
         let (mut plans, notes) = wishes.plans(&board, &rules);
         wrong.iter().chain(&notes).for_each(|n| eprintln!("{n}"));
-        let mut task = Task::planned(&board, &rules, &places, Arc::new(plans.pop().unwrap()));
+        let plan = Arc::new(plans.pop().unwrap());
+        let mut task = Task::planned(&board, &rules, &places, plan.clone());
         if std::env::var("PAIRS").is_ok_and(|p| p == "0") {
             task.pairs.clear();
         }
@@ -104,7 +109,9 @@ fn main() {
                 eprintln!("{c:?}");
             }
         }
-        let Outcome { copper: new, open: left, .. } = route_task(task, &board, &rules, &watch, log);
+        let mut found = route_task(task, &board, &rules, &watch, log);
+        add_ground_vias(&board, &rules, &plan, &watch, &mut found);
+        let Outcome { copper: new, open: left, ground_vias, .. } = found;
         if log {
             for o in left.iter().take(10) {
                 eprintln!("open: {} from {} {} to {} {}{}", board.nets[o.net.0 as usize], o.from.x as f64 / 1e6, o.from.y as f64 / 1e6, o.to.x as f64 / 1e6, o.to.y as f64 / 1e6, if o.is_impossible() { ", impossible" } else { "" });
@@ -145,7 +152,7 @@ fn main() {
         if log && open.split('/').next() != Some(&missing.to_string()) {
             eprintln!("the router thinks that {missing} are open");
         }
-        eprintln!("{} vias stand in pads", new.vias.iter().filter(|v| v.in_pad.is_some()).count());
+        eprintln!("{ground_vias} vias join areas, {} stand in pads", new.vias.iter().filter(|v| v.in_pad.is_some()).count());
         println!("{name:28} {conns:5} {:6} {open:>12} {:>13} {:>11} {wrong:>11} {seconds:7.1}", layers, format!("{:.0}/{:.0}", new.length(), human.0), format!("{}/{}", new.vias.len(), human.1));
     }
 }
