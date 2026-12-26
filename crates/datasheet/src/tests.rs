@@ -276,3 +276,32 @@ fn a_standard_gives_the_sizes_of_a_named_package() {
     // Narrow or wide: the name does not say.
     assert_eq!(find("SOIC", 16), None);
 }
+
+/// Controllers have a column for each package, and one for each kind of use.
+#[test]
+fn a_table_for_two_packages() {
+    let mut p = page();
+    table(
+        &mut p,
+        40.0,
+        60.0,
+        &[50.0, 50.0, 80.0, 60.0, 120.0],
+        &[
+            &["LQFP32", "QFN4", "Power, Clock", "I/O ports", "Timers"],
+            &["1", "1", "-", "P400", "GTIOC1A/AGTIO1"],
+            &["2", "-", "XTAL", "P37", "TS3"],
+            &["3", "2", "VCC", "-", "-"],
+            &["4", "3", "VSS", "-", "-"],
+            &["5", "4", "-", "P15", "-"],
+        ],
+    );
+    let (lists, _) = crate::pins::read(&[p]);
+    let names = |i: usize| -> Vec<String> {
+        lists[i].pins.iter().map(|p| format!("{} {}", p.number, p.name)).collect()
+    };
+    assert_eq!(lists.len(), 2);
+    assert_eq!(names(0), ["1 P400", "2 P37", "3 VCC", "4 VSS", "5 P15"]);
+    assert_eq!(names(1), ["1 P400", "2 VCC", "3 VSS", "4 P15"]);
+    assert_eq!(lists[0].pins[0].others, ["GTIOC1A", "AGTIO1"]);
+    assert_eq!(lists[0].pins[1].others, ["XTAL", "TS3"]);
+}

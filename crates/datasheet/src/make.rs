@@ -104,7 +104,10 @@ fn is_family(one: &str, other: &str) -> bool {
         &["QFN", "TQFN", "WQFN", "VQFN", "UQFN"],
         &["PDIP", "DIP", "CERDIP"],
     ];
-    one == other || SAME.iter().any(|s| s.contains(&one) && s.contains(&other))
+    let is_flat = |f: &str| f.contains("QFP");
+    one == other
+        || (is_flat(one) && is_flat(other))
+        || SAME.iter().any(|s| s.contains(&one) && s.contains(&other))
 }
 
 /// The packages that a title such as `28 LD PDIP, SOIC` names.

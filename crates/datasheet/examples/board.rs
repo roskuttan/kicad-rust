@@ -19,6 +19,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    let room = |f: &ecad_package::Made| {
+        let all = f.pads.iter().map(|p| p.1.at.1);
+        all.clone().fold(f64::MIN, f64::max) - all.fold(f64::MAX, f64::min)
+    };
+    // The long ones first, so that rows are filled well.
+    parts.sort_by(|a, b| room(&b.1).total_cmp(&room(&a.1)));
     let mut out = String::from(
         "(kicad_pcb (version 20240108) (generator \"ecad\") (general (thickness 1.6)) (layers \
          (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (34 \"B.Paste\" user) (35 \"F.Paste\" user) \
@@ -35,8 +41,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             a = [a[0].min(p.at.0 - p.size.0 / 2.0), a[1].min(p.at.1 - p.size.1 / 2.0)];
             b = [b[0].max(p.at.0 + p.size.0 / 2.0), b[1].max(p.at.1 + p.size.1 / 2.0)];
         }
-        let (w, h) = (far(b[0] - a[0]) + 3.5, far(b[1] - a[1]) + 4.0);
-        if x + w > 125.0 {
+        let (w, h) = (far(b[0] - a[0]) + 4.5, far(b[1] - a[1]) + 6.0);
+        if x + w > 150.0 {
             (x, y, high) = (0.0, y + high, 0.0);
         }
         let at = [x + w / 2.0 - (a[0] + b[0]) / 2.0, y + h / 2.0 - (a[1] + b[1]) / 2.0];

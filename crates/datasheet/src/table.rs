@@ -308,3 +308,66 @@ pub fn loose(page: &Page, number: usize) -> Vec<Table> {
     }
     out
 }
+
+/// Tables with lines only between their rows: the columns are the room that stays free.
+pub fn barred(page: &Page, number: usize) -> Vec<Table> {
+    let mut out: Vec<Table> = Vec::new();
+    let mut left: Vec<Rule> = page.across.clone();
+    left.sort_by(|a, b| a.at.total_cmp(&b.at));
+    while let Some(first) = left.first().copied() {
+        let is_like = |r: &Rule| (r.from - first.from).abs() < 3.0 && (r.to - first.to).abs() < 3.0;
+        let (same, rest): (Vec<Rule>, Vec<Rule>) = left.into_iter().partition(is_like);
+        left = rest;
+        let ys = cluster(same.iter().map(|r| r.at).collect());
+        let is_wide = first.to - first.from > 0.4 * page.size.0;
+        // With lines down, it is a table with cells.
+        let is_parted = page.down.iter().any(|d| {
+            (first.from + 9.0..first.to - 9.0).contains(&d.at)
+                && d.from < ys[ys.len() - 1]
+                && d.to > ys[0]
+        });
+        if ys.len() < 5 || !is_wide || is_parted {
+            continue;
+        }
+        let area = Rect::new(first.from, ys[0], first.to, ys[ys.len() - 1]);
+        let words: Vec<(usize, &Word)> = page
+            .words
+            .iter()
+            .filter(|w| w.turns == 0 && area.contains(w.middle()))
+            .filter_map(|w| {
+                let y = w.middle().y;
+                Some((ys.windows(2).position(|e| (e[0]..e[1]).contains(&y))?, w))
+            })
+            .collect();
+        // The heading may reach over several columns, so only the rows below it count.
+        let mut covered: Vec<(f64, f64)> =
+            words.iter().filter(|(r, _)| *r > 0).map(|(_, w)| (w.from, w.to)).collect();
+        covered.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut blocks: Vec<(f64, f64)> = Vec::new();
+        for (a, b) in covered {
+            match blocks.last_mut() {
+                Some((_, to)) if a < *to + 4.0 => *to = to.max(b),
+                _ => blocks.push((a, b)),
+            }
+        }
+        if blocks.len() < 2 {
+            continue;
+        }
+        // Text begins at the left of its column.
+        let inner = blocks[1..].iter().map(|b| b.0 - 2.0);
+        let xs: Vec<f64> = [area.x0].into_iter().chain(inner).chain([area.x1]).collect();
+        let mut rows: Vec<Vec<Vec<&Word>>> = vec![vec![Vec::new(); xs.len() - 1]; ys.len() - 1];
+        for (r, w) in words {
+            let at = w.from.max(area.x0);
+            if let Some(c) = xs.windows(2).position(|e| (e[0]..e[1]).contains(&at)) {
+                rows[r][c].push(w);
+            }
+        }
+        let rows = rows
+            .into_iter()
+            .map(|r| r.into_iter().map(|mut c| lines_of(&mut c)).collect())
+            .collect();
+        out.push(Table { page: number, area, rows, columns: xs });
+    }
+    out
+}
