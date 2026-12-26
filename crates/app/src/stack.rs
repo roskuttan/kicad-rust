@@ -49,7 +49,11 @@ impl App {
         // On top, so that they stay where they are when layers come and go.
         if let Some(h) = self.layers_height() {
             let numbers = rest.cut_top(h);
-            self.ui.fill(Area { y: numbers.bottom() - 1.0, h: 1.0, ..numbers }, 0.0, theme::PANEL_EDGE);
+            self.ui.fill(
+                Area { y: numbers.bottom() - 1.0, h: 1.0, ..numbers },
+                0.0,
+                theme::PANEL_EDGE,
+            );
             self.layer_numbers(numbers);
         }
         self.presets(rest.cut_top(TABS));

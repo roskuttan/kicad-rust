@@ -29,11 +29,7 @@ struct About {
 
 impl About {
     fn of(board: &Board) -> About {
-        About {
-            parts: board.footprints.len(),
-            nets: board.nets.len(),
-            thickness: board.thickness,
-        }
+        About { parts: board.footprints.len(), nets: board.nets.len(), thickness: board.thickness }
     }
 }
 
@@ -78,7 +74,8 @@ pub(crate) fn chosen(board: &Board) -> Option<usize> {
 }
 
 fn is_bare(board: &Board) -> bool {
-    let is_area = |z: &ecad_board::Zone| z.keepout.is_none() && z.layers.iter().any(Layer::is_copper);
+    let is_area =
+        |z: &ecad_board::Zone| z.keepout.is_none() && z.layers.iter().any(Layer::is_copper);
     board.tracks.is_empty() && board.vias.is_empty() && !board.zones.iter().any(is_area)
 }
 
@@ -191,7 +188,9 @@ impl App {
     /// parts.
     fn give_new_layers(&mut self) {
         let Some(new) = self.layers.new.take() else { return };
-        let Some(offer) = self.layers.offer.clone().filter(|o| o.best().layers() > 2) else { return };
+        let Some(offer) = self.layers.offer.clone().filter(|o| o.best().layers() > 2) else {
+            return;
+        };
         let Some(doc) = self.doc.as_mut().filter(|d| new.ptr_eq(&Arc::downgrade(&d.board))) else {
             return;
         };
@@ -271,7 +270,9 @@ impl App {
                 hovered = Some(n);
             }
         }
-        if most < MOST && row.w > 30.0 && self.ui.button("more layers", row.cut_left(28.0), "+", false)
+        if most < MOST
+            && row.w > 30.0
+            && self.ui.button("more layers", row.cut_left(28.0), "+", false)
         {
             (self.layers.most, self.layers.lines) = (most + 2, 0);
         }

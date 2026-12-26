@@ -8,6 +8,13 @@ Crate `ecad-stackup`. It chooses the copper layers of a new board from its parts
 - `with_layers` writes layers, `(stackup ...)` and the thickness. Planes get the kind "power" and names such as "L2 GND", which `planned` reads again.
 - The tip "layer-stack" of `ecad-advice` has a button now: it takes what the maker builds if nobody asks (`usual`).
 
+## In the window (`crates/app/src/layers.rs`)
+- F8 on an untouched board (no parts, edge, copper or stack) brings the parts and gives it the best number of layers, as one step to undo. Shift F8 does the same on its way.
+- The numbers stand above the cut through the board, the best one marked, with one line why. Pointing at another says what it costs, a click takes it. Nothing is asked, nothing refused.
+- They are shown while there is no copper, or while the board is just as we made it. Then a click makes it again from what it was before, and one undo brings the last one back. A board that somebody drew does not show them.
+- A chosen 2 is written as a stack of 2 layers, so that Shift F8 and Shift M keep it (`chosen`).
+- `Whole::made` keeps what each made board was made of. Versions are counted by the depth of undo, so entries above the present one are dropped at once.
+
 ## How many layers (`needs.rs`)
 - 4: pairs with edges of 300 ps or less, or lines on their own with an impedance and edges of 800 ps or less (antenna, RGMII), or a chip with a field of 100 pins or more.
 - 6: DDR memory.
