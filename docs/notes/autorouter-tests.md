@@ -4,6 +4,9 @@
 - `--example quality -- HUMAN ROUTED` compares detours, bends, tiny pieces, odd angles and the tips of `ecad-advice`. People complain about too many vias, clock lines far too long, tracks too thin for their current, long setup, open ends.
 
 ## Numbers
+- 2026-12-26, tracks kept off planes and the faster search: 41 boards (rules made with `rules_of` for 9 of them), 12,088 connections, 4 cores, one board at a time. The version before in brackets: 3 open, all on issue24951 (2); originals 381. No violations (0); originals 1,650. 110.3 m of track (107.5); originals 138.0. 4,843 vias (4,480); originals 12,524.
+- Same run, tracks on inner planes: 1.9 m (22.6); originals 13.0. Tips: plane-gap 12 (20, originals 7), no-ground 1 (2), impedance 4 (5), pair-skew 2 (2).
+- Same run, time: 497 s for all (443), longest 102 s (64). So it is 12 % slower as a whole, though a round takes less than half the time on the largest board: off the planes there is less room and it needs more rounds. Worst: fw16_MCIO8i 102 s (47), video 94 s (64), tinytapeout 36 s (22).
 - 2026-12-25, with pairs and planned wide supplies: 36 boards, 20 to 1566 connections, 2 to 8 layers, 10,908 connections: all routed, no violations (originals: 217 open, 1,237 violations). 20 % less track, 41 % fewer vias (originals have extra ground vias and length matching). 0.2 to 122 s with two boards at a time on 2 cores each.
 - Of 89 pairs there, share side by side and difference in length (original first): Compute Module 5 90/71 %, median 0.15/0.00 mm; issue22826 11/71 %, 1.09/0.00 mm; issue6284 55/86 %, 4.4/2.3 mm; tinytapeout 90/88 %. Still worse than the original: StickHub 65/40 %, coldfire CAN, issue5093, issue11814, issue6039 (70/0 %).
 - Tips of `ecad-advice` on all of them, original against ours: plane-gap 12/16, impedance 4/10, pair-skew 2/4, no-ground 6/6. These are the next to fix.
