@@ -25,8 +25,10 @@ mod shift;
 mod signal;
 mod supply;
 mod text;
+mod why;
 
 pub use impedance::{Reason, Sizing};
+pub use why::{About, Because, Currents, Flaw, Judgement, Laid, Verdict};
 
 use ecad_board::{Board, Layer, NetId, Track, Via};
 use ecad_geom::{MM, Nm, Pt};

@@ -287,6 +287,12 @@ mod tests {
     }
 
     #[test]
+    fn all_simulated_chips_take_their_current() {
+        let lost = ecad_chips::names().filter(|n| chip(&n.replace('#', "4")).is_none());
+        assert_eq!(lost.collect::<Vec<_>>(), [""; 0]);
+    }
+
+    #[test]
     fn tables_are_read_whole() {
         let lines = |text: &str| text.lines().filter(|l| !l.starts_with('#')).count();
         assert_eq!(CHIPS.len(), lines(include_str!("chips.txt")));

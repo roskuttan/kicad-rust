@@ -713,6 +713,7 @@ name = "ecad-bench"
 version = "0.1.0"
 dependencies = [
  "ecad-board",
+ "ecad-chips",
  "ecad-copper",
  "ecad-fill",
  "ecad-geom",
@@ -779,6 +780,10 @@ dependencies = [
  "ecad-solid",
  "ecad-text",
 ]
+
+[[package]]
+name = "ecad-chips"
+version = "0.1.0"
 
 [[package]]
 name = "ecad-cli"
